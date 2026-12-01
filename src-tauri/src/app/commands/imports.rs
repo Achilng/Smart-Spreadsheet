@@ -21,29 +21,56 @@ pub(crate) async fn import_images(
             .import_images(PathBuf::from(path), |progress| {
                 let _ = app.emit("import-images://progress", progress);
             })
-            .map(|(snapshot, outcome)| ImageImportResultDto {
-                snapshot: snapshot.into(),
-                batch_id: outcome.batch_id,
-                source_type: outcome.source_type.as_str(),
-                total_found: outcome.total_found,
-                added: outcome.added,
-                skipped_existing: outcome.skipped_existing,
-                skipped_content: outcome.skipped_content,
-                changed_existing: outcome.changed_existing,
-                metadata_rejected: outcome.metadata_rejected,
-                rejected_moved: outcome.rejected_moved,
-                rejected_move_failures: outcome.rejected_move_failures,
-                rule_execution: outcome.rule_execution,
-                artist_prefix_enabled: outcome.artist_prefix_enabled,
-                artist_prefix_scanned_rows: outcome.artist_prefix_scanned_rows,
-                artist_prefix_changed_rows: outcome.artist_prefix_changed_rows,
-                artist_prefix_changed_fields: outcome.artist_prefix_changed_fields,
-                artist_prefix_error: outcome.artist_prefix_error,
-            })
+            .map(import_result_dto)
             .map_err(error_text)
     })
     .await
     .map_err(|error| format!("导入任务异常中止: {error}"))?
+}
+
+/// 拖入的多张散图（同一文件夹）合成一个批次导入，进度事件与文件夹导入相同。
+#[tauri::command]
+pub(crate) async fn import_image_files(
+    paths: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<ImageImportResultDto, String> {
+    crate::pipeline::cancel::begin();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<AppRuntime>();
+        let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        runtime
+            .import_image_files(&files, |progress| {
+                let _ = app.emit("import-images://progress", progress);
+            })
+            .map(import_result_dto)
+            .map_err(error_text)
+    })
+    .await
+    .map_err(|error| format!("导入任务异常中止: {error}"))?
+}
+
+fn import_result_dto(
+    (snapshot, outcome): (crate::app::runtime::RuntimeSnapshot, crate::storage::ImageImportOutcome),
+) -> ImageImportResultDto {
+    ImageImportResultDto {
+        snapshot: snapshot.into(),
+        batch_id: outcome.batch_id,
+        source_type: outcome.source_type.as_str(),
+        total_found: outcome.total_found,
+        added: outcome.added,
+        skipped_existing: outcome.skipped_existing,
+        skipped_content: outcome.skipped_content,
+        changed_existing: outcome.changed_existing,
+        metadata_rejected: outcome.metadata_rejected,
+        rejected_moved: outcome.rejected_moved,
+        rejected_move_failures: outcome.rejected_move_failures,
+        rule_execution: outcome.rule_execution,
+        artist_prefix_enabled: outcome.artist_prefix_enabled,
+        artist_prefix_scanned_rows: outcome.artist_prefix_scanned_rows,
+        artist_prefix_changed_rows: outcome.artist_prefix_changed_rows,
+        artist_prefix_changed_fields: outcome.artist_prefix_changed_fields,
+        artist_prefix_error: outcome.artist_prefix_error,
+    }
 }
 
 /// 请求取消当前长任务（导入等支持取消的任务会在阶段边界响应）。

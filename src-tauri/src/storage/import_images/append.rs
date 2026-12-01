@@ -27,6 +27,40 @@ impl DataDirectory {
         input: &Path,
         progress: impl Fn(ImageImportProgress) + Sync,
     ) -> Result<ImageImportOutcome, ImageImportError> {
+        self.import_source(input, None, progress)
+    }
+
+    /// 把同一文件夹下的多张 PNG 作为一个批次导入，效果等同于逐张导入后合并：
+    /// 身份键、库内路径与单张导入一致，但只走一次查重、写库、规则和画师前缀检查。
+    pub fn import_image_files(
+        &self,
+        files: &[PathBuf],
+        progress: impl Fn(ImageImportProgress) + Sync,
+    ) -> Result<ImageImportOutcome, ImageImportError> {
+        let first = files
+            .first()
+            .ok_or_else(|| ImageImportError::NoImagesFound(PathBuf::new()))?;
+        let folder = first
+            .parent()
+            .ok_or_else(|| ImageImportError::NoImagesFound(first.clone()))?;
+        let folder_display = canonical_display_path(folder);
+        for file in files {
+            let same_folder = file
+                .parent()
+                .is_some_and(|parent| canonical_display_path(parent) == folder_display);
+            if !same_folder {
+                return Err(ImageImportError::FilesNotInSameFolder(file.clone()));
+            }
+        }
+        self.import_source(folder, Some(files), progress)
+    }
+
+    fn import_source(
+        &self,
+        input: &Path,
+        files: Option<&[PathBuf]>,
+        progress: impl Fn(ImageImportProgress) + Sync,
+    ) -> Result<ImageImportOutcome, ImageImportError> {
         let reporter = ProgressReporter::new(progress);
         let input_display = canonical_display_path(input);
         let rejected_root = match self.rejected_images_directory()? {
@@ -45,14 +79,22 @@ impl DataDirectory {
         fs::create_dir_all(&rejected_root)?;
 
         // 压缩包先解压到运行临时目录；文件夹与单 PNG 直接扫描。
-        let (scan_root, source_type, run_temp) = prepare_source(input, &reporter)?;
-        validate_rejected_directory(input, source_type, &rejected_root)?;
+        let (scan_root, source_type, run_temp) = match files {
+            Some(_) => (input.to_owned(), SourceType::Folder, None),
+            None => prepare_source(input, &reporter)?,
+        };
+        // 多文件导入按"单张图片"规则校验：异常目录不能就是这些图片所在的文件夹。
+        let rejected_check_input = files.and_then(|files| files.first()).map_or(input, PathBuf::as_path);
+        validate_rejected_directory(rejected_check_input, source_type, &rejected_root)?;
         if cancel::is_requested() {
             return Err(ImageImportError::Cancelled);
         }
 
         reporter.emit(ImageImportStage::Scanning, 0, 0, true);
-        let images = collect_png_files(&scan_root)?;
+        let images = match files {
+            Some(files) => collect_selected_png_files(files)?,
+            None => collect_png_files(&scan_root)?,
+        };
         if images.is_empty() {
             return Err(ImageImportError::NoImagesFound(input.to_owned()));
         }
@@ -64,7 +106,11 @@ impl DataDirectory {
 
         // 身份键：文件夹图用规范化根目录拼相对路径（避免逐文件 canonicalize），
         // 压缩包图用压缩包路径 + 包内相对路径。
-        let scan_root_display = source_identity_root(input, &input_display, source_type);
+        let scan_root_display = if files.is_some() {
+            input_display.clone()
+        } else {
+            source_identity_root(input, &input_display, source_type)
+        };
         let identity_for = |image: &SourceImage| -> String {
             match source_type {
                 SourceType::Archive => {
@@ -314,4 +360,15 @@ impl DataDirectory {
             artist_prefix_error,
         })
     }
+}
+
+/// 逐个扫描选中的 PNG（每张的相对路径就是文件名），按文件名排序并去掉重复项。
+fn collect_selected_png_files(files: &[PathBuf]) -> Result<Vec<SourceImage>, ImageImportError> {
+    let mut images = Vec::with_capacity(files.len());
+    for file in files {
+        images.extend(collect_png_files(file)?);
+    }
+    images.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    images.dedup_by(|left, right| left.relative_path == right.relative_path);
+    Ok(images)
 }

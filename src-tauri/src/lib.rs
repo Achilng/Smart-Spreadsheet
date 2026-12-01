@@ -84,6 +84,7 @@ pub fn run() {
             app::commands::library::set_rejected_images_directory,
             app::commands::library::set_auto_artist_prefix_on_import,
             app::commands::imports::import_images,
+            app::commands::imports::import_image_files,
             app::commands::imports::update_existing_images,
             app::commands::imports::delete_rows,
             app::commands::imports::undo_import_batch,

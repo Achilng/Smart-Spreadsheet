@@ -75,7 +75,7 @@ export function DropImportDialog() {
   const autoPrefix = useLibrary(store => store.snapshot?.autoArtistPrefixOnImport);
   const materials = useWorkspace(store => store.viewMode === "materials");
   return <><Modal open={state.open} onClose={cancelDropImport} busy={state.busy} title={`确定要导入以下 ${formatCount(state.paths.length)} 个项目吗？`} description="将追加导入到当前资料库。" width={480}
-    footer={<><Button disabled={state.busy} onClick={cancelDropImport}>取消</Button><Button variant="primary" disabled={state.busy} onClick={() => void confirmDropImport()}>{state.busy ? state.paths.length > 1 ? `正在导入第 ${state.currentIndex}/${state.paths.length} 个…` : "导入中…" : "确认导入"}</Button></>}>
+    footer={<><Button disabled={state.busy} onClick={cancelDropImport}>取消</Button><Button variant="primary" disabled={state.busy} onClick={() => void confirmDropImport()}>{state.busy ? state.jobCount > 1 ? `正在导入第 ${state.currentIndex}/${state.jobCount} 批…` : "导入中…" : "确认导入"}</Button></>}>
     {autoPrefix && <p className="r-row-prefix-hint">已开启自动画师前缀检查：导入完成后直接处理，不会再要求确认。</p>}
     {!!state.ignoredCount && <p className="r-field-error">另有 {formatCount(state.ignoredCount)} 个不支持的文件已被忽略（只支持 PNG、文件夹和 zip / 7z / rar）。</p>}
     <ul className="r-drop-paths">{state.paths.map(path => <li key={path} title={path}>{path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path}</li>)}</ul>

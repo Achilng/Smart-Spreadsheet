@@ -1,15 +1,31 @@
 use super::{AppRuntime, AppRuntimeError, RuntimeSnapshot, ensure_startup_valid};
 use crate::db::{BatchSummary, RowSelection};
 use crate::storage::{
-    ExistingImageUpdateOutcome, ImageImportOutcome, ImageImportProgress, RowDeletionReport,
+    DataDirectory, ExistingImageUpdateOutcome, ImageImportError, ImageImportOutcome,
+    ImageImportProgress, RowDeletionReport,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl AppRuntime {
     pub(crate) fn import_images(
         &self,
         path: impl AsRef<Path>,
         progress: impl Fn(ImageImportProgress) + Sync,
+    ) -> Result<(RuntimeSnapshot, ImageImportOutcome), AppRuntimeError> {
+        self.run_image_import(|directory| directory.import_images(path.as_ref(), progress))
+    }
+
+    pub(crate) fn import_image_files(
+        &self,
+        files: &[PathBuf],
+        progress: impl Fn(ImageImportProgress) + Sync,
+    ) -> Result<(RuntimeSnapshot, ImageImportOutcome), AppRuntimeError> {
+        self.run_image_import(|directory| directory.import_image_files(files, progress))
+    }
+
+    fn run_image_import(
+        &self,
+        import: impl FnOnce(&DataDirectory) -> Result<ImageImportOutcome, ImageImportError>,
     ) -> Result<(RuntimeSnapshot, ImageImportOutcome), AppRuntimeError> {
         let state = self.lock_state()?;
         ensure_startup_valid(&state)?;
@@ -20,7 +36,7 @@ impl AppRuntime {
             .clone();
         // 导入可能持续较久，提前释放状态锁，避免阻塞查询等其他操作。
         drop(state);
-        let outcome = directory.import_images(path.as_ref(), progress)?;
+        let outcome = import(&directory)?;
         // Queue only this import's new rows, after import rules have finished.
         // An extraction setup error must never turn a successful import into a failure.
         if outcome.added > 0 {

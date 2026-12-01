@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import {
+  importImageFiles,
   importImages,
   setAutoArtistPrefixOnImport,
   undoImportBatch,
@@ -74,12 +75,13 @@ export async function chooseImageArchive(): Promise<void> {
   await runImageImport(selection);
 }
 
-export async function runImageImport(path: string): Promise<void> {
+/** `source` 为路径时按文件夹/压缩包/单张导入；为数组时把同一文件夹下的多张 PNG 合成一个批次。 */
+export async function runImageImport(source: string | string[]): Promise<void> {
   await runAction(async () => {
     let batchId = 0;
     let initial: ImageImportResult;
     try {
-      initial = await performImageImport(path, true);
+      initial = await performImageImport(source, true);
     } catch (error) {
       // 用户主动取消不是失败：给一条温和的提示并正常返回
       if (errorText(error).includes("已被用户取消")) {
@@ -100,7 +102,7 @@ export async function runImageImport(path: string): Promise<void> {
         await refreshLibrary({ snapshot: useLibrary.getState().snapshot! });
       },
       redo: async () => {
-        const result = await performImageImport(path, false);
+        const result = await performImageImport(source, false);
         if (result.added !== initial.added) {
           const cleanup = await undoImportBatch(result.batchId);
           useLibrary.setState({ snapshot: cleanup.snapshot });
@@ -115,7 +117,7 @@ export async function runImageImport(path: string): Promise<void> {
   });
 }
 
-async function performImageImport(path: string, showResult: boolean): Promise<ImageImportResult> {
+async function performImageImport(source: string | string[], showResult: boolean): Promise<ImageImportResult> {
   const unlisten = await listen<ImageImportProgress>(
     "import-images://progress",
     event => {
@@ -124,7 +126,7 @@ async function performImageImport(path: string, showResult: boolean): Promise<Im
   );
 
   try {
-    const result = await importImages(path);
+    const result = Array.isArray(source) ? await importImageFiles(source) : await importImages(source);
     useLibrary.setState({ snapshot: result.snapshot });
     if (result.added > 0) {
       await refreshLibrary({ snapshot: useLibrary.getState().snapshot!, resetScroll: true });

@@ -153,6 +153,11 @@ export function importImages(path: string): Promise<ImageImportResult> {
   return invoke<ImageImportResult>("import_images", { path });
 }
 
+/** 同一文件夹下的多张 PNG 合成一个批次导入。 */
+export function importImageFiles(paths: string[]): Promise<ImageImportResult> {
+  return invoke<ImageImportResult>("import_image_files", { paths });
+}
+
 export function updateExistingImages(path: string): Promise<ExistingImageUpdateResult> {
   return invoke<ExistingImageUpdateResult>("update_existing_images", { path });
 }

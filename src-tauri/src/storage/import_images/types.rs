@@ -113,6 +113,8 @@ pub enum ImageImportError {
     NoImagesFound(PathBuf),
     #[error("异常图片输出目录不能等于或位于导入文件夹内部: {0}")]
     RejectedDirectoryInsideInput(PathBuf),
+    #[error("一次导入的多张图片必须位于同一个文件夹: {0}")]
+    FilesNotInSameFolder(PathBuf),
     #[error("导入已被用户取消，未写入任何数据")]
     Cancelled,
     #[error("更新已被用户取消，未修改任何数据")]
