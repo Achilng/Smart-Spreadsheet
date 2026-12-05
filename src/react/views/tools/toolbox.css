@@ -63,7 +63,10 @@
 .rt-progress progress { width:100%; height:6px; appearance:none; border:0; border-radius:5px; overflow:hidden; }
 .rt-progress progress::-webkit-progress-bar { background:var(--surface-3); }
 .rt-progress progress::-webkit-progress-value { background:var(--accent); transition:width 150ms ease; }
-.rt-notes { max-height:280px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.65; }
+.rt-notes { max-height:420px; overflow:auto; display:flex; flex-direction:column; gap:18px; }
+.rt-notes section { display:flex; flex-direction:column; gap:6px; }
+.rt-notes section>strong small { font-weight:400; color:var(--text-3); }
+.rt-notes pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.65; }
 .rt-candidates { max-height:460px; overflow:auto; }
 .rt-candidate { display:grid; grid-template-columns:20px minmax(0,1fr) 90px auto; gap:12px; align-items:center; padding:12px 0; border-bottom: 0; }
 .rt-candidate>div { min-width:0; display:flex; flex-direction:column; gap:3px; }
