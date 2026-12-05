@@ -57,6 +57,8 @@ pub struct NewRow {
     pub identity: String,
     pub source_size: Option<i64>,
     pub source_mtime: Option<i64>,
+    /// 原图文件编号（见 storage::file_id）；压缩包来源和读不到时为 None。
+    pub source_file_id: Option<String>,
     pub content_hash: Option<String>,
     pub perceptual_hash: Option<String>,
     pub metadata_fingerprint: Option<String>,
@@ -156,12 +158,13 @@ impl Database {
                     style_signature,
                     image_width, image_height, generation_model, generation_sampler,
                     generation_steps, generation_seed, generation_scale,
-                    generation_cfg_rescale, generation_noise_schedule, vibe_details, updated_at
+                    generation_cfg_rescale, generation_noise_schedule, vibe_details, source_file_id,
+                    updated_at
                  ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                     ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
                     ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30,
-                    ?31, ?32,
+                    ?31, ?32, ?33,
                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  )",
             )?;
@@ -230,6 +233,7 @@ impl Database {
                     row.generation_cfg_rescale,
                     row.generation_noise_schedule,
                     row.vibe_details,
+                    row.source_file_id,
                 ])?;
                 added_row_ids.push(transaction.last_insert_rowid());
                 added += 1;

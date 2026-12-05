@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import { motion } from "motion/react";
 import { GalleryLayoutItem, GalleryMotion } from "../ui/GalleryMotion";
 import { Star } from "lucide-react";
+import { OriginalMissingBadge } from "../ui/OriginalMissingBadge";
 import { setFavorite, type RowRecord, type TagSummary } from "../../lib/api";
 import { notify } from "../state/notices";
 import { errorText } from "../../lib/utils/format";
@@ -72,7 +73,7 @@ const GalleryCardContent = memo(function GalleryCardContent({ row, index, checke
         const tone = tagColorFor(tag, tags); return <span key={tag} style={{ background: tone.background, color: tone.text }}>{tag}</span>;
       })}{row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}</span>}
     </button>
-    <motion.div layout="position" layoutDependency={layoutKey} className="r-card-meta"><div title={rowFileName(row) ?? undefined}>{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}{rowFileName(row) ?? `#${row.sourceOrdinal}`}</div><small><span>{rowResolution(row) ?? `#${row.sourceOrdinal}`}</span>{(badge || !!row.vibeReferenceCount) && <span className="r-card-badges">{badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{!!row.vibeReferenceCount && <span className="vibe-badge" title={`包含 ${row.vibeReferenceCount} 个 VIBE 引用`}>VIBE ×{row.vibeReferenceCount}</span>}</span>}</small></motion.div>
+    <motion.div layout="position" layoutDependency={layoutKey} className="r-card-meta"><div title={rowFileName(row) ?? undefined}>{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}{rowFileName(row) ?? `#${row.sourceOrdinal}`}</div><small><span>{rowResolution(row) ?? `#${row.sourceOrdinal}`}</span>{(badge || !!row.vibeReferenceCount || row.originalMissing) && <span className="r-card-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{!!row.vibeReferenceCount && <span className="vibe-badge" title={`包含 ${row.vibeReferenceCount} 个 VIBE 引用`}>VIBE ×{row.vibeReferenceCount}</span>}</span>}</small></motion.div>
   </div></RowContextMenu>;
 });
 

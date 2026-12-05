@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { save } from "@tauri-apps/plugin-dialog";
 import { deleteRows, exportRowImage, getRowFilePath, rowIdsWithArtists, selectedRowIds, setSelectionFavorite, showItemInExplorer, type DeleteResult, type RowRecord, type RowSelection } from "../../lib/api";
 import { errorText, formatCount } from "../../lib/utils/format";
-import { defaultFilters, setQuery, useLibrary, useRows } from "./library";
+import { defaultFilters, reloadRows, setQuery, useLibrary, useRows } from "./library";
 import { afterLibraryMutation, refreshLibrary } from "./library-changes";
 import { clearHistory } from "./history";
 import { notify } from "./notices";
@@ -70,6 +70,7 @@ export async function confirmDelete(afterDelete?: AfterRowsDeleted): Promise<voi
         parts.push(`原图移入回收站 ${formatCount(result.trashedOriginalFiles)} 个`);
         if (result.archiveRowsSkipped) parts.push(`压缩包来源跳过 ${formatCount(result.archiveRowsSkipped)} 行`);
         if (result.originalFileFailures) parts.push(`原图回收失败 ${formatCount(result.originalFileFailures)} 个`);
+        if (result.originalFilesNotFound) parts.push(`${formatCount(result.originalFilesNotFound)} 张原图已被移走或替换、没找到，未删除源文件（需要的话请自己去删）`);
       }
       if (result.cleanupFailures) parts.push(`受管文件清理失败 ${formatCount(result.cleanupFailures)} 个`);
       notify(`${parts.join("，")}。`, result.originalFileFailures || result.cleanupFailures ? "error" : "success");
@@ -88,11 +89,21 @@ export async function copyRowPrompt(row: RowRecord): Promise<void> {
   try { await navigator.clipboard.writeText(row.positivePrompt); notify("已复制 Prompt 到剪贴板。"); }
   catch { notify("复制失败，请检查剪贴板权限。", "error"); }
 }
+/** 打开位置 / 复制地址会顺带核对原图；之前标记找不到的图可能已被找回，刷新一下标记。 */
+async function refreshOriginalMark(row: RowRecord): Promise<void> {
+  if (row.originalMissing) await reloadRows({ keepActive: true }).catch(() => undefined);
+}
+/** 原图找不到时后端会给出库里保存的副本，它位于数据目录内。 */
+function isStoredCopy(path: string): boolean {
+  const directory = useLibrary.getState().snapshot?.dataDirectory?.replace(/[\\/]+$/, "").toLowerCase();
+  return Boolean(directory) && path.toLowerCase().startsWith(`${directory}\\`);
+}
 export async function copyRowFilePath(row: RowRecord): Promise<void> {
   try {
     const path = await getRowFilePath(row.id);
     await navigator.clipboard.writeText(path);
-    notify("已复制文件地址。");
+    notify(isStoredCopy(path) ? "原图找不到，已复制库里保存的副本地址。" : "已复制文件地址。");
+    await refreshOriginalMark(row);
   } catch (error) { notify(`复制文件地址失败：${errorText(error)}`, "error"); }
 }
 export async function exportOriginalImage(row: RowRecord): Promise<void> {
@@ -105,7 +116,12 @@ export async function exportOriginalImage(row: RowRecord): Promise<void> {
   } catch (error) { notify(`导出失败：${errorText(error)}`, "error"); }
 }
 export async function showRowInExplorer(row: RowRecord): Promise<void> {
-  try { await showItemInExplorer(row.id); }
+  try {
+    const path = await getRowFilePath(row.id);
+    await showItemInExplorer(row.id);
+    if (isStoredCopy(path)) notify("原图找不到，打开的是库里保存的副本所在位置。");
+    await refreshOriginalMark(row);
+  }
   catch (error) { notify(`打开文件管理器失败：${errorText(error)}`, "error"); }
 }
 export function filterByArtists(artists: string): void {

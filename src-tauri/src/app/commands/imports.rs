@@ -61,6 +61,7 @@ fn import_result_dto(
         skipped_existing: outcome.skipped_existing,
         skipped_content: outcome.skipped_content,
         changed_existing: outcome.changed_existing,
+        relinked_existing: outcome.relinked_existing,
         metadata_rejected: outcome.metadata_rejected,
         rejected_moved: outcome.rejected_moved,
         rejected_move_failures: outcome.rejected_move_failures,
@@ -127,6 +128,7 @@ pub(crate) fn delete_rows(
             cleanup_failures: report.cleanup_failures,
             trashed_original_files: report.trashed_original_files,
             original_file_failures: report.original_file_failures,
+            original_files_not_found: report.original_files_not_found,
             archive_rows_skipped: report.archive_rows_skipped,
         })
         .map_err(error_text)
@@ -155,6 +157,7 @@ pub(crate) fn undo_import_batch(
             cleanup_failures: report.cleanup_failures,
             trashed_original_files: report.trashed_original_files,
             original_file_failures: report.original_file_failures,
+            original_files_not_found: report.original_files_not_found,
             archive_rows_skipped: report.archive_rows_skipped,
         })
         .map_err(error_text)

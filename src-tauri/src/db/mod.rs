@@ -28,6 +28,7 @@ pub mod materials;
 mod metadata_fingerprints;
 mod migrations;
 mod notes;
+mod original_files;
 mod prompt_edit;
 mod query;
 mod quick_edit;
@@ -52,6 +53,7 @@ pub use hashes::ContentHashCandidate;
 pub use history::MutableRowState;
 pub use image_updates::{ExistingImageTarget, ExistingImageUpdate};
 pub use images::RowImageLocator;
+pub use original_files::{OriginalFileRecord, OriginalFileUpdate};
 pub use library_filters::*;
 pub use migrations::CURRENT_SCHEMA_VERSION;
 pub use prompt_edit::{PromptEditResult, SinglePromptEditResult};
@@ -465,6 +467,10 @@ fn apply_pending_migrations(
     if version == 30 {
         transaction.execute_batch(migrations::MIGRATION_31)?;
         version = 31;
+    }
+    if version == 31 {
+        transaction.execute_batch(migrations::MIGRATION_32)?;
+        version = 32;
     }
     debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     transaction.pragma_update(None, "user_version", version)?;
@@ -1190,6 +1196,7 @@ mod tests {
                 image_path: r"D:\t\a.png".into(),
                 source_size: Some(10),
                 source_mtime: Some(20),
+                source_file_id: None,
                 positive_prompt: Some("artist:one, updated prompt".into()),
                 character_prompt: None,
                 negative_prompt: None,

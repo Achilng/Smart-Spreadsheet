@@ -154,7 +154,7 @@ select:disabled { opacity: .55; cursor: not-allowed; }
 .tabular { font-variant-numeric: tabular-nums; }
 
 /* ---- Image badges: model version and VIBE ---- */
-.vibe-badge, .version-badge {
+.vibe-badge, .version-badge, .missing-badge {
   display: inline-flex;
   align-items: center;
   height: 20px;
@@ -169,6 +169,7 @@ select:disabled { opacity: .55; cursor: not-allowed; }
   font-variant-numeric: tabular-nums;
 }
 .vibe-badge { background: var(--surface-3); color: var(--text-2); }
+.missing-badge { background: var(--danger-soft); color: var(--danger); }
 .version-badge { box-shadow: var(--elev-1); }
 .version-badge.v5-full { background: #ece1f8; color: #6b21a8; }
 .version-badge.v5-curated { background: #f4eefb; color: #7c4ddb; }

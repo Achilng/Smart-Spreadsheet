@@ -1,4 +1,12 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 31;
+pub const CURRENT_SCHEMA_VERSION: u32 = 32;
+
+/// 原图追踪：source_file_id 是原图的文件编号（同盘移动/改名不变），
+/// original_missing = 1 表示原图被移走或被别的图替换、且没能找回。
+pub(super) const MIGRATION_32: &str = r#"
+ALTER TABLE rows ADD COLUMN source_file_id TEXT;
+ALTER TABLE rows ADD COLUMN original_missing INTEGER NOT NULL DEFAULT 0
+    CHECK (original_missing IN (0, 1));
+"#;
 
 /// Per-reference VIBE details (short key, strength, information extracted) as a JSON array.
 /// NULL means not read yet: rows with references are filled by the startup backfill.

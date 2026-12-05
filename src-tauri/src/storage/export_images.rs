@@ -351,29 +351,7 @@ pub fn resolve_locator_source(
     directory: &DataDirectory,
     locator: &crate::db::RowImageLocator,
 ) -> Option<PathBuf> {
-    if let Some(path) = locator
-        .image_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
-        let path = Path::new(path);
-        if path.is_file() {
-            return Some(path.to_owned());
-        }
-    }
-    if let Some(stored) = locator
-        .stored_image_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
-        let path = directory.root().join(stored);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
+    super::image_paths::resolve_image_path(directory, locator, false)
 }
 
 fn append_unique_source(
@@ -387,40 +365,27 @@ fn append_unique_source(
     }
 }
 
-/// 只解析"完整原件"：外部原图，或明确标记为完整原件的受管副本。
+/// 只解析"完整原件"：可信的外部原图，或明确标记为完整原件的受管副本。
 /// 历史导入产生的无元数据缩略图不算原件——拖出这种副本
 /// 会让 NovelAI 等下游丢失全部元数据，宁可报错也不静默降级。
 pub fn resolve_original_source(
     directory: &DataDirectory,
     locator: &crate::db::RowImageLocator,
 ) -> Result<PathBuf, OriginalSourceError> {
-    if let Some(path) = locator
+    if let Some(path) = super::image_paths::resolve_image_path(directory, locator, true) {
+        return Ok(path);
+    }
+    match locator
         .image_path
         .as_deref()
         .map(str::trim)
-        .filter(|p| !p.is_empty())
+        .filter(|path| !path.is_empty())
     {
-        let path = Path::new(path);
-        if path.is_file() {
-            return Ok(path.to_owned());
+        Some(path) if !locator.stored_image_is_original => {
+            Err(OriginalSourceError::OriginalMissing(PathBuf::from(path)))
         }
-        if !locator.stored_image_is_original {
-            return Err(OriginalSourceError::OriginalMissing(path.to_owned()));
-        }
+        _ => Err(OriginalSourceError::NoOriginal),
     }
-    if locator.stored_image_is_original
-        && let Some(stored) = locator
-            .stored_image_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-    {
-        let path = directory.root().join(stored);
-        if path.is_file() {
-            return Ok(path);
-        }
-    }
-    Err(OriginalSourceError::NoOriginal)
 }
 
 #[derive(Debug, Error)]
@@ -432,24 +397,7 @@ pub enum OriginalSourceError {
 }
 
 fn resolve_source(directory: &DataDirectory, row: &ExportRow) -> Option<PathBuf> {
-    if let Some(path) = row.image_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
-        let path = Path::new(path);
-        if path.is_file() {
-            return Some(path.to_owned());
-        }
-    }
-    if let Some(stored) = row
-        .stored_image_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
-        let path = directory.root().join(stored);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
+    super::image_paths::resolve_image_path(directory, &row.image_locator(), false)
 }
 
 fn validate_naming(naming: ImageFileNaming) -> Result<ImageFileNaming, ImageFilesExportError> {

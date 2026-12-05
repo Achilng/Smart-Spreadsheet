@@ -1,4 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { OriginalMissingBadge } from "../../ui/OriginalMissingBadge";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
@@ -111,7 +112,7 @@ export const GroupSectionCard = memo(function GroupSectionCard({ row, order, sco
       if (event.ctrlKey || event.metaKey || event.shiftKey) toggleOrderedRow(row.id, order, scope, event.shiftKey);
       else useRows.setState({ activeRow: row });
     }}>
-      <div className="r-section-thumb">{hasImage ? <Thumbnail rowId={row.id} alt={label} /> : <span className="r-section-no-image"><ImageOff size={22} /><small>无图片</small></span>}{(badge || Boolean(vibeRefs)) && <span className="r-section-badges">{badge && <span className={`version-badge r-section-model ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeRefs) && <span className="vibe-badge">VIBE ×{vibeRefs}</span>}</span>}</div>
+      <div className="r-section-thumb">{hasImage ? <Thumbnail rowId={row.id} alt={label} /> : <span className="r-section-no-image"><ImageOff size={22} /><small>无图片</small></span>}{(badge || Boolean(vibeRefs) || row.originalMissing) && <span className="r-section-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge r-section-model ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeRefs) && <span className="vibe-badge">VIBE ×{vibeRefs}</span>}</span>}</div>
       <span className="r-section-label">{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}{label}</span>{resolution && <span className="r-section-resolution">{resolution}</span>}
     </button>
   </div></RowContextMenu>;

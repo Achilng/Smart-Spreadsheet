@@ -3,7 +3,7 @@ use rusqlite::TransactionBehavior;
 use super::tags::{
     TARGET_ROWS_TABLE, TagMutationError, create_selection_rows, drop_selection_tables,
 };
-use super::{Database, DatabaseError, RowSelection};
+use super::{Database, DatabaseError, OriginalFileRecord, RowSelection};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteOutcome {
@@ -12,8 +12,8 @@ pub struct DeleteOutcome {
     pub deleted_row_ids: Vec<i64>,
     /// 被删除行引用的受管副本相对路径，供存储层删除文件。
     pub stored_image_paths: Vec<String>,
-    /// 文件夹/单 PNG 来源行引用的原始图片路径，供存储层按需移入回收站。
-    pub original_image_paths: Vec<String>,
+    /// 文件夹/单 PNG 来源行的原图信息，供存储层核对后按需移入回收站。
+    pub original_files: Vec<OriginalFileRecord>,
     /// 压缩包来源行没有独立原文件；请求删除原图时用于结果汇总。
     pub archive_rows: usize,
 }
@@ -31,11 +31,13 @@ impl Database {
 
         let mut deleted_row_ids = Vec::new();
         let mut stored_image_paths = Vec::new();
-        let mut original_image_paths = Vec::new();
+        let mut original_files = Vec::new();
         let mut archive_rows = 0;
         {
             let mut statement = transaction.prepare(&format!(
-                "SELECT rows.id, rows.stored_image_path, batches.source_type, rows.image_path
+                "SELECT rows.id, rows.stored_image_path, batches.source_type, rows.image_path,
+                        rows.source_size, rows.source_mtime, rows.source_file_id,
+                        rows.content_hash, rows.original_missing
                  FROM {TARGET_ROWS_TABLE} AS target
                  JOIN rows ON rows.id = target.id
                  JOIN import_batches AS batches ON batches.id = rows.batch_id
@@ -49,11 +51,19 @@ impl Database {
                 }
                 match row.get::<_, String>(2)?.as_str() {
                     "folder" => {
-                        if let Some(path) = row
+                        let image_path = row
                             .get::<_, Option<String>>(3)?
-                            .filter(|path| !path.trim().is_empty())
-                        {
-                            original_image_paths.push(path);
+                            .filter(|path| !path.trim().is_empty());
+                        if image_path.is_some() {
+                            original_files.push(OriginalFileRecord {
+                                row_id: row.get(0)?,
+                                image_path,
+                                source_size: row.get(4)?,
+                                source_mtime: row.get(5)?,
+                                source_file_id: row.get(6)?,
+                                content_hash: row.get(7)?,
+                                original_missing: row.get(8)?,
+                            });
                         }
                     }
                     "archive" => archive_rows += 1,
@@ -74,7 +84,7 @@ impl Database {
                 .map_err(|_| TagMutationError::Database(DatabaseError::CountOverflow))?,
             deleted_row_ids,
             stored_image_paths,
-            original_image_paths,
+            original_files,
             archive_rows,
         })
     }
@@ -199,7 +209,12 @@ mod tests {
             .delete_rows(&RowSelection::Explicit { row_ids: vec![1, 2] })
             .unwrap();
 
-        assert_eq!(outcome.original_image_paths, vec![r"D:\photos\source.png"]);
+        let paths: Vec<_> = outcome
+            .original_files
+            .iter()
+            .filter_map(|record| record.image_path.as_deref())
+            .collect();
+        assert_eq!(paths, vec![r"D:\photos\source.png"]);
         assert_eq!(outcome.archive_rows, 1);
     }
 

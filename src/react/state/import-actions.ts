@@ -3,7 +3,7 @@ import { errorText, formatCount } from "../../lib/utils/format";
 import { runAction } from "./tasks";
 import { notify } from "./notices";
 const setNotice = ({ text, tone }: { text: string; tone: "success" | "error" }) => notify(text, tone);
-import { useLibrary } from "./library";
+import { reloadRows, useLibrary } from "./library";
 import { useTasks } from "./tasks";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -130,6 +130,8 @@ async function performImageImport(source: string | string[], showResult: boolean
     useLibrary.setState({ snapshot: result.snapshot });
     if (result.added > 0) {
       await refreshLibrary({ snapshot: useLibrary.getState().snapshot!, resetScroll: true });
+    } else if (result.relinkedExisting > 0) {
+      await reloadRows({ keepActive: true });
     }
     if (showResult) {
       const parts = [`新增 ${formatCount(result.added)} 行`];
@@ -138,6 +140,9 @@ async function performImageImport(source: string | string[], showResult: boolean
       }
       if (result.skippedContent > 0) {
         parts.push(`内容重复跳过 ${formatCount(result.skippedContent)} 张`);
+      }
+      if (result.relinkedExisting > 0) {
+        parts.push(`${formatCount(result.relinkedExisting)} 张库里的图找回了原图，已更新原图位置`);
       }
       if (result.changedExisting > 0) {
         parts.push(`其中 ${formatCount(result.changedExisting)} 张源文件有变化（未改动库内数据）`);

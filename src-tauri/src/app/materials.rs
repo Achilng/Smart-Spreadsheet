@@ -417,6 +417,7 @@ mod tests {
         );
         std::fs::write(&original, &bytes).unwrap();
         std::fs::write(&stored, &bytes).unwrap();
+        let original_metadata = std::fs::metadata(&original).unwrap();
         let mut db = directory.open_database().unwrap();
         db.append_batch(
             crate::db::SourceType::Folder,
@@ -424,6 +425,8 @@ mod tests {
             &[crate::db::NewRow {
                 source_ordinal: 1,
                 identity: "material-library".into(),
+                source_size: i64::try_from(original_metadata.len()).ok(),
+                source_mtime: crate::pipeline::scan::modified_nanos(&original_metadata),
                 image_path: Some(original.to_string_lossy().into_owned()),
                 stored_image_rel: Some("stored.png".into()),
                 ..crate::db::NewRow::default()

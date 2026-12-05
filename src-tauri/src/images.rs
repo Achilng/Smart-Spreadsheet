@@ -10,7 +10,7 @@ use image::{DynamicImage, ImageFormat, ImageReader};
 use thiserror::Error;
 
 use crate::db::{DatabaseError, RowImageLocator};
-use crate::storage::{DataDirectory, StorageError};
+use crate::storage::{DataDirectory, ImageSource, StorageError, image_sources};
 
 const THUMBNAIL_MAX_EDGE: u32 = 256;
 const GALLERY_PREVIEW_MAX_EDGE: u32 = 1024;
@@ -105,19 +105,23 @@ pub(crate) fn load_row_image(
     locator: &RowImageLocator,
     variant: ImageVariant,
 ) -> Result<ImagePayload, RowImageError> {
-    let mut external_error = "未配置路径".to_owned();
-    if let Some(path) = nonempty_path(locator.image_path.as_deref()) {
-        match load_external(directory, locator.row_id, path, variant) {
-            Ok(payload) => return Ok(payload),
-            Err(error) => external_error = error.to_string(),
-        }
-    }
-
+    // 原位置的文件必须和记录对得上才用，否则可能是被同名新图顶替的别的图片。
+    let mut external_error = "未配置路径或原图已变化".to_owned();
     let mut stored_error = "无受管副本".to_owned();
-    if let Some(relative) = nonempty_text(locator.stored_image_path.as_deref()) {
-        match load_stored(directory, locator.row_id, relative, variant) {
-            Ok(payload) => return Ok(payload),
-            Err(error) => stored_error = error.to_string(),
+    for source in image_sources(locator, false) {
+        match source {
+            ImageSource::External(path) => {
+                match load_external(directory, locator.row_id, &path, variant) {
+                    Ok(payload) => return Ok(payload),
+                    Err(error) => external_error = error.to_string(),
+                }
+            }
+            ImageSource::Stored(relative) => {
+                match load_stored(directory, locator.row_id, relative, variant) {
+                    Ok(payload) => return Ok(payload),
+                    Err(error) => stored_error = error.to_string(),
+                }
+            }
         }
     }
 
@@ -389,14 +393,6 @@ fn cache_prune_due(previous_writes: usize, previous_bytes: u64, written_bytes: u
             >= CACHE_PRUNE_NEW_BYTES.saturating_sub(previous_bytes % CACHE_PRUNE_NEW_BYTES)
 }
 
-fn nonempty_path(value: Option<&str>) -> Option<&Path> {
-    nonempty_text(value).map(Path::new)
-}
-
-fn nonempty_text(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|value| !value.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -444,6 +440,9 @@ mod tests {
             ),
             stored_image_path: Some("files/1/embedded/row-1.png".into()),
             stored_image_is_original: false,
+            source_size: None,
+            source_mtime: None,
+            original_missing: false,
         };
 
         let first = load_row_image(&directory, &locator, ImageVariant::Thumbnail).unwrap();
@@ -477,6 +476,9 @@ mod tests {
             image_path: Some(external.to_string_lossy().into_owned()),
             stored_image_path: Some("files/1/missing.png".into()),
             stored_image_is_original: true,
+            source_size: None,
+            source_mtime: None,
+            original_missing: false,
         };
 
         let payload = load_row_image(&directory, &locator, ImageVariant::Preview).unwrap();
@@ -499,6 +501,9 @@ mod tests {
             image_path: Some(external.to_string_lossy().into_owned()),
             stored_image_path: None,
             stored_image_is_original: true,
+            source_size: None,
+            source_mtime: None,
+            original_missing: false,
         };
 
         let thumbnail = load_row_image(&directory, &locator, ImageVariant::Thumbnail).unwrap();

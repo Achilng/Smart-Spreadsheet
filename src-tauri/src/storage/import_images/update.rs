@@ -12,7 +12,9 @@ use crate::pipeline::scan::collect_png_files;
 use crate::pipeline::{cancel, parallel};
 use crate::storage::content_hash::sha256_file;
 use crate::storage::perceptual_hash::compute_phash;
-use crate::storage::{DataDirectory, canonical_display_path};
+use crate::storage::{
+    DataDirectory, canonical_display_path, check_original, read_file_id,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -63,7 +65,34 @@ impl DataDirectory {
             .collect::<Vec<_>>();
 
         let mut database = self.open_database()?;
-        let exact_targets = database.existing_image_targets(&identities)?;
+        let mut exact_targets = database.existing_image_targets(&identities)?;
+        // 同一位置上的文件变了时先核对旧记录的原图：原图被移走或被替换，
+        // 这个位置上就是另一张图，不能按位置把它的信息写进旧记录。
+        // 它仍会继续参与下面的内容指纹 / 元数据匹配（原地改过元数据的同一张图会在那里认回）。
+        if source_type == SourceType::Folder {
+            for (image, identity) in images.iter().zip(&identities) {
+                if !exact_targets.contains_key(identity) {
+                    continue;
+                }
+                let Some(record) = database.original_file_record_by_identity(identity)? else {
+                    continue;
+                };
+                let unchanged = record.source_size.is_some()
+                    && record.source_size == i64::try_from(image.size).ok()
+                    && record.source_mtime == image.modified_nanos;
+                if unchanged {
+                    continue;
+                }
+                let check = check_original(&record, false);
+                let still_here = check.still_at_recorded_path();
+                if let Some(update) = check.into_update(record.row_id) {
+                    database.apply_original_file_updates(&[update])?;
+                }
+                if !still_here {
+                    exact_targets.remove(identity);
+                }
+            }
+        }
         let mut assignments = HashMap::new();
         let mut assigned_rows = HashSet::new();
         for (index, identity) in identities.iter().enumerate() {
@@ -268,6 +297,10 @@ impl DataDirectory {
                 image_path,
                 source_size: i64::try_from(image.source.size).ok(),
                 source_mtime: image.source.modified_nanos,
+                source_file_id: match source_type {
+                    SourceType::Archive => None,
+                    _ => read_file_id(&image.source.absolute_path),
+                },
                 positive_prompt: image.positive_prompt,
                 character_prompt: image.character_prompt,
                 negative_prompt: image.negative_prompt,

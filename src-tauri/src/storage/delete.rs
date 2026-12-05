@@ -4,7 +4,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
-use super::{DataDirectory, StorageError};
+use super::{DataDirectory, StorageError, check_original};
 use crate::db::{RowSelection, TagMutationError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct RowDeletionReport {
     pub trashed_original_files: usize,
     /// 原始图片移入回收站失败的文件数（数据库行仍已删除）。
     pub original_file_failures: usize,
+    /// 原图已被移走或被别的图替换、没能找到的张数：这些源文件没有删除。
+    pub original_files_not_found: usize,
     /// 压缩包来源没有独立原文件，勾选删除原图时跳过的行数。
     pub archive_rows_skipped: usize,
 }
@@ -64,13 +66,21 @@ impl DataDirectory {
 
         let mut trashed_original_files = 0;
         let mut original_file_failures = 0;
+        let mut original_files_not_found = 0;
         if trash_originals {
+            // 删之前逐张核对内容指纹：原位置上如果已经是别的图（原图被移走后
+            // 同名新图占了位置），绝不能删；原图移到别处的按文件编号找过去删。
             let mut seen = HashSet::new();
-            for original in &outcome.original_image_paths {
-                if !seen.insert(original) {
+            for record in &outcome.original_files {
+                let check = check_original(record, true);
+                let Some(original) = check.found_path() else {
+                    original_files_not_found += 1;
+                    continue;
+                };
+                if !seen.insert(original.to_string_lossy().to_lowercase()) {
                     continue;
                 }
-                if trash_file(Path::new(original)) {
+                if trash_file(original) {
                     trashed_original_files += 1;
                 } else {
                     original_file_failures += 1;
@@ -105,6 +115,7 @@ impl DataDirectory {
             cleanup_failures,
             trashed_original_files,
             original_file_failures,
+            original_files_not_found,
             archive_rows_skipped: if trash_originals {
                 outcome.archive_rows
             } else {
@@ -168,6 +179,10 @@ mod tests {
         let directory = DataDirectory::initialize(&temporary.data).unwrap();
         let successful = temporary.root.join("successful.png");
         let failed = temporary.root.join("failed.png");
+        // 删除前会核对内容指纹：原图文件要真实存在且和记录一致。
+        fs::write(&successful, b"successful original").unwrap();
+        fs::write(&failed, b"failed original").unwrap();
+        let hash_of = |path: &Path| Some(crate::storage::content_hash::sha256_file(path).unwrap());
         let mut database = directory.open_database().unwrap();
         database
             .append_batch(
@@ -178,12 +193,14 @@ mod tests {
                         source_ordinal: 1,
                         identity: "file:successful".into(),
                         image_path: Some(successful.to_string_lossy().into_owned()),
+                        content_hash: hash_of(&successful),
                         ..crate::db::NewRow::default()
                     },
                     crate::db::NewRow {
                         source_ordinal: 2,
                         identity: "file:failed".into(),
                         image_path: Some(failed.to_string_lossy().into_owned()),
+                        content_hash: hash_of(&failed),
                         ..crate::db::NewRow::default()
                     },
                 ],

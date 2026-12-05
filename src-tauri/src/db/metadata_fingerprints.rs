@@ -1,24 +1,18 @@
 use rusqlite::params;
 
+use super::images::{LOCATOR_COLUMNS, read_locator};
 use super::{Database, DatabaseError, RowImageLocator};
 
 impl Database {
     pub fn missing_metadata_fingerprints(&self) -> Result<Vec<RowImageLocator>, DatabaseError> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, image_path, stored_image_path, stored_image_is_original
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {LOCATOR_COLUMNS}
              FROM rows
              WHERE metadata_fingerprint IS NULL
-             ORDER BY id",
-        )?;
+             ORDER BY id"
+        ))?;
         let stored = statement
-            .query_map([], |row| {
-                Ok(RowImageLocator {
-                    row_id: row.get(0)?,
-                    image_path: row.get(1)?,
-                    stored_image_path: row.get(2)?,
-                    stored_image_is_original: row.get(3)?,
-                })
-            })?
+            .query_map([], read_locator)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(stored)
     }

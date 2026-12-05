@@ -48,6 +48,7 @@ pub(crate) struct DeleteResultDto {
     pub(super) cleanup_failures: usize,
     pub(super) trashed_original_files: usize,
     pub(super) original_file_failures: usize,
+    pub(super) original_files_not_found: usize,
     pub(super) archive_rows_skipped: usize,
 }
 
@@ -62,6 +63,7 @@ pub(crate) struct ImageImportResultDto {
     pub(super) skipped_existing: u64,
     pub(super) skipped_content: u64,
     pub(super) changed_existing: u64,
+    pub(super) relinked_existing: u64,
     pub(super) metadata_rejected: u64,
     pub(super) rejected_moved: u64,
     pub(super) rejected_move_failures: u64,

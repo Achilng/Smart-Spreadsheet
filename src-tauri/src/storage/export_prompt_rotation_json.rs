@@ -245,6 +245,10 @@ mod tests {
             image_folder: None,
             image_path: None,
             stored_image_path: None,
+            stored_image_is_original: false,
+            source_size: None,
+            source_mtime: None,
+            original_missing: false,
             tags: Vec::new(),
         };
         assert_eq!(prompt_rotation_item_name(&row, 4), "图片 005");

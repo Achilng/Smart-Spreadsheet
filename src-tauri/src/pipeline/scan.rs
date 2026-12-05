@@ -86,13 +86,18 @@ fn source_image(path: &Path, relative_path: String, metadata: &fs::Metadata) -> 
         absolute_path: path.to_owned(),
         relative_path,
         size: metadata.len(),
-        modified_nanos: metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|duration| i64::try_from(duration.as_nanos()).ok()),
+        modified_nanos: modified_nanos(metadata),
         created: metadata.created().ok(),
     }
+}
+
+/// 修改时间（自 1970 年起的纳秒数），与导入时记录的 source_mtime 同一口径。
+pub fn modified_nanos(metadata: &fs::Metadata) -> Option<i64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_nanos()).ok())
 }
 
 fn should_skip_entry(entry: &walkdir::DirEntry) -> bool {

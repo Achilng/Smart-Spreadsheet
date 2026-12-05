@@ -53,6 +53,8 @@ pub struct ImageImportOutcome {
     pub skipped_existing: u64,
     pub skipped_content: u64,
     pub changed_existing: u64,
+    /// 库里已有、但原图找不到的图片：这次导入的正是它的原图，已把原图位置更新过来。
+    pub relinked_existing: u64,
     /// 因读取失败或正负提示词均为空而拒绝入库的图片数。
     pub metadata_rejected: u64,
     /// 成功移动到用户配置目录的异常图片数。

@@ -20,7 +20,26 @@ pub struct ExportRow {
     pub image_folder: Option<String>,
     pub image_path: Option<String>,
     pub stored_image_path: Option<String>,
+    pub stored_image_is_original: bool,
+    pub source_size: Option<i64>,
+    pub source_mtime: Option<i64>,
+    pub original_missing: bool,
     pub tags: Vec<String>,
+}
+
+impl ExportRow {
+    /// 决定导出时读哪个图片文件（见 storage::image_paths）。
+    pub fn image_locator(&self) -> super::RowImageLocator {
+        super::RowImageLocator {
+            row_id: self.id,
+            image_path: self.image_path.clone(),
+            stored_image_path: self.stored_image_path.clone(),
+            stored_image_is_original: self.stored_image_is_original,
+            source_size: self.source_size,
+            source_mtime: self.source_mtime,
+            original_missing: self.original_missing,
+        }
+    }
 }
 
 impl Database {
@@ -39,7 +58,9 @@ impl Database {
             let mut statement = transaction.prepare(&format!(
                 "SELECT rows.id, rows.time, rows.positive_prompt, rows.character_prompt,
                         rows.negative_prompt, rows.note, rows.artists, rows.image_folder,
-                        rows.image_path, rows.stored_image_path
+                        rows.image_path, rows.stored_image_path,
+                        rows.stored_image_is_original, rows.source_size, rows.source_mtime,
+                        rows.original_missing
                  FROM {TARGET_ROWS_TABLE} AS target
                  JOIN rows ON rows.id = target.id
                  ORDER BY rows.id"
@@ -57,6 +78,10 @@ impl Database {
                     image_folder: row.get(7)?,
                     image_path: row.get(8)?,
                     stored_image_path: row.get(9)?,
+                    stored_image_is_original: row.get(10)?,
+                    source_size: row.get(11)?,
+                    source_mtime: row.get(12)?,
+                    original_missing: row.get(13)?,
                     tags: Vec::new(),
                 });
             }

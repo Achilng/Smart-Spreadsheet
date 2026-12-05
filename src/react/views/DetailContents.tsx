@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { OriginalMissingBadge } from "../ui/OriginalMissingBadge";
 import { DetailPrompt } from "./DetailPrompt";
 import { DetailCharacters } from "./DetailCharacters";
 import { markArtistRepresentative } from "../state/artist-representatives";
@@ -47,8 +48,9 @@ export function DetailContents({ row }: { row: RowRecord }) {
   return <><DetailTags row={row} /><div className="r-detail-scroll rd-contents">
     <div className="rd-preview"><button className="rd-preview-button" type="button" aria-label={`放大预览：${rowFileName(row) || `第 ${row.sourceOrdinal} 行图片`}`} disabled={!hasImage} onMouseDown={event => { if (hasImage) beginFileDrag(event.nativeEvent, row.id, () => { drag.current = true; }, () => { setTimeout(() => { drag.current = false; }, 0); }); }} onClick={() => { if (!drag.current) setLightbox(true); }}>
       {image.url && decoded ? <img src={image.url} alt={rowFileName(row) || "图片预览"} draggable={false} onError={() => setDecoded(false)} /> : <span className="rd-preview-empty">{!hasImage ? <><ImageOff size={22} />无图片</> : image.error || !decoded ? <><ImageOff size={22} />图片不可用</> : "正在加载图片…"}</span>}
-      <span className="rd-preview-badges">{badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeCount) && <span className="vibe-badge" title={`原图元数据包含 ${vibeCount} 个 VIBE 引用，拖到 NovelAI 可一并导入`}>VIBE ×{vibeCount}</span>}</span>{hasImage && <span className="rd-preview-open"><Maximize2 size={13} />查看原图</span>}
+      <span className="rd-preview-badges">{badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeCount) && <span className="vibe-badge" title={`原图元数据包含 ${vibeCount} 个 VIBE 引用，拖到 NovelAI 可一并导入`}>VIBE ×{vibeCount}</span>}{row.originalMissing && <OriginalMissingBadge />}</span>{hasImage && <span className="rd-preview-open"><Maximize2 size={13} />查看原图</span>}
     </button><button type="button" className="rd-representative" data-active={row.artistRepresentative} aria-pressed={row.artistRepresentative} aria-label={row.artistRepresentative ? "取消代表图" : "设为代表图"} title={row.artists?.trim() ? "按画师串去重时优先显示这张图片" : "此图片暂无画师串"} disabled={busy || !row.artists?.trim()} onClick={() => void markArtistRepresentative(row, !row.artistRepresentative)}><Bookmark size={13} />{row.artistRepresentative ? "代表图" : "设为代表图"}</button>{image.error && <div className="rd-preview-retry"><span>{image.url ? "高清预览加载失败" : "预览加载失败"}</span><Button size="sm" variant="ghost" onClick={image.retry}>重新加载</Button></div>}</div>
+    {row.originalMissing && <p className="rd-original-missing" role="note"><strong>原图找不到了</strong>可能被移走、删除，或原位置被同名的新图替换。现在显示的是库里保存的副本，查看、导出、拖出都不受影响；右键删除时不会删除任何源文件。把原图拖进软件即可重新关联。</p>}
     <DetailOrganization row={row} />
     <DetailPrompt row={row} />
     <DetailCharacters row={row} />

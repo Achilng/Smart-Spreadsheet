@@ -109,6 +109,8 @@ pub struct RowRecord {
     pub generation_cfg_rescale: Option<String>,
     pub generation_noise_schedule: Option<String>,
     pub metadata_failed: bool,
+    /// 原图被移走或被别的图替换、没能找回；界面上会标记，显示用库内副本。
+    pub original_missing: bool,
     pub vibe_reference_count: Option<u32>,
     /// 逐项 VIBE 明细 JSON（`[{"key","strength","info"}]`）；只供后端使用，不发给界面。
     #[serde(skip)]
@@ -899,7 +901,8 @@ pub(super) fn query_page_metadata(connection: &Connection) -> Result<Vec<RowReco
                 rows.generation_seed, rows.generation_scale,
                 rows.generation_cfg_rescale, rows.generation_noise_schedule,
                 rows.metadata_failed, rows.vibe_reference_count, rows.group_id, groups.name, rows.artist_llm, rows.favorite,
-                rows.id IN (SELECT row_id FROM artist_representatives), rows.vibe_details
+                rows.id IN (SELECT row_id FROM artist_representatives), rows.vibe_details,
+                rows.original_missing
          FROM {PAGE_ROWS_TABLE} AS page
          JOIN rows ON rows.id = page.id
          LEFT JOIN groups ON groups.id = rows.group_id
@@ -934,6 +937,7 @@ pub(super) fn query_page_metadata(connection: &Connection) -> Result<Vec<RowReco
                     .map(format_generation_scale),
                 generation_noise_schedule: row.get(20)?,
                 metadata_failed: row.get(21)?,
+                original_missing: row.get(29)?,
                 vibe_reference_count: row.get(22)?,
                 vibe_details: row.get(28)?,
                 group_id: row.get(23)?,

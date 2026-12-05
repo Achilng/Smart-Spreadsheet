@@ -186,6 +186,7 @@
 .r-table-row > .r-table-check { display: flex; justify-content: center; padding: 0; }
 .r-table-row > .r-table-thumb { padding: 0; overflow: hidden; border-radius: var(--radius-xs); background: var(--surface-2); }
 .r-table-thumb img { object-fit: cover; }
+.r-table-missing { display: block; overflow: hidden; color: var(--danger); font-size: var(--font-xs); text-overflow: ellipsis; }
 .r-table-tags { display: flex; align-items: center; gap: 4px; }
 .r-table-tags > span { max-width: 85px; padding: 1px 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--surface-3); color: var(--text-2); font-size: var(--font-xs); text-overflow: ellipsis; }
 .r-llm-badge {

@@ -44,6 +44,8 @@
 .rd-group { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; }
 .rd-group > span { overflow: hidden; font-size: var(--font-sm); text-overflow: ellipsis; white-space: nowrap; }
 .rd-metadata-warning { margin-top: 8px; color: var(--danger); font-size: var(--font-xs); }
+.rd-original-missing { margin: 0 0 12px; padding: 8px 10px; border-radius: var(--radius-s); background: var(--danger-soft); color: var(--text-2); font-size: var(--font-xs); line-height: 1.6; }
+.rd-original-missing > strong { display: block; color: var(--danger); font-size: var(--font-sm); }
 
 /* ---- Tag editor ---- */
 .rd-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }

@@ -198,6 +198,7 @@ pub fn run() {
             app::commands::library::migrate_data_directory,
             app::commands::maintenance::backfill_perceptual_hashes,
             app::commands::maintenance::backfill_vibe_statuses,
+            app::commands::maintenance::verify_original_files,
             app::commands::maintenance::backfill_style_signatures,
             app::commands::compare::query_compare_custom,
             app::commands::compare::get_compare_sample,

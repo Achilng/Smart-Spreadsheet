@@ -30,7 +30,11 @@ pub(crate) fn get_row_file_path(
     Ok(absolute.to_string_lossy().into_owned())
 }
 
+/// 原图还在（或按文件编号找到了新位置）就用原图；原图找不到时用库里存的副本。
 fn row_file_path(row_id: i64, runtime: &AppRuntime) -> Result<PathBuf, String> {
+    if let Some(original) = runtime.locate_original_file(row_id).map_err(error_text)? {
+        return Ok(original);
+    }
     let directory = runtime.active_directory().map_err(error_text)?;
     let locator = directory
         .open_database()

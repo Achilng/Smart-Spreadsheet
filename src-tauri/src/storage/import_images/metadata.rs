@@ -85,6 +85,10 @@ pub(super) fn build_new_row(
     content_hash: Option<String>,
     perceptual_hash: Option<String>,
 ) -> Result<NewRow, std::io::Error> {
+    let source_file_id = match context.source_type {
+        SourceType::Archive => None,
+        _ => crate::storage::read_file_id(&image.source.absolute_path),
+    };
     let (image_path, stored_image_rel) = match context.source_type {
         SourceType::Archive => {
             // 副本移动到暂存目录（同盘瞬间完成，跨盘回退复制），保持包内目录结构。
@@ -121,6 +125,7 @@ pub(super) fn build_new_row(
         identity: identity.to_owned(),
         source_size: i64::try_from(image.source.size).ok(),
         source_mtime: image.source.modified_nanos,
+        source_file_id,
         content_hash,
         perceptual_hash,
         metadata_fingerprint: image.metadata_fingerprint,

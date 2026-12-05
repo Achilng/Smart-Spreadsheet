@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { ORIGINAL_MISSING_HINT } from "../ui/OriginalMissingBadge";
 import { ensureVisibleRowPages, PAGE_SIZE, reloadRows, clearFilters, useRows } from "../state/library";
 import { isSelected, toggleRow, useSelection } from "../state/selection";
 import { useWorkspace } from "../state/workspace";
@@ -47,7 +48,7 @@ export function Table() {
           onKeyDown={event => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); show(); } }}>
           <div role="cell" className="r-table-check"><Checkbox aria-label={`选择第 ${row.sourceOrdinal} 行`} checked={isSelected(row.id, selection)} onClick={event => { event.stopPropagation(); toggleRow(row.id, index, event.shiftKey); }} /></div>
           <div role="cell" onMouseDown={event => { dragged.current = false; if (row.imagePath || row.storedImagePath) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; }); }} className="r-table-thumb" style={{ height: Math.max(24, height - 16), width: thumbWidth - 12 }}><Thumbnail hasImage={Boolean(row.imagePath || row.storedImagePath)} rowId={row.id} alt={`第 ${row.sourceOrdinal} 行缩略图`} /></div>
-          <div role="cell" className="r-muted">#{row.sourceOrdinal}</div>
+          <div role="cell" className="r-muted">#{row.sourceOrdinal}{row.originalMissing && <span className="r-table-missing" title={ORIGINAL_MISSING_HINT}>原图找不到</span>}</div>
           <div role="cell" title={row.time ?? ""}>{row.time ?? "—"}</div>
           <div role="cell" title={row.positivePrompt ?? ""}>{row.positivePrompt ?? "—"}</div>
           <div role="cell" title={row.characterPrompt ?? ""}>{row.characterPrompt ?? "—"}</div>

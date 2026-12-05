@@ -6,12 +6,18 @@ use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
 use super::types::{ImageImportError, ImageImportOutcome, ImageImportProgress, ImageImportStage};
 use crate::db::identity::{archive_member_identity, file_identity};
-use crate::db::{DatabaseError, NewRow, RuleExecutionSummary, RuleExecutionTrigger, SourceType};
+use crate::db::{
+    DatabaseError, NewRow, OriginalFileUpdate, RuleExecutionSummary, RuleExecutionTrigger,
+    SourceType,
+};
 use crate::pipeline::scan::{SourceImage, collect_png_files};
 use crate::pipeline::{cancel, parallel};
 use crate::storage::content_hash::sha256_file;
 use crate::storage::perceptual_hash::compute_phash;
-use crate::storage::{DataDirectory, StagingDir, StorageError, canonical_display_path};
+use crate::storage::{
+    DataDirectory, OriginalCheck, StagingDir, StorageError, canonical_display_path,
+    check_original, read_file_id,
+};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,7 +129,34 @@ impl DataDirectory {
 
         let mut database = self.open_database()?;
         let artist_prefix_enabled = database.auto_artist_prefix_on_import()?;
-        let existing = database.existing_identities(&identities)?;
+        let mut existing = database.existing_identities(&identities)?;
+        // 同一位置上的文件和库里记录的不一样（大小或修改时间变了）时，先核对旧记录的原图：
+        // 原图被移走（按文件编号找到）就更新它的位置；找不到就标记并让出位置。
+        // 这两种情况下这个位置上的文件都是另一张图，按新图处理。
+        if source_type == SourceType::Folder {
+            for (image, identity) in images.iter().zip(&identities) {
+                if !existing.contains(identity) {
+                    continue;
+                }
+                let Some(record) = database.original_file_record_by_identity(identity)? else {
+                    continue;
+                };
+                let unchanged = record.source_size == i64::try_from(image.size).ok()
+                    && record.source_mtime == image.modified_nanos
+                    && record.source_size.is_some();
+                if unchanged {
+                    continue;
+                }
+                let check = check_original(&record, false);
+                let still_here = check.still_at_recorded_path();
+                if let Some(update) = check.into_update(record.row_id) {
+                    database.apply_original_file_updates(&[update])?;
+                }
+                if !still_here {
+                    existing.remove(identity);
+                }
+            }
+        }
 
         // 拆分已存在与新增：已存在的行只带身份键与变化检测字段，不读元数据。
         let mut indexed_rows: Vec<(usize, NewRow)> = Vec::with_capacity(images.len());
@@ -202,12 +235,28 @@ impl DataDirectory {
             .collect::<Vec<_>>();
         let mut seen_content: HashSet<String> =
             database.existing_content_hashes(&candidate_hashes)?;
+        let library_hashes = seen_content.clone();
+        // 和库里已有图片内容相同、但那张图的原图已经找不到时，这张就是它的原图：
+        // 写库前把原图位置更新到这里（只改位置，不动提示词、TAG、备注）。
+        let mut relink_candidates: Vec<(PathBuf, String, i64, Option<i64>, String)> = Vec::new();
         let mut new_jobs: Vec<(usize, ParsedImage, Option<String>)> = Vec::new();
         for (index, image, content_hash) in hashed {
             let duplicate = content_hash
                 .as_ref()
                 .is_some_and(|hash| !seen_content.insert(hash.clone()));
             if duplicate {
+                if source_type == SourceType::Folder
+                    && let Some(hash) = content_hash.as_ref()
+                    && library_hashes.contains(hash)
+                {
+                    relink_candidates.push((
+                        image.source.absolute_path.clone(),
+                        format!("{scan_root_display}\\{}", image.source.relative_path),
+                        i64::try_from(image.source.size).unwrap_or(i64::MAX),
+                        image.source.modified_nanos,
+                        hash.clone(),
+                    ));
+                }
                 indexed_rows.push((
                     index,
                     NewRow {
@@ -293,6 +342,34 @@ impl DataDirectory {
         if cancel::is_requested() {
             return Err(ImageImportError::Cancelled);
         }
+        let mut relinked_existing = 0_u64;
+        for (absolute, display_path, size, mtime, hash) in relink_candidates {
+            let records = database.original_file_records_by_content_hash(&hash)?;
+            let [record] = records.as_slice() else {
+                continue;
+            };
+            let check = check_original(record, false);
+            if check != OriginalCheck::Missing {
+                // 原图其实还在（比如外接硬盘重新插上了）：只刷新它自己的状态。
+                if let Some(update) = check.into_update(record.row_id) {
+                    database.apply_original_file_updates(&[update])?;
+                }
+                continue;
+            }
+            database.apply_original_file_updates(&[OriginalFileUpdate::Found {
+                row_id: record.row_id,
+                path: display_path,
+                size: Some(size),
+                mtime,
+                file_id: read_file_id(&absolute),
+            }])?;
+            if database.original_file_records_for_rows(&[record.row_id])?
+                .first()
+                .is_some_and(|updated| !updated.original_missing)
+            {
+                relinked_existing += 1;
+            }
+        }
         let outcome = database.append_batch(source_type, &input_display, &rows, |batch_id| {
             if !has_staged_files {
                 return Ok(());
@@ -349,6 +426,7 @@ impl DataDirectory {
             skipped_existing: outcome.skipped_existing,
             skipped_content: outcome.skipped_content,
             changed_existing: outcome.changed_existing,
+            relinked_existing,
             metadata_rejected,
             rejected_moved,
             rejected_move_failures,

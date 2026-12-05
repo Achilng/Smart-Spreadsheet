@@ -10,47 +10,53 @@ pub struct RowImageLocator {
     pub stored_image_path: Option<String>,
     /// 该受管副本是否为完整原件；历史缩略图副本为 false。
     pub stored_image_is_original: bool,
+    /// 导入（或最近一次核对）时原图的大小和修改时间：原位置的文件对不上就不再使用。
+    pub source_size: Option<i64>,
+    pub source_mtime: Option<i64>,
+    /// 原图已确认找不到（被移走或被别的图替换）。
+    pub original_missing: bool,
+}
+
+/// 读取 RowImageLocator 的列，顺序与 `read_locator` 一致。
+pub(crate) const LOCATOR_COLUMNS: &str = "id, image_path, stored_image_path, stored_image_is_original,
+     source_size, source_mtime, original_missing";
+
+pub(crate) fn read_locator(row: &rusqlite::Row<'_>) -> rusqlite::Result<RowImageLocator> {
+    Ok(RowImageLocator {
+        row_id: row.get(0)?,
+        image_path: row.get(1)?,
+        stored_image_path: row.get(2)?,
+        stored_image_is_original: row.get(3)?,
+        source_size: row.get(4)?,
+        source_mtime: row.get(5)?,
+        original_missing: row.get(6)?,
+    })
 }
 
 impl Database {
     pub fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
         self.connection
             .query_row(
-                "SELECT id, image_path, stored_image_path, stored_image_is_original
-                 FROM rows WHERE id = ?1",
+                &format!("SELECT {LOCATOR_COLUMNS} FROM rows WHERE id = ?1"),
                 [row_id],
-                |row| {
-                    Ok(RowImageLocator {
-                        row_id: row.get(0)?,
-                        image_path: row.get(1)?,
-                        stored_image_path: row.get(2)?,
-                        stored_image_is_original: row.get(3)?,
-                    })
-                },
+                read_locator,
             )
             .optional()?
             .ok_or(DatabaseError::RowNotFound(row_id))
     }
 
     pub fn missing_vibe_statuses(&self) -> Result<Vec<RowImageLocator>, DatabaseError> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, image_path, stored_image_path, stored_image_is_original
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {LOCATOR_COLUMNS}
              FROM rows
              WHERE vibe_reference_count IS NULL
                 OR (vibe_reference_count > 0 AND vibe_signature IS NULL)
                 OR (vibe_reference_count > 0 AND vibe_details IS NULL)
                 OR generation_model IS NULL
-             ORDER BY id",
-        )?;
+             ORDER BY id"
+        ))?;
         Ok(statement
-            .query_map([], |row| {
-                Ok(RowImageLocator {
-                    row_id: row.get(0)?,
-                    image_path: row.get(1)?,
-                    stored_image_path: row.get(2)?,
-                    stored_image_is_original: row.get(3)?,
-                })
-            })?
+            .query_map([], read_locator)?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -178,6 +184,9 @@ mod tests {
                 image_path: Some(r"D:\Packs\pack.zip > sample.png".into()),
                 stored_image_path: Some("files/1/sample.png".into()),
                 stored_image_is_original: true,
+                source_size: None,
+                source_mtime: None,
+                original_missing: false,
             }
         );
         assert!(matches!(

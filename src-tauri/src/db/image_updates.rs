@@ -18,6 +18,8 @@ pub struct ExistingImageUpdate {
     pub image_path: String,
     pub source_size: Option<i64>,
     pub source_mtime: Option<i64>,
+    /// 原图文件编号；压缩包来源为 None。
+    pub source_file_id: Option<String>,
     pub positive_prompt: Option<String>,
     pub character_prompt: Option<String>,
     pub negative_prompt: Option<String>,
@@ -197,7 +199,9 @@ impl Database {
                     generation_cfg_rescale = ?24,
                     generation_noise_schedule = ?25,
                     style_signature = ?26,
-                    vibe_details = ?27
+                    vibe_details = ?27,
+                    source_file_id = ?28,
+                    original_missing = 0
                  WHERE id = ?1",
             )?;
             for update in updates {
@@ -229,6 +233,7 @@ impl Database {
                     update.generation_noise_schedule,
                     crate::pipeline::style_signature_of(update.positive_prompt.as_deref()),
                     update.vibe_details,
+                    update.source_file_id,
                 ])? as u64;
             }
         }
@@ -274,6 +279,7 @@ mod tests {
                 image_path: r"D:\moved\one.png".into(),
                 source_size: Some(100),
                 source_mtime: Some(200),
+                source_file_id: None,
                 positive_prompt: Some("new prompt".into()),
                 character_prompt: Some("new character".into()),
                 negative_prompt: Some("new negative".into()),

@@ -13,6 +13,7 @@ export interface ImageImportResult {
   skippedExisting: number;
   skippedContent: number;
   changedExisting: number;
+  relinkedExisting: number;
   metadataRejected: number;
   rejectedMoved: number;
   rejectedMoveFailures: number;
@@ -61,6 +62,7 @@ export interface DeleteResult {
   cleanupFailures: number;
   trashedOriginalFiles: number;
   originalFileFailures: number;
+  originalFilesNotFound: number;
   archiveRowsSkipped: number;
 }
 
@@ -109,6 +111,8 @@ export interface RowRecord {
   generationCfgRescale: string | null;
   generationNoiseSchedule: string | null;
   metadataFailed: boolean;
+  /** 原图被移走或被别的图替换、没能找回；显示的是库里保存的副本。 */
+  originalMissing?: boolean;
   vibeReferenceCount: number | null;
   tags: string[];
   groupId: number | null;

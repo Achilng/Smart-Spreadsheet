@@ -8,6 +8,8 @@ mod export_prompt_rotation_json;
 mod export_xlsx;
 mod import_images;
 mod metadata_fingerprint;
+mod file_id;
+mod original_files;
 mod migration;
 mod perceptual_hash;
 mod prompt_docs;
@@ -47,6 +49,10 @@ pub use perceptual_hash::{
 };
 pub(crate) use perceptual_hash::{compute_phash_bytes, phash_distance};
 pub use prompt_docs::{PromptDocAsset, PromptDocDetail, PromptDocError, PromptDocSummary};
+pub use original_files::OriginalFilesProgress;
+pub(crate) use original_files::{OriginalCheck, check_original};
+pub(crate) use file_id::read_file_id;
+pub(crate) use image_paths::{ImageSource, image_sources};
 pub use style_signatures::StyleSignatureProgress;
 pub use vibe_status::VibeStatusProgress;
 

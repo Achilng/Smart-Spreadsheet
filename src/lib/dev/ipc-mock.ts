@@ -776,6 +776,7 @@ export function installIpcMock(): void {
         case "get_dedupe_cluster_members": return rowPage(sortMemberRows(clustersFor(payload as Partial<RowQuery>).get(String(payload.key)) ?? [], payload.sort), Number(payload.offset), Number(payload.limit));
         case "set_dedupe_alias": { const key = `${payload.dedupe}:${payload.key}`; const alias = String(payload.alias).trim(); if (alias) aliases.set(key, alias); else aliases.delete(key); return null; }
         case "list_distinct_artists": return ["artist:alpha", "artist:beta"];
+        case "verify_original_files": return { total: 0, processed: 0, relinked: 0, recovered: 0, newlyMissing: 0, missing: 0 };
         case "backfill_vibe_statuses":
         case "backfill_style_signatures": return { total: 0, processed: 0, updated: 0, unreadable: 0 };
         case "plugin:window|is_maximized": return false;

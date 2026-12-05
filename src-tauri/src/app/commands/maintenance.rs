@@ -20,6 +20,23 @@ pub(crate) async fn backfill_perceptual_hashes(
     .map_err(|error| format!("感知哈希计算任务异常中止: {error}"))?
 }
 
+/// 启动后在后台核对全库原图：被移走的按文件编号找回，找不到的打上标记。
+#[tauri::command]
+pub(crate) async fn verify_original_files(
+    app: tauri::AppHandle,
+) -> Result<crate::storage::OriginalFilesProgress, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<AppRuntime>();
+        runtime
+            .verify_original_files(|progress| {
+                let _ = app.emit("original-files://progress", progress);
+            })
+            .map_err(error_text)
+    })
+    .await
+    .map_err(|error| format!("原图核对任务异常中止: {error}"))?
+}
+
 /// 升级后首启为历史图片补齐 VIBE 数量与组合签名；逐行读原图元数据，
 /// 在阻塞线程执行并上报进度。无待补行时立即返回 total = 0。
 #[tauri::command]
