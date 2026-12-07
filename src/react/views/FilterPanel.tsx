@@ -1,7 +1,8 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { listGroups, listDistinctArtists, type GroupSummary, type FilterNumericComparison, type LibraryFilter } from "../../lib/api";
+import { listGroups, listDistinctArtists, listModelLabels, type GroupSummary, type FilterNumericComparison, type LibraryFilter, type ModelLabelCount } from "../../lib/api";
 import { buildFilters, hydrateFilterDraft, type FilterDraft } from "../state/filter-draft";
 import { setQuery, useLibrary, useRows } from "../state/library";
+import { ensureNegativePresets, loadNegativePresets, useNegativePresets } from "../state/negative-presets";
 import { errorText } from "../../lib/utils/format";
 import { Button, Checkbox, Input, Modal, Select } from "../ui/controls";
 
@@ -22,12 +23,15 @@ export function FilterPanel({ onClose, initialFilters, onApply }: { onClose: () 
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [artists, setArtists] = useState<string[]>([]);
+  const [models, setModels] = useState<ModelLabelCount[]>([]);
+  const negatives = useNegativePresets(state => state.list);
   const tags = useLibrary(state => state.tags);
   const artistListId = useId();
   const update = <K extends keyof FilterDraft>(key: K, value: FilterDraft[K]) => setDraft(previous => ({ ...previous, [key]: value }));
   useEffect(() => {
     let disposed = false;
-    void Promise.all([listGroups(), listDistinctArtists()]).then(([groupList, artistList]) => { if (!disposed) { setGroups(groupList); setArtists(artistList); } }).catch(failure => { if (!disposed) setLookupError(`候选列表加载失败：${errorText(failure)}`); });
+    ensureNegativePresets(); void loadNegativePresets();
+    void Promise.all([listGroups(), listDistinctArtists(), listModelLabels()]).then(([groupList, artistList, modelList]) => { if (!disposed) { setGroups(groupList); setArtists(artistList); setModels(modelList); } }).catch(failure => { if (!disposed) setLookupError(`候选列表加载失败：${errorText(failure)}`); });
     return () => { disposed = true; };
   }, []);
   const applyFilters = (filters: LibraryFilter[]) => { if (onApply) onApply(filters); else setQuery({ filters }); };
@@ -54,6 +58,9 @@ export function FilterPanel({ onClose, initialFilters, onApply }: { onClose: () 
       <Section title="提示词" hint="同时查找正面、角色与负面提示词"><Select label="提示词条件" value={draft.promptMode} onChange={value => update("promptMode", value)} options={[["any", "任何提示词状态"], ["containsAll", "包含全部输入内容"], ["containsAny", "包含任意输入内容"], ["containsNone", "均不包含输入内容"], ["isEmpty", "没有任何提示词"]]} />
         {!["any", "isEmpty"].includes(draft.promptMode) && <Input aria-label="过滤提示词" placeholder="例如：girl, long hair；用逗号分隔" value={draft.promptText} onChange={event => update("promptText", event.target.value)} />}
       </Section>
+      <Section title="登记的负面" hint={negatives.length ? "负面和登记的那段文字完全一样才算" : "还没有登记过负面：在详情栏「负向提示词」里点「登记这段负面」"}><div className="r-inline-fields"><Select label="登记的负面条件" value={draft.negativeMode} onChange={value => update("negativeMode", value)} options={[["any", "任何负面"], ["is", "是这段负面"], ["isNot", "不是这段负面"], ["anyRegistered", "用了任意登记的负面"], ["noneRegistered", "没用登记的负面"]]} />
+        {["is", "isNot"].includes(draft.negativeMode) && <Select label="选择登记的负面" value={draft.negativePresetId === null ? "none" : String(draft.negativePresetId)} onChange={value => update("negativePresetId", value === "none" ? null : Number(value))} options={[["none", "选择负面"], ...negatives.map(preset => [String(preset.id), `@${preset.name}（${preset.rowCount} 张）`] as const)]} />}
+      </div></Section>
       <Section title="VIBE" hint="按 NovelAI VIBE 引用过滤"><Select label="VIBE 条件" value={draft.vibeMode} onChange={value => update("vibeMode", value)} options={[["any", "任何 VIBE 状态"], ["hasAny", "存在 VIBE"], ["hasNone", "不存在 VIBE"], ["count", "按 VIBE 数量"]]} />
         {draft.vibeMode === "count" && <NumericEditor label="VIBE" value={draft.vibeComparison} onChange={value => update("vibeComparison", value)} step="1" />}
       </Section>
@@ -65,6 +72,7 @@ export function FilterPanel({ onClose, initialFilters, onApply }: { onClose: () 
       <Section title="图片尺寸" hint="按宽度、高度或宽高比过滤"><Select label="图片尺寸条件" value={draft.dimensionField} onChange={value => update("dimensionField", value)} options={[["any", "不限尺寸"], ["width", "宽度"], ["height", "高度"], ["aspectRatio", "宽高比"]]} />
         {draft.dimensionField !== "any" && <NumericEditor label="图片尺寸" value={draft.dimensionComparison} onChange={value => update("dimensionComparison", value)} step={draft.dimensionField === "aspectRatio" ? "0.01" : "1"} />}
       </Section>
+      <Section title="模型版本" hint="和图片角上的版本标记一致，直接选"><Select label="模型版本" value={draft.modelLabel || "__any"} onChange={value => update("modelLabel", value === "__any" ? "" : value)} options={[["__any", "任何模型"], ...(draft.modelLabel && !models.some(model => model.label === draft.modelLabel) ? [[draft.modelLabel, draft.modelLabel] as const] : []), ...models.map(model => [model.label, `${model.label}（${model.count.toLocaleString()} 张）`] as const)]} /></Section>
       <Section title="生成参数（文字）" hint="模型、采样器、噪声调度或种子"><div className="r-inline-fields"><Select label="生成文字参数" value={draft.generationTextField} onChange={value => update("generationTextField", value)} options={[["any", "不限文字参数"], ["model", "模型"], ["sampler", "采样器"], ["noiseSchedule", "噪声调度"], ["seed", "种子"]]} />
         {draft.generationTextField !== "any" && <Select label="生成文字匹配方式" value={draft.generationTextOperator} onChange={value => update("generationTextOperator", value)} options={[["contains", "包含"], ["equals", "完全一致"]]} />}</div>
         {draft.generationTextField !== "any" && <Input aria-label="生成文字匹配内容" placeholder="输入要匹配的内容" value={draft.generationTextValue} onChange={event => update("generationTextValue", event.target.value)} />}

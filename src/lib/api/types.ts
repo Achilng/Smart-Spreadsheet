@@ -23,7 +23,11 @@ export type LibraryFilter =
   | { type: "imageDimension"; field: "width" | "height" | "aspectRatio"; comparison: FilterNumericComparison }
   | { type: "orientation"; orientation: "landscape" | "portrait" | "square" }
   | { type: "generationText"; field: "model" | "sampler" | "noiseSchedule" | "seed"; operator: "contains" | "equals"; value: string; caseSensitive: boolean }
-  | { type: "generationNumber"; field: "steps" | "scale" | "cfgRescale"; comparison: FilterNumericComparison };
+  | { type: "generationNumber"; field: "steps" | "scale" | "cfgRescale"; comparison: FilterNumericComparison }
+  /** 模型版本，和图片角上的版本徽章一致（如 v5、v4.5 F）。 */
+  | { type: "modelLabel"; label: string }
+  /** 登记的负面：图片负面去掉首尾空白后和登记文字完全一样。 */
+  | { type: "negativePreset"; operator: "is" | "isNot" | "anyRegistered" | "noneRegistered"; presetId: number | null };
 
 export type RowSelection =
   | { kind: "explicit"; rowIds: number[] }

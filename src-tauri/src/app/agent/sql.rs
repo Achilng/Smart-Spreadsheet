@@ -21,7 +21,7 @@ use crate::pipeline::prompt_text::normalize_prompt_token;
 /// Tables a query may read. Agent conversations, settings and caches are not among them.
 const TABLES: &[&str] = &[
     "rows", "tags", "row_tags", "groups", "import_batches", "automation_rules", "dedupe_aliases",
-    "artist_representatives", "materials", "material_versions", "material_tags",
+    "artist_representatives", "materials", "material_versions", "material_tags", "negative_presets",
 ];
 /// Built-in table-valued functions a query may use.
 const TABLE_FUNCTIONS: &[&str] = &["json_each", "json_tree"];
@@ -48,6 +48,7 @@ pub const GUIDE: &str = r#"- query_library_sql 执行一条只读 SQL（SQLite �
   - import_batches：导入批次，imported_at 是导入时间。automation_rules：自动规则，conditions_json / actions_json 是 JSON 文本。
   - dedupe_aliases(mode, key, alias)：mode='artists' 时 key 对应 rows.artist_match_key，alias 是画师串别名。artist_representatives(artist_key, row_id)：画师串代表图。
   - materials / material_versions / material_tags：素材、素材版本正文和素材 TAG（封面图片不可读）。
+  - negative_presets(id, name, text)：登记的负面。图片负面去掉首尾空白后等于 text 就算用了这段：trim(coalesce(rows.negative_prompt,''), ' '||char(9)||char(10)||char(13)) = negative_presets.text。
 - 时间列都是 UTC 文本（如 2026-11-20T03:12:00.000Z）。按本地时间比较或显示用 datetime(列, 'localtime')，例如 date(updated_at, 'localtime') = '2026-11-20'。
 - 提示词是逗号分隔的 TAG，可能带权重写法（1.2::tag::、{tag}、[tag]、(tag:1.1)）。不要用 LIKE 硬匹配 TAG，用这几个函数（忽略大小写和权重写法，下划线等同空格）：
   - has_tag(文本, 'blue eyes')：这段提示词里有没有这个 TAG，返回 1/0。

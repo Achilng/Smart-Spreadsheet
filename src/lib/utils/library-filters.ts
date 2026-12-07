@@ -1,4 +1,4 @@
-import type { GroupSummary, LibraryFilter } from "../api";
+import type { GroupSummary, LibraryFilter, NegativePreset } from "../api";
 
 /** Svelte 响应式代理不能交给 structuredClone；经 JSON 复制同时得到可安全传 IPC 的纯对象。 */
 export function cloneLibraryFilters(filters: readonly LibraryFilter[]): LibraryFilter[] {
@@ -22,7 +22,7 @@ function comparisonLabel(filter: { comparison: { operator: keyof typeof numericL
     : `${numericLabels[operator]} ${value}`;
 }
 
-export function libraryFilterLabel(filter: LibraryFilter, groups: readonly GroupSummary[]): string {
+export function libraryFilterLabel(filter: LibraryFilter, groups: readonly GroupSummary[], negatives: readonly NegativePreset[] = []): string {
   switch (filter.type) {
     case "selectedImages": return `仅看所选图片（${filter.rowIds.length.toLocaleString()} 张）`;
     case "favorite": return "仅显示收藏";
@@ -64,5 +64,13 @@ export function libraryFilterLabel(filter: LibraryFilter, groups: readonly Group
       return `${{ model: "模型", sampler: "采样器", noiseSchedule: "噪声调度", seed: "种子" }[filter.field]}：${filter.operator === "contains" ? "包含" : "等于"} ${filter.value}`;
     case "generationNumber":
       return `${{ steps: "步数", scale: "Guidance", cfgRescale: "CFG Rescale" }[filter.field]} ${comparisonLabel(filter)}`;
+    case "modelLabel":
+      return `模型：${filter.label}`;
+    case "negativePreset": {
+      if (filter.operator === "anyRegistered") return "负面：用了登记的负面";
+      if (filter.operator === "noneRegistered") return "负面：没用登记的负面";
+      const name = negatives.find(preset => preset.id === filter.presetId)?.name;
+      return `负面：${filter.operator === "is" ? "是" : "不是"} ${name ? `@${name}` : `已删除的登记 #${filter.presetId ?? "?"}`}`;
+    }
   }
 }

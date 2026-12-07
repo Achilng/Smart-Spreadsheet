@@ -26,6 +26,10 @@ export interface FilterDraft {
   generationTextValue: string;
   generationNumberField: "any" | "steps" | "scale" | "cfgRescale";
   generationNumberComparison: FilterNumericComparison;
+  /** 模型版本（版本徽章）；空字符串 = 不限。 */
+  modelLabel: string;
+  negativeMode: OptionalMode<"is" | "isNot" | "anyRegistered" | "noneRegistered">;
+  negativePresetId: number | null;
 }
 
 const comparison = (): FilterNumericComparison => ({ operator: "equal", value: 0, secondValue: null });
@@ -55,6 +59,9 @@ export function emptyFilterDraft(): FilterDraft {
     generationTextValue: "",
     generationNumberField: "any",
     generationNumberComparison: comparison(),
+    modelLabel: "",
+    negativeMode: "any",
+    negativePresetId: null,
   };
 }
 
@@ -74,6 +81,8 @@ export function hydrateFilterDraft(filters: LibraryFilter[]): FilterDraft {
       case "imageDimension": draft.dimensionField = filter.field; draft.dimensionComparison = { ...filter.comparison }; break;
       case "generationText": draft.generationTextField = filter.field; draft.generationTextOperator = filter.operator; draft.generationTextValue = filter.value; break;
       case "generationNumber": draft.generationNumberField = filter.field; draft.generationNumberComparison = { ...filter.comparison }; break;
+      case "modelLabel": draft.modelLabel = filter.label; break;
+      case "negativePreset": draft.negativeMode = filter.operator; draft.negativePresetId = filter.presetId; break;
     }
   }
   return draft;
@@ -132,6 +141,14 @@ export function buildFilters(draft: FilterDraft): LibraryFilter[] {
       throw new Error("图片尺寸或比例需大于零，宽高需为整数，范围上限不能小于下限。");
     }
     filters.push({ type: "imageDimension", field: draft.dimensionField, comparison: { ...draft.dimensionComparison } });
+  }
+  if (draft.modelLabel) filters.push({ type: "modelLabel", label: draft.modelLabel });
+  if (draft.negativeMode !== "any") {
+    const needsPreset = draft.negativeMode === "is" || draft.negativeMode === "isNot";
+    if (needsPreset && draft.negativePresetId === null) {
+      throw new Error("请选择一段登记的负面。");
+    }
+    filters.push({ type: "negativePreset", operator: draft.negativeMode, presetId: needsPreset ? draft.negativePresetId : null });
   }
   if (draft.generationTextField !== "any") {
     if (draft.generationTextValue.trim() === "") {

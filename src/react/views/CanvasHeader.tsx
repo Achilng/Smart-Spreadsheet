@@ -9,6 +9,7 @@ import { Button, Slider } from "../ui/controls";
 import { ImageSortMenu } from "../ui/ImageSortMenu";
 import { libraryFilterLabel } from "../../lib/utils/library-filters";
 import { useGroups } from "../state/groups";
+import { ensureNegativePresets, useNegativePresets } from "../state/negative-presets";
 import { GalleryMotion, galleryTransition } from "../ui/GalleryMotion";
 import { useReducedMotionPreference } from "../ui/use-reduced-motion";
 import { useCanvasHeaderMotion } from "../ui/use-canvas-header-motion";
@@ -27,6 +28,9 @@ const FilterChip = forwardRef<HTMLSpanElement, { chip: Chip; reducedMotion: bool
 export function FilterLayout({ children }: { children: ReactNode }) {
   const query = useRows(state => state.query);
   const groups = useGroups(state => state.list);
+  const negatives = useNegativePresets(state => state.list);
+  const usesNegatives = query.filters.some(filter => filter.type === "negativePreset");
+  useEffect(() => { if (usesNegatives) ensureNegativePresets(); }, [usesNegatives]);
   const reducedMotion = useReducedMotionPreference();
   const content = useRef<HTMLDivElement>(null);
   const viewportContent = useRef<HTMLDivElement>(null);
@@ -46,7 +50,7 @@ export function FilterLayout({ children }: { children: ReactNode }) {
     ...query.filters.map((filter, index) => {
       const value = filter.type === "selectedImages" ? filter.type : JSON.stringify(filter), occurrence = occurrences.get(value) ?? 0;
       occurrences.set(value, occurrence + 1);
-      return { key: `filter:${value}:${occurrence}`, label: libraryFilterLabel(filter, groups), remove: () => setQuery({ filters: query.filters.filter((_, cursor) => cursor !== index) }) };
+      return { key: `filter:${value}:${occurrence}`, label: libraryFilterLabel(filter, groups, negatives), remove: () => setQuery({ filters: query.filters.filter((_, cursor) => cursor !== index) }) };
     }),
   ];
   const contentKey = JSON.stringify(chips.map(({ key, label }) => [key, label]));

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { OriginalMissingBadge } from "../ui/OriginalMissingBadge";
 import { DetailPrompt } from "./DetailPrompt";
 import { DetailCharacters } from "./DetailCharacters";
+import { DetailNegative } from "./DetailNegative";
 import { markArtistRepresentative } from "../state/artist-representatives";
 import { Check, Copy, FolderOpen, ImageOff, Maximize2, Bookmark } from "lucide-react";
 import { type RowRecord } from "../../lib/api";
@@ -15,7 +16,6 @@ import { useTasks } from "../state/tasks";
 import { showRowInExplorer } from "../state/row-actions";
 import { beginFileDrag } from "../state/file-drag";
 import { Button, Hint } from "../ui/controls";
-import { FieldEditor } from "../ui/FieldEditor";
 import { useProgressiveImage } from "../ui/use-image";
 import { ImageLightbox } from "../ui/ImageLightbox";
 import "../ui/detail-images.css";
@@ -54,7 +54,7 @@ export function DetailContents({ row }: { row: RowRecord }) {
     <DetailOrganization row={row} />
     <DetailPrompt row={row} />
     <DetailCharacters row={row} />
-    <DetailFold name="negativePrompt" label="负向提示词" summary={row.negativePrompt || "未填写"}><FieldEditor row={row} label="负向提示词" field="negativePrompt" /></DetailFold>
+    <DetailNegative row={row} />
     <DetailFold name="metadata" label="更多信息" summary={row.metadataFailed ? "生成信息未完整解析" : "生成参数 · 文件位置"}><section><h4>生成信息</h4><dl className="r-parameters">{[
       ["模型", row.generationModel], ["采样器", row.generationSampler], ["步数", row.generationSteps], ["种子", row.generationSeed], ["CFG", row.generationScale], ["CFG Rescale", row.generationCfgRescale], ["噪声调度", row.generationNoiseSchedule], ["尺寸", rowResolution(row)], ["时间", row.time],
     ].filter(([, value]) => value !== null && value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>{row.metadataFailed && <p className="rd-metadata-warning">这张图片的生成信息未能完整解析。</p>}</section>

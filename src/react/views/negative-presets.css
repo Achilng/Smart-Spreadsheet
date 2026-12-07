@@ -1,0 +1,37 @@
+.rn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 8px; }
+.rn-manage { margin-left: auto; }
+.rn-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 1px 8px;
+  border: 1px solid var(--accent-soft-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rn-register { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.rn-register input { flex: 1 1 auto; min-width: 0; }
+.rn-dialog .r-dialog-body { display: grid; gap: 12px; align-content: start; }
+.rn-dialog .r-dialog-body > .btn { justify-self: start; }
+.rn-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); }
+.rn-form label { display: grid; gap: 4px; }
+.rn-form label > span { color: var(--text-2); font-size: var(--font-xs); font-weight: 600; }
+.rn-form textarea { resize: vertical; min-height: 72px; }
+.rn-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.rn-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: min(56vh, 520px); overflow: auto; }
+.rn-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-s); }
+.rn-item:has(.rn-form) { padding: 0; border: 0; }
+.rn-item-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rn-item-head small { color: var(--text-3); font-size: var(--font-xs); white-space: nowrap; }
+.rn-item-actions { display: flex; gap: 2px; margin-left: auto; }
+.rn-text { margin: 6px 0 0; color: var(--text-2); font-size: var(--font-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rn-text[data-expanded="false"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.rn-link { margin-top: 2px; padding: 0; border: 0; background: none; color: var(--accent); font-size: var(--font-xs); cursor: pointer; }
+.rn-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 8px; border-radius: var(--radius-xs); background: var(--danger-soft); font-size: var(--font-xs); }
+.rn-confirm span { flex: 1 1 200px; }
+.rn-empty { margin: 0; font-size: var(--font-sm); }

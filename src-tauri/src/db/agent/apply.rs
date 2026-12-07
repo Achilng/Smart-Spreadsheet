@@ -15,6 +15,7 @@ use super::target::{MainView, Target};
 use super::{Res, s};
 use crate::automation::model::{AutomationRule, AutomationRuleDraft, draft_from_rule};
 use crate::db::Database;
+use crate::db::negative_presets::NegativePreset;
 
 const OPERATION_LIMIT: i64 = 100;
 const PREVIEW_LIMIT: i64 = 60;
@@ -569,6 +570,65 @@ impl Database {
         self.record_operation(conversation_id, "rule_delete", &format!("删除自动规则「{}」", before.name), &report)
     }
 
+    /// 新建 / 修改 / 删除一个登记的负面，都直接生效并记一条可撤销的操作。
+    pub fn agent_create_negative(&mut self, conversation_id: &str, name: &str, text: &str) -> Res<OperationRecord> {
+        let preset = self.create_negative_preset(name, text)?;
+        let report = json!({"presetId": preset.id, "after": preset});
+        self.record_operation(conversation_id, "negative_create", &format!("登记负面「@{}」", preset.name), &report)
+    }
+
+    pub fn agent_update_negative(
+        &mut self,
+        conversation_id: &str,
+        id: i64,
+        name: Option<&str>,
+        text: Option<&str>,
+    ) -> Res<OperationRecord> {
+        let before = self.negative_preset(id)?;
+        let after = self.update_negative_preset(id, name, text)?;
+        let mut changed = Vec::new();
+        if before.name != after.name { changed.push("名字"); }
+        if before.text != after.text { changed.push("内容"); }
+        let title = if before.name != after.name {
+            format!("修改登记的负面「@{}」→「@{}」（{}）", before.name, after.name, changed.join("、"))
+        } else {
+            format!("修改登记的负面「@{}」（{}）", after.name, changed.join("、"))
+        };
+        let report = json!({"presetId": id, "before": before, "after": after, "changed": changed});
+        self.record_operation(conversation_id, "negative_update", &title, &report)
+    }
+
+    pub fn agent_delete_negative(&mut self, conversation_id: &str, id: i64) -> Res<OperationRecord> {
+        let before = self.delete_negative_preset(id)?;
+        let report = json!({"presetId": id, "before": before});
+        self.record_operation(conversation_id, "negative_delete", &format!("删除登记的负面「@{}」", before.name), &report)
+    }
+
+    fn undo_negative_change(&mut self, operation: &OperationRecord) -> Res<String> {
+        let preset = |key: &str| serde_json::from_value::<NegativePreset>(operation.report[key].clone()).map_err(s);
+        match operation.kind.as_str() {
+            "negative_create" => {
+                let after = preset("after")?;
+                let Ok(current) = self.negative_preset(after.id) else {
+                    return Ok(format!("登记的负面「@{}」已经不在了", after.name));
+                };
+                if current.name != after.name || current.text != after.text {
+                    return Err(format!("登记的负面「@{}」建好之后又被改过，为了不丢掉这些修改没有删除", current.name));
+                }
+                self.delete_negative_preset(after.id)?;
+                Ok(format!("已删除登记的负面「@{}」", after.name))
+            }
+            "negative_update" => {
+                let restored = self.revert_negative_preset(&preset("before")?, &preset("after")?)?;
+                Ok(format!("登记的负面「@{}」已改回修改前的样子", restored.name))
+            }
+            _ => {
+                let restored = self.restore_negative_preset(&preset("before")?)?;
+                Ok(format!("已恢复登记的负面「@{}」", restored.name))
+            }
+        }
+    }
+
     fn undo_rule_change(&mut self, operation: &OperationRecord) -> Res<(usize, String)> {
         let before: AutomationRule = serde_json::from_value(operation.report["before"].clone()).map_err(s)?;
         if operation.kind == "rule_update" {
@@ -603,6 +663,11 @@ impl Database {
             let message = if deleted { "已删除这条自动规则" } else { "这条自动规则已经不存在" }.to_owned();
             self.mark_undone(operation_id, &message)?;
             return Ok(UndoOutcome { operation_id, restored_rows: usize::from(deleted), skipped_rows: 0, message });
+        }
+        if operation.kind.starts_with("negative_") {
+            let message = self.undo_negative_change(&operation)?;
+            self.mark_undone(operation_id, &message)?;
+            return Ok(UndoOutcome { operation_id, restored_rows: 1, skipped_rows: 0, message });
         }
         if operation.kind == "rule_update" || operation.kind == "rule_delete" {
             let (restored, message) = self.undo_rule_change(&operation)?;

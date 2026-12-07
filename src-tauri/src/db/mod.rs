@@ -27,6 +27,7 @@ mod library_filters;
 pub mod materials;
 mod metadata_fingerprints;
 mod migrations;
+pub mod negative_presets;
 mod notes;
 mod original_files;
 mod prompt_edit;
@@ -205,6 +206,7 @@ impl Database {
     fn initialize(mut connection: Connection) -> Result<Self, DatabaseError> {
         artist_matching::register(&connection)?;
         compare_conditions::register(&connection)?;
+        library_filters::register(&connection)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.execute_batch(
             "PRAGMA foreign_keys = ON;
@@ -472,6 +474,10 @@ fn apply_pending_migrations(
         transaction.execute_batch(migrations::MIGRATION_32)?;
         version = 32;
     }
+    if version == 32 {
+        transaction.execute_batch(migrations::MIGRATION_33)?;
+        version = 33;
+    }
     debug_assert_eq!(version, CURRENT_SCHEMA_VERSION);
     transaction.pragma_update(None, "user_version", version)?;
     transaction.commit()?;
@@ -685,6 +691,7 @@ mod tests {
                 "material_tags",
                 "material_versions",
                 "materials",
+                "negative_presets",
                 "row_tags",
                 "rows",
                 "settings",

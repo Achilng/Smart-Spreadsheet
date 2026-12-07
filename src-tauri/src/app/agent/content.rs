@@ -611,6 +611,9 @@ pub fn undo(app: &AppHandle, operation_id: i64) -> Result<(UndoOutcome, Option<O
         if result.1.as_ref().is_some_and(|operation| operation.kind.starts_with("rule")) {
             let _ = app.emit("automation-rules://changed", ());
         }
+        if result.1.as_ref().is_some_and(|operation| operation.kind.starts_with("negative_")) {
+            let _ = app.emit(crate::app::commands::negative_presets::CHANGED_EVENT, ());
+        }
         return Ok(result);
     };
     if operation.state == "undone" {

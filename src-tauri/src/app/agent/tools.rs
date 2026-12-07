@@ -62,6 +62,13 @@ pub const GROUPS: &[ToolGroup] = &[
         tools: &["create_automation_rule", "update_automation_rule", "delete_automation_rule", "preview_rule_on_library"],
     },
     ToolGroup {
+        key: "negativePresets",
+        label: "登记的负面",
+        summary: "列出、登记、改名 / 改内容、删除「登记的负面」（给一整段负面起短名字，图片负面和它完全一样时界面显示成 @名字），按登记的负面找图",
+        guide: NEGATIVE_GUIDE,
+        tools: &["list_negative_presets", "create_negative_preset", "update_negative_preset", "delete_negative_preset"],
+    },
+    ToolGroup {
         key: "records",
         label: "素材 / 提示词文档 / 导入批次",
         summary: "分页列出素材、提示词文档、自动规则和导入批次",
@@ -127,6 +134,14 @@ pub const GROUPS: &[ToolGroup] = &[
         tools: &["compare_images", "control_compare_window"],
     },
 ];
+
+const NEGATIVE_GUIDE: &str = "- 登记的负面 = 用户给一整段负面提示词起的短名字（例如 @低质量A）。图片的负面去掉首尾空白后和登记的文字一字不差时，详情栏的负向提示词显示成 @名字，展开才是原文、可一键复制；主窗口「过滤」里也能按登记的负面筛图。差一个字、多一个逗号都不算同一段。
+- list_negative_presets 列出全部登记（id、名字、完整文字、负面完全一样的图片张数 rowCount）。
+- create_negative_preset 登记一段负面：给 name，文字二选一：text（用户给的原文）或 rowId（直接用这张图现在的负面，最常见，例如用户说「把这张图的负面登记成 xx」）。名字和文字都不能和已有登记重复。
+- update_negative_preset 改名字和 / 或文字（只传要改的）；delete_negative_preset 删除登记。删除和修改只影响登记，图片自己的负面不会被改动，要这样告诉用户。
+- 这三个写操作直接生效、可在卡片或操作记录里撤销。用户明确说了名字和要登记哪段（或哪张图）时就可以直接做；名字没说时先问。改内容会让对应的图片变化，先说清楚改成什么。
+- 按登记的负面找图：在任何 target 里写 sql，例如 SELECT id FROM rows WHERE trim(coalesce(negative_prompt,''), ' '||char(9)||char(10)||char(13)) = (SELECT text FROM negative_presets WHERE id = 3)；要给用户看就交给 show_selected_images。统计各张图用了哪段负面也可以用 query_library_sql 联 negative_presets 表。
+- 想比较几段负面差在哪，用 read 出来的 text 自己逐项对比，告诉用户多了 / 少了哪些词。";
 
 /// Tools kept only so that older conversations that called them still replay.
 const LEGACY: &[&str] = &["list_generation_values"];
@@ -473,6 +488,21 @@ field 取 positive / character / negative。caseSensitive 必须明确给出。�
             "jobId": {"type":"string"},
             "action": {"type":"string","enum":["pause","resume","cancel","retry","undo"]}
         }), &["jobId","action"]),
+        tool("list_negative_presets", "列出全部登记的负面：id、名字、完整文字、负面和它完全一样的图片张数。", json!({}), &[]),
+        tool("create_negative_preset", "登记一段负面并起名（直接生效、可撤销）。文字二选一：text 或 rowId（用这张图当前的负面）。", json!({
+            "name": {"type":"string","description":"短名字，不用带 @，最多 40 字"},
+            "text": {"type":"string","description":"负面原文"},
+            "rowId": {"type":"integer","description":"用这张图现在的负面"}
+        }), &["name"]),
+        tool("update_negative_preset", "修改一个登记的负面的名字和 / 或文字（只传要改的；直接生效、可撤销）。不会改动任何图片的负面。", json!({
+            "presetId": {"type":"integer"},
+            "name": {"type":"string"},
+            "text": {"type":"string"},
+            "rowId": {"type":"integer","description":"把文字换成这张图现在的负面"}
+        }), &["presetId"]),
+        tool("delete_negative_preset", "删除一个登记的负面（直接生效、可撤销）。不会改动任何图片的负面。", json!({
+            "presetId": {"type":"integer"}
+        }), &["presetId"]),
         tool("prepare_export", "准备一次导出：在对话里显示导出卡片（不写任何文件）。用户在卡片上选择保存位置后才真正导出，结果会以消息告诉你。格式和选项见 export 工具组说明。", json!({
             "title": {"type":"string","description":"卡片标题，例如「导出收藏的风景图」"},
             "target": target_schema("要导出的图片范围"),
@@ -501,6 +531,11 @@ struct TargetArgs {
 
 fn parse<T: for<'de> Deserialize<'de>>(arguments: &Value) -> Result<T, String> {
     serde_json::from_value(arguments.clone()).map_err(|error| format!("参数格式不对：{error}"))
+}
+
+fn negatives_changed(app: &AppHandle) {
+    let _ = app.emit(crate::app::commands::negative_presets::CHANGED_EVENT, ());
+    let _ = app.emit("agent://operations-changed", ());
 }
 
 fn rules_changed(app: &AppHandle) {
@@ -972,6 +1007,47 @@ pub fn run(app: &AppHandle, conversation_id: &str, call_id: &str, name: &str, ar
             let args: Args = parse(arguments)?;
             let record = runtime.agent_db(true, |db| db.agent_delete_rule(conversation_id, args.rule_id))?;
             rules_changed(app);
+            operation_output(&record, json!({"operationId": record.id, "done": record.title}))
+        }
+        "list_negative_presets" => {
+            let list = runtime.agent_db(false, |db| db.list_negative_presets())?;
+            plain(json!({"presets": list.iter().map(|preset| json!({
+                "id": preset.id, "name": preset.name, "text": preset.text, "rowCount": preset.row_count,
+            })).collect::<Vec<_>>()}))
+        }
+        "create_negative_preset" | "update_negative_preset" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args { preset_id: Option<i64>, name: Option<String>, text: Option<String>, row_id: Option<i64> }
+            let args: Args = parse(arguments)?;
+            let record = runtime.agent_db(true, |db| {
+                let text = match (args.text, args.row_id) {
+                    (Some(_), Some(_)) => return Err("text 和 rowId 只能给一个".into()),
+                    (Some(text), None) => Some(text),
+                    (None, Some(row_id)) => Some(db.row_negative_text(row_id)?),
+                    (None, None) => None,
+                };
+                match args.preset_id {
+                    Some(id) if name == "update_negative_preset" =>
+                        db.agent_update_negative(conversation_id, id, args.name.as_deref(), text.as_deref()),
+                    None if name == "create_negative_preset" => {
+                        let preset_name = args.name.ok_or("缺少 name")?;
+                        let text = text.ok_or("需要 text 或 rowId")?;
+                        db.agent_create_negative(conversation_id, &preset_name, &text)
+                    }
+                    _ => Err("参数格式不对：create 不要给 presetId，update 必须给 presetId".into()),
+                }
+            })?;
+            negatives_changed(app);
+            operation_output(&record, json!({"operationId": record.id, "done": record.title, "preset": record.report["after"]}))
+        }
+        "delete_negative_preset" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Args { preset_id: i64 }
+            let args: Args = parse(arguments)?;
+            let record = runtime.agent_db(true, |db| db.agent_delete_negative(conversation_id, args.preset_id))?;
+            negatives_changed(app);
             operation_output(&record, json!({"operationId": record.id, "done": record.title}))
         }
         other => Err(format!("没有名为 {other} 的工具")),

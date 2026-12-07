@@ -1,4 +1,16 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 32;
+pub const CURRENT_SCHEMA_VERSION: u32 = 33;
+
+/// 登记过的负面：用户给一整段负面起的短名字。图片的负面去掉首尾空白后与 text
+/// 完全一致时，界面显示成 @名字。text 保存时已去掉首尾空白。
+pub(super) const MIGRATION_33: &str = r#"
+CREATE TABLE negative_presets (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    text TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+"#;
 
 /// 原图追踪：source_file_id 是原图的文件编号（同盘移动/改名不变），
 /// original_missing = 1 表示原图被移走或被别的图替换、且没能找回。

@@ -459,14 +459,22 @@ function RowOperationCard({ operation, onChanged }: { operation: AgentOperation;
   const [details, setDetails] = useState(false);
   const { busy, undo } = useUndo(operation, onChanged);
   const undone = operation.state === "undone";
-  const isRule = operation.kind === "rule" || operation.kind === "rule_update" || operation.kind === "rule_delete";
+  const negative = operation.kind.startsWith("negative_");
+  const isRule = negative || operation.kind === "rule" || operation.kind === "rule_update" || operation.kind === "rule_delete";
   const report = operation.report;
   const ruleName = report.after?.name ?? report.before?.name ?? report.rule?.name ?? "";
-  const ruleLine = operation.kind === "rule_update"
-    ? `修改了自动规则「${ruleName}」${report.changed?.length ? `（${report.changed.join("、")}）` : ""}。撤销 = 改回修改前的样子。`
-    : operation.kind === "rule_delete" ? `删除了自动规则「${ruleName}」。撤销 = 恢复这条规则。`
-      : `新建了自动规则「${ruleName}」，以后导入新图时会自动执行。撤销 = 删除这条规则。`;
-  const undoLabel = operation.kind === "rule_update" ? "撤销（改回原样）" : operation.kind === "rule_delete" ? "撤销（恢复规则）" : isRule ? "撤销（删除规则）" : "撤销这次修改";
+  const ruleLine = negative
+    ? operation.kind === "negative_update"
+      ? `修改了登记的负面「@${ruleName}」${report.changed?.length ? `（${report.changed.join("、")}）` : ""}，图片自己的负面没有改动。撤销 = 改回修改前的样子。`
+      : operation.kind === "negative_delete" ? `删除了登记的负面「@${ruleName}」，图片自己的负面没有改动。撤销 = 恢复这个登记。`
+        : `登记了负面「@${ruleName}」，负面和它一字不差的图片会在详情栏显示成 @${ruleName}。撤销 = 删除这个登记。`
+    : operation.kind === "rule_update"
+      ? `修改了自动规则「${ruleName}」${report.changed?.length ? `（${report.changed.join("、")}）` : ""}。撤销 = 改回修改前的样子。`
+      : operation.kind === "rule_delete" ? `删除了自动规则「${ruleName}」。撤销 = 恢复这条规则。`
+        : `新建了自动规则「${ruleName}」，以后导入新图时会自动执行。撤销 = 删除这条规则。`;
+  const undoLabel = operation.kind === "rule_update" || operation.kind === "negative_update" ? "撤销（改回原样）"
+    : operation.kind === "rule_delete" ? "撤销（恢复规则）" : operation.kind === "negative_delete" ? "撤销（恢复登记）"
+      : negative ? "撤销（删除登记）" : isRule ? "撤销（删除规则）" : "撤销这次修改";
   const library = operation.kind === "library";
   const source: Source = { source: "operation", id: String(operation.id) };
   const groups = report.changeGroups ?? samplesAsGroups(report.samples ?? []);

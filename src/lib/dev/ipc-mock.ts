@@ -10,7 +10,8 @@ import type { PromptDocDetail } from "../api/prompt-docs";
 import type { GroupSummary } from "../api/groups";
 import { emptyAutomationRuleDraft, type AutomationRule, type AutomationRuleDraft, type AutomationRuleImportInspection, type RuleCondition } from "../api/automation-rules";
 import { diffPromptField } from "../utils/prompt-diff";
-import { modelComparisonTier } from "../utils/model-version";
+import { modelComparisonTier, modelVersionBadge } from "../utils/model-version";
+import { negativeKey, type NegativePreset } from "../api/negative-presets";
 import { compareFields, fieldValue, type CompareField, type CompareOptions } from "../api/compare-conditions";
 import { splitListText } from "../utils/list-text";
 import { createLlmMock } from "./llm-mock";
@@ -239,6 +240,10 @@ export function installIpcMock(): void {
   let nextGroupId = groups.length + 1;
   const aliases = new Map<string, string>();
   const now = () => new Date().toISOString();
+  const negativePresets: NegativePreset[] = [{ id: 1, name: "低质量A", text: "lowres, worst quality", rowCount: 0, createdAt: now(), updatedAt: now() }];
+  let nextNegativeId = 2;
+  const withNegativeCount = (preset: NegativePreset): NegativePreset => ({ ...preset, rowCount: libraryRows.filter(row => negativeKey(row.negativePrompt) === preset.text).length });
+  const mockModelLabel = (model: string | null | undefined) => modelVersionBadge(model)?.label ?? (model?.trim() || "未知模型");
   const docs: PromptDocDetail[] = ["风景提示词笔记", "角色与服装参考", "空白文档"].map((title, index) => ({
     id: `mock-doc-${index + 1}`, title, createdAt: "2026-09-20T08:00:00Z", updatedAt: `2026-09-20T0${9 - index}:00:00Z`,
     plainText: index === 2 ? "" : index === 0 ? "清晨山谷\nmasterpiece, scenery, mountains, soft light" : "角色参考\n1girl, silver hair, green eyes",
@@ -306,6 +311,13 @@ export function installIpcMock(): void {
         return filter.operator === "equals" ? (filter.caseSensitive ? value === filter.value : value.toLocaleLowerCase() === filter.value.toLocaleLowerCase()) : textMatches(value, [filter.value], "containsAny", filter.caseSensitive);
       }
       case "generationNumber": { const value = ({ steps: row.generationSteps, scale: row.generationScale, cfgRescale: row.generationCfgRescale })[filter.field]; return numeric(value === null ? null : Number(value), filter.comparison); }
+      case "modelLabel": return mockModelLabel(row.generationModel) === filter.label;
+      case "negativePreset": {
+        const key = negativeKey(row.negativePrompt);
+        const preset = negativePresets.find(item => item.id === filter.presetId);
+        const registered = negativePresets.some(item => item.text === key);
+        return filter.operator === "anyRegistered" ? registered : filter.operator === "noneRegistered" ? !registered : filter.operator === "is" ? !!preset && preset.text === key : !preset || preset.text !== key;
+      }
     }
   };
   const filteredRows = (query: Partial<RowQuery>) => {
@@ -776,6 +788,32 @@ export function installIpcMock(): void {
         case "get_dedupe_cluster_members": return rowPage(sortMemberRows(clustersFor(payload as Partial<RowQuery>).get(String(payload.key)) ?? [], payload.sort), Number(payload.offset), Number(payload.limit));
         case "set_dedupe_alias": { const key = `${payload.dedupe}:${payload.key}`; const alias = String(payload.alias).trim(); if (alias) aliases.set(key, alias); else aliases.delete(key); return null; }
         case "list_distinct_artists": return ["artist:alpha", "artist:beta"];
+        case "list_negative_presets": return negativePresets.map(withNegativeCount);
+        case "create_negative_preset":
+        case "restore_negative_preset": {
+          const restored = command === "restore_negative_preset" ? payload.preset as NegativePreset : null;
+          const name = (restored?.name ?? String(payload.name)).trim().replace(/^[@＠]/, "").trim(), text = negativeKey(restored?.text ?? String(payload.text));
+          if (!name || !text) throw new Error("名字和内容都不能为空");
+          if (negativePresets.some(item => item.name.toLowerCase() === name.toLowerCase())) throw new Error(`已经有叫「@${name}」的负面了`);
+          if (negativePresets.some(item => item.text === text)) throw new Error("这段负面已经登记过了");
+          const preset = { id: restored && !negativePresets.some(item => item.id === restored.id) ? restored.id : nextNegativeId++, name, text, rowCount: 0, createdAt: now(), updatedAt: now() };
+          nextNegativeId = Math.max(nextNegativeId, preset.id + 1); negativePresets.push(preset); return withNegativeCount(preset);
+        }
+        case "update_negative_preset": {
+          const preset = negativePresets.find(item => item.id === payload.id); if (!preset) throw new Error("登记的负面不存在");
+          if (payload.name != null) preset.name = String(payload.name).trim().replace(/^[@＠]/, "").trim();
+          if (payload.text != null) preset.text = negativeKey(String(payload.text));
+          preset.updatedAt = now(); return withNegativeCount(preset);
+        }
+        case "delete_negative_preset": {
+          const index = negativePresets.findIndex(item => item.id === payload.id); if (index < 0) throw new Error("登记的负面不存在");
+          return withNegativeCount(negativePresets.splice(index, 1)[0]);
+        }
+        case "list_model_labels": {
+          const counts = new Map<string, number>();
+          for (const row of libraryRows) { const label = mockModelLabel(row.generationModel); counts.set(label, (counts.get(label) ?? 0) + 1); }
+          return [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+        }
         case "verify_original_files": return { total: 0, processed: 0, relinked: 0, recovered: 0, newlyMissing: 0, missing: 0 };
         case "backfill_vibe_statuses":
         case "backfill_style_signatures": return { total: 0, processed: 0, updated: 0, unreadable: 0 };

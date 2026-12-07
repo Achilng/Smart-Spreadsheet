@@ -1,5 +1,56 @@
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+
+use super::negative_presets::ROW_NEGATIVE_KEY;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilterNegativePresetOperator {
+    /// 负面就是这段登记的负面。
+    Is,
+    IsNot,
+    /// 负面是任意一段登记过的负面。
+    AnyRegistered,
+    /// 负面不是任何登记过的负面（包括没有负面）。
+    NoneRegistered,
+}
+
+/// 筛选里「模型版本」用的显示名，和图片角上的版本徽章一致（如 v5、v4.5 F）；
+/// 认不出的模型就是原名，没有模型是「未知模型」。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelLabelCount {
+    pub label: String,
+    pub count: i64,
+}
+
+/// SQL 函数 model_label(模型原名)：供「模型版本」筛选使用。
+pub(super) fn register(connection: &Connection) -> rusqlite::Result<()> {
+    connection.create_scalar_function(
+        "model_label",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let model: Option<String> = context.get(0)?;
+            Ok(super::agent::model_label(model.as_deref()))
+        },
+    )
+}
+
+impl super::Database {
+    /// 资料库里出现过的模型版本和张数，张数多的在前。
+    pub fn model_label_counts(&self) -> Result<Vec<ModelLabelCount>, super::DatabaseError> {
+        let mut statement = self.connection.prepare(
+            "SELECT model_label(generation_model) AS label, COUNT(*) FROM rows GROUP BY label ORDER BY 2 DESC, label",
+        )?;
+        let counts = statement
+            .query_map([], |row| Ok(ModelLabelCount { label: row.get(0)?, count: row.get(1)? }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(counts)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -176,6 +227,16 @@ pub enum LibraryFilter {
     GenerationNumber {
         field: FilterGenerationNumberField,
         comparison: FilterNumericComparison,
+    },
+    /// 模型版本，和图片角上的版本徽章一致（见 `model_label`）。
+    ModelLabel {
+        label: String,
+    },
+    /// 登记过的负面（图片负面去掉首尾空白后和登记文字完全一样）。
+    NegativePreset {
+        operator: FilterNegativePresetOperator,
+        #[serde(default, rename = "presetId", alias = "preset_id")]
+        preset_id: Option<i64>,
     },
 }
 
@@ -463,6 +524,28 @@ fn compile_filter(filter: &LibraryFilter, params: &mut Vec<Value>) -> String {
             };
             numeric_predicate(expression, comparison, params)
         }
+        LibraryFilter::ModelLabel { label } => {
+            let parameter = push_text(params, label.trim().to_owned());
+            format!("model_label(rows.generation_model) = {parameter}")
+        }
+        LibraryFilter::NegativePreset { operator, preset_id } => match operator {
+            FilterNegativePresetOperator::AnyRegistered =>
+                format!("{ROW_NEGATIVE_KEY} IN (SELECT text FROM negative_presets)"),
+            FilterNegativePresetOperator::NoneRegistered =>
+                format!("{ROW_NEGATIVE_KEY} NOT IN (SELECT text FROM negative_presets)"),
+            FilterNegativePresetOperator::Is | FilterNegativePresetOperator::IsNot => {
+                let Some(id) = preset_id else {
+                    return if matches!(operator, FilterNegativePresetOperator::Is) { "0" } else { "1" }.into();
+                };
+                params.push(Value::Integer(*id));
+                let preset = format!("(SELECT text FROM negative_presets WHERE id = ?{})", params.len());
+                if matches!(operator, FilterNegativePresetOperator::Is) {
+                    format!("{ROW_NEGATIVE_KEY} = {preset}")
+                } else {
+                    format!("{ROW_NEGATIVE_KEY} IS NOT {preset}")
+                }
+            }
+        },
     }
 }
 
