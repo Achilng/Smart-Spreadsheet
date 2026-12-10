@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getDedupeClusterMembers, listDedupeClusters, setDedupeAlias, type DedupeCluster, type DedupeMode } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
-import { useLibrary, useRows } from "./library";
+import { queryForView, useLibrary, useRows } from "./library";
 import { createSectionPager, type SectionMembers } from "./section-members";
 import { recordHistory } from "./history";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
@@ -21,7 +21,7 @@ const memberPager = createSectionPager({
 let listGeneration = 0;
 let directory: string | null | undefined;
 let memberMode: DuplicateMode | undefined;
-function args(): Parameters<typeof listDedupeClusters> { const q = useRows.getState().query; return [useDuplicates.getState().mode, [...q.tags], q.tagMode, q.singleArtistOnly, q.hasVibe, q.untaggedOnly, structuredClone(q.filters), q.hideGrouped]; }
+function args(): Parameters<typeof listDedupeClusters> { const q = queryForView("duplicates"); return [useDuplicates.getState().mode, [...q.tags], q.tagMode, q.singleArtistOnly, q.hasVibe, q.untaggedOnly, structuredClone(q.filters), q.hideGrouped]; }
 export function syncDuplicates(force = false): void {
   const nextDirectory = useLibrary.getState().snapshot?.dataDirectory;
   const changedDirectory = directory !== nextDirectory;

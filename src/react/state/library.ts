@@ -5,6 +5,7 @@ import { trimPageCache } from "../../lib/utils/page-cache";
 import { errorText } from "../../lib/utils/format";
 import { applyScrollSnapshot, captureScrollSnapshot, clearScrollPositions, prepareFilterScrollSnapshot, type ScrollSnapshot } from "../../lib/stores/view-state";
 import { useWorkspace } from "./workspace";
+import type { ViewMode } from "../../lib/utils/view-modes";
 import { notify } from "./notices";
 
 interface LibraryState {
@@ -60,6 +61,27 @@ let keepActive = false;
 let beforeQueryChange: (searchSession?: number) => void = () => {};
 const enqueue = createRequestQueue();
 
+const viewQueries = new Map<ViewMode, Filters>();
+const viewPositions = new Map<ViewMode, ScrollSnapshot>();
+function freshQuery(): Filters {
+  return { ...structuredClone(defaultFilters), sort: readSort() };
+}
+export function queryForView(view: ViewMode): Filters {
+  return view === useWorkspace.getState().viewMode ? useRows.getState().query : viewQueries.get(view) ?? freshQuery();
+}
+export function switchViewQuery(previous: ViewMode, next: ViewMode, restoring: boolean): void {
+  viewQueries.set(previous, useRows.getState().query);
+  viewPositions.set(previous, browsingScrollSnapshot());
+  if (restoring) return; // History installs its own query and position.
+  const query = viewQueries.get(next) ?? freshQuery();
+  const scroll = viewPositions.get(next);
+  if (scroll) applyScrollSnapshot(scroll);
+  else clearScrollPositions();
+  pendingScroll = null;
+  useRows.setState({ query, activeRow: null, pages: new Map(), total: 0 });
+  if (useLibrary.getState().snapshot?.dataDirectory) void reloadRows({ navigation: captureScrollSnapshot() });
+}
+
 export function registerQueryNavigation(listener: typeof beforeQueryChange): () => void {
   beforeQueryChange = listener;
   return () => { if (beforeQueryChange === listener) beforeQueryChange = () => {}; };
@@ -95,6 +117,8 @@ export function initializeLibrary(): Promise<void> {
 
 /** Invalidate pending page requests before reconnecting to a different library. */
 export function resetLibraryRows(): void {
+  viewQueries.clear();
+  viewPositions.clear();
   generation++; pending = new Set(); incoming = new Map(); replacing = false; pendingScroll = null;
   visitedRowIds = new Map(); visiblePages = new Set([0]);
   clearScrollPositions();

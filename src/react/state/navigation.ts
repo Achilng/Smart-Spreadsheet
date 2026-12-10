@@ -3,7 +3,7 @@ import { getRowsByIds } from "../../lib/api";
 import { createNavigationHistory } from "../../lib/utils/navigation-history";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { errorText } from "../../lib/utils/format";
-import { browsingScrollSnapshot, registerQueryNavigation, reloadRows, useLibrary, useRows } from "./library";
+import { browsingScrollSnapshot, registerQueryNavigation, reloadRows, switchViewQuery, useLibrary, useRows } from "./library";
 import { useWorkspace } from "./workspace";
 import { clearSelection } from "./selection";
 import { notify } from "./notices";
@@ -24,20 +24,25 @@ const sync = () => useNavigation.setState({ back: history.back ? label(history.b
 
 export function installNavigation(): () => void {
   history.reset({ route: route(), position: position() }); sync();
-  const record = (searchSession?: number) => {
+  const record = (searchSession?: number, savedPosition?: ReturnType<typeof position>) => {
     if (applyingRoute) return;
     const next = route();
     const previous = history.current?.route;
     if (JSON.stringify(previous) === JSON.stringify(next)) return;
     serial++;
-    if (!useNavigation.getState().restoring) history.save(position());
+    if (!useNavigation.getState().restoring) history.save(savedPosition ?? position());
     useNavigation.setState({ restoring: false });
     const searchOnly = previous && JSON.stringify({ ...previous, query: { ...previous.query, search: next.query.search } }) === JSON.stringify(next);
     history.record({ route: next, position: position() }, searchOnly && searchSession !== undefined ? `search:${searchSession}` : undefined); sync();
   };
   const unsubscribeQuery = registerQueryNavigation(record);
   const unsubscribeView = useWorkspace.subscribe((next, previous) => {
-    if (next.viewMode !== previous.viewMode) { record(); clearSelection(); }
+    if (next.viewMode !== previous.viewMode) {
+      const leaving = position();
+      switchViewQuery(previous.viewMode, next.viewMode, applyingRoute);
+      record(undefined, leaving);
+      clearSelection();
+    }
   });
   const unsubscribeLibrary = useLibrary.subscribe((next, previous) => {
     if (next.snapshot?.dataDirectory !== previous.snapshot?.dataDirectory) {

@@ -30,9 +30,12 @@ export function TopBar() {
   const [input, setInput] = useState(search);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const composing = useRef(false);
-  useEffect(() => { clearTimeout(searchTimer.current); setInput(search); }, [search, navigation.token, materialMode]);
+  useEffect(() => { clearTimeout(searchTimer.current); setInput(search); }, [search, navigation.token, view]);
   useEffect(() => () => clearTimeout(searchTimer.current), []);
-  const applySearch = (value: string) => { if (materialMode) setMaterialSearch(value); else setQuery({ search: value }, searchSession.current); };
+  const applySearch = (value: string) => {
+    if (view !== useWorkspace.getState().viewMode) return;
+    if (materialMode) setMaterialSearch(value); else setQuery({ search: value }, searchSession.current);
+  };
   const commit = (value: string) => { clearTimeout(searchTimer.current); applySearch(value); searchSession.current++; };
   const schedule = (value: string) => {
     if (Date.now() - lastInput.current > 1500) searchSession.current++;

@@ -128,9 +128,9 @@ export function filterByArtists(artists: string): void {
   const normalized = artists.trim();
   if (!normalized) return;
   clearSelection();
+  if (!["gallery", "table"].includes(useWorkspace.getState().viewMode)) useWorkspace.getState().setView("gallery");
   const query = useRows.getState().query;
   setQuery({ ...defaultFilters, sort: query.sort, tagMode: query.tagMode, artistFilter: normalized });
-  if (!["gallery", "table"].includes(useWorkspace.getState().viewMode)) useWorkspace.getState().setView("gallery");
 }
 export async function selectSameArtists(artists: string): Promise<void> {
   if (!artists.trim()) return;
