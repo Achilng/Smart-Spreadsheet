@@ -102,6 +102,7 @@ pub fn run() {
             app::commands::groups::delete_group,
             app::commands::groups::delete_empty_groups,
             app::commands::groups::list_groups,
+            app::commands::groups::filtered_group_counts,
             app::commands::groups::assign_rows_to_group,
             app::commands::groups::ungroup_rows,
             app::commands::groups::get_group_members,

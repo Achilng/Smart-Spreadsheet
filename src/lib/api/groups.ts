@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { RowPage, SortMode } from "./rows";
+import type { RowPage, RowQuery, SortMode } from "./rows";
 import type { RowSelection } from "./types";
 
 export interface GroupSummary {
@@ -34,6 +34,10 @@ export function listGroups(): Promise<GroupSummary[]> {
   return invoke<GroupSummary[]>("list_groups");
 }
 
+export function filteredGroupCounts(query: RowQuery): Promise<[number | null, number][]> {
+  return invoke("filtered_group_counts", { query });
+}
+
 export function assignRowsToGroup(
   selection: RowSelection,
   groupId: number,
@@ -46,10 +50,11 @@ export function ungroupRows(selection: RowSelection): Promise<number> {
 }
 
 export function getGroupMembers(
-  groupId: number,
+  groupId: number | null,
   offset: number,
   limit: number,
   sort: SortMode = "timeAsc",
+  query?: RowQuery,
 ): Promise<RowPage> {
-  return invoke<RowPage>("get_group_members", { groupId, offset, limit, sort });
+  return invoke<RowPage>("get_group_members", { groupId, offset, limit, sort, query });
 }

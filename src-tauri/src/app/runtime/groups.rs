@@ -1,5 +1,5 @@
 use super::{AppRuntime, AppRuntimeError};
-use crate::db::{GroupSummary, RowPage, RowSelection, SortMode};
+use crate::db::{GroupSummary, RowQuery, RowPage, RowSelection, SortMode};
 
 impl AppRuntime {
     pub(crate) fn create_group(&self, name: &str) -> Result<GroupSummary, AppRuntimeError> {
@@ -45,13 +45,18 @@ impl AppRuntime {
         self.with_database_mut(|db| db.ungroup_rows(selection))
     }
 
+    pub(crate) fn filtered_group_counts(&self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, AppRuntimeError> {
+        self.with_database(|db| db.filtered_group_counts(query))
+    }
+
     pub(crate) fn get_group_members(
         &self,
-        group_id: i64,
+        group_id: Option<i64>,
         offset: u64,
         limit: u32,
         sort: SortMode,
+        query: Option<&RowQuery>,
     ) -> Result<RowPage, AppRuntimeError> {
-        self.with_database(|db| db.get_group_members(group_id, offset, limit, sort))
+        self.with_database(|db| db.group_members_page(group_id, offset, limit, sort, query))
     }
 }

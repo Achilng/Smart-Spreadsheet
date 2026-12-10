@@ -1,4 +1,5 @@
-import { getDedupeClusterMembers, getGroupMembers, listDedupeClusters, listGroups, queryRows, type RowPage } from "../../lib/api";
+import { browseGroupMembers, loadGroups, useGroups } from "./groups";
+import { getDedupeClusterMembers, listDedupeClusters, type RowPage } from "../../lib/api";
 import { useDuplicates } from "./duplicates";
 import { defaultFilters, setQuery, useLibrary, useRows } from "./library";
 import { materializeSelection, selectAllFiltered, setExplicitSelection, useSelection } from "./selection";
@@ -39,8 +40,16 @@ export async function selectAllCurrentView(): Promise<void> {
     }
   };
   if (mode === "group") {
-    for (const group of await listGroups()) await append(offset => getGroupMembers(group.id, offset, 500));
-    await append(offset => queryRows({ ...query, offset, limit: 500, dedupe: "none", groupView: false, hideGrouped: true, sort: "timeAsc" }));
+    await loadGroups();
+    if (signature() !== before) return;
+    const groups = useGroups.getState();
+    if (groups.error) throw new Error(groups.error);
+    const search = groups.search.trim().toLocaleLowerCase();
+    const keys = groups.layout === "shelf" && groups.expanded.length ? [groups.expanded[0]] : [
+      ...groups.visibleGroups.filter(group => group.name.toLocaleLowerCase().includes(search)).map(group => String(group.id)),
+      ...(groups.ungroupedCount && "未分组".includes(search) ? ["ungrouped"] : []),
+    ];
+    for (const key of keys) await append(offset => browseGroupMembers(key, offset, 500));
   } else {
     const filters = [useDuplicates.getState().mode, query.tags, query.tagMode, query.singleArtistOnly, query.hasVibe, query.untaggedOnly, query.filters, query.hideGrouped] as const;
     const duplicates = useDuplicates.getState();

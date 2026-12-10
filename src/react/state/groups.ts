@@ -1,36 +1,46 @@
 import { create } from "zustand";
-import { assignRowsToGroup, createGroup, deleteEmptyGroups, deleteGroup, getGroupMembers, listGroups, mutableRowState, queryRows, renameGroup, restoreGroup, restoreMutableRowStates, ungroupRows, type GroupSummary, type MutableRowState, type RowSelection } from "../../lib/api";
+import { assignRowsToGroup, createGroup, deleteEmptyGroups, deleteGroup, filteredGroupCounts, getGroupMembers, listGroups, mutableRowState, renameGroup, restoreGroup, restoreMutableRowStates, ungroupRows, type GroupSummary, type MutableRowState, type RowSelection } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
 import { beginHistoryGroup, captureSelectionStates, commitHistoryGroup, recordHistory, recordRowStateChange } from "./history";
-import { useLibrary, useRows } from "./library";
+import { queryForView, useLibrary, useRows } from "./library";
 import { afterLibraryMutation } from "./library-changes";
 import type { SortMode } from "../../lib/api";
 
 import { createSectionPager, type SectionMembers } from "./section-members";
 export type { SectionMembers } from "./section-members";
 interface GroupsState {
+  visibleGroups: GroupSummary[];
+  ungroupedCount: number;
   memberSort: SortMode;
   list: GroupSummary[]; loading: boolean; error: string | null; sortByCount: boolean; layout: "shelf" | "list"; search: string;
   expanded: string[]; members: Record<string, SectionMembers>; renderLimits: Record<string, number>; version: number;
 }
-export const useGroups = create<GroupsState>(() => ({ memberSort: "timeAsc", list: [], loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, renderLimits: {}, version: 0 }));
+export const useGroups = create<GroupsState>(() => ({ memberSort: "timeAsc", list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, renderLimits: {}, version: 0 }));
+function browseQuery() {
+  return { ...queryForView("group"), dedupe: "none" as const, groupView: false, offset: 0, limit: 1 };
+}
+export function browseGroupMembers(key: string, offset: number, limit: number) {
+  return getGroupMembers(key === "ungrouped" ? null : Number(key), offset, limit, useGroups.getState().memberSort, browseQuery());
+}
 const memberPager = createSectionPager({
   read: key => useGroups.getState().members[key],
   write: (key, value) => useGroups.setState(state => ({ members: { ...state.members, [key]: value } })),
   clear: preserve => useGroups.setState(state => ({ members: preserve ? Object.fromEntries(Object.entries(state.members).map(([key, value]) => [key, { ...value, loading: false, stale: true }])) : {} })),
-  fetch: (key, offset, limit) => {
-    const sort = useGroups.getState().memberSort;
-    return key === "ungrouped"
-      ? queryRows({ ...structuredClone(useRows.getState().query), offset, limit, dedupe: "none", groupView: false, hideGrouped: true, sort })
-      : getGroupMembers(Number(key), offset, limit, sort);
-  },
+  fetch: browseGroupMembers,
 });
 let listGeneration = 0;
 let directory: string | null | undefined;
 export async function loadGroups(): Promise<void> {
   const request = ++listGeneration;
   useGroups.setState({ loading: true, error: null });
-  try { const list = await listGroups(); if (request === listGeneration) useGroups.setState(state => ({ list, expanded: state.expanded.filter(key => key === "ungrouped" || list.some(group => String(group.id) === key)) })); }
+  try {
+    const [list, counts] = await Promise.all([listGroups(), filteredGroupCounts(browseQuery())]);
+    if (request !== listGeneration) return;
+    const matches = new Map(counts);
+    const visibleGroups = list.filter(group => matches.has(group.id)).map(group => ({ ...group, memberCount: matches.get(group.id)! }));
+    useGroups.setState(state => ({ list, visibleGroups, ungroupedCount: matches.get(null) ?? 0,
+      expanded: state.expanded.filter(key => matches.has(key === "ungrouped" ? null : Number(key))) }));
+  }
   catch (error) { if (request === listGeneration) useGroups.setState({ error: errorText(error) }); }
   finally { if (request === listGeneration) useGroups.setState({ loading: false }); }
 }
@@ -38,10 +48,10 @@ export function syncGroups(force = false): Promise<void> {
   const rows = useRows.getState();
   const nextDirectory = useLibrary.getState().snapshot?.dataDirectory;
   const changedDirectory = nextDirectory !== directory;
-  const next = JSON.stringify([nextDirectory, rows.resetToken, rows.query, useGroups.getState().memberSort]);
+  const next = JSON.stringify([nextDirectory, rows.resetToken, queryForView("group"), useGroups.getState().memberSort]);
   if (!memberPager.sync(next, force, changedDirectory)) return Promise.resolve();
   directory = nextDirectory;
-  useGroups.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { list: [], expanded: [], search: "" } : {}) }));
+  useGroups.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { list: [], visibleGroups: [], ungroupedCount: 0, expanded: [], search: "" } : {}) }));
   const loading = loadGroups();
   for (const key of useGroups.getState().expanded) void loadGroupMembers(key);
   return loading;

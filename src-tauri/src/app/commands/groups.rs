@@ -1,7 +1,7 @@
 use super::dto::RowPageDto;
 use super::error_text;
 use crate::app::AppRuntime;
-use crate::db::{GroupSummary, RowSelection, SortMode};
+use crate::db::{GroupSummary, RowQuery, RowSelection, SortMode};
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -70,16 +70,24 @@ pub(crate) fn restore_group(
 }
 
 #[tauri::command]
+pub(crate) async fn filtered_group_counts(query: RowQuery, app: tauri::AppHandle) -> Result<Vec<(Option<i64>, u64)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppRuntime>().filtered_group_counts(&query).map_err(error_text)
+    }).await.map_err(|error| format!("读取任务异常中止: {error}"))?
+}
+
+#[tauri::command]
 pub(crate) async fn get_group_members(
-    group_id: i64,
+    group_id: Option<i64>,
     offset: u64,
     limit: u32,
     sort: Option<SortMode>,
+    query: Option<RowQuery>,
     app: tauri::AppHandle,
 ) -> Result<RowPageDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<AppRuntime>()
-            .get_group_members(group_id, offset, limit, sort.unwrap_or_default())
+            .get_group_members(group_id, offset, limit, sort.unwrap_or_default(), query.as_ref())
             .map(RowPageDto::from)
             .map_err(error_text)
     })

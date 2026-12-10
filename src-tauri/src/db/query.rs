@@ -166,6 +166,29 @@ impl Database {
             });
         }
         let offset = i64::try_from(query.offset).map_err(|_| DatabaseError::OffsetOverflow)?;
+        let total_count = self.ensure_filtered_rows(query)?;
+        create_page_rows_table(&self.connection)?;
+        create_page_rows(
+            &self.connection,
+            FILTERED_ROWS_TABLE,
+            query.limit,
+            offset,
+            sort,
+        )?;
+        let mut rows = query_page_metadata(&self.connection)?;
+        attach_page_tags(&self.connection, &mut rows)?;
+        self.connection
+            .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
+
+        Ok(RowPage {
+            rows,
+            total_count,
+            offset: query.offset,
+            limit: query.limit,
+        })
+    }
+
+    fn ensure_filtered_rows(&mut self, query: &RowQuery) -> Result<u64, DatabaseError> {
         let tags = normalize_tags(&query.tags);
         let cache_key = query_cache_key(query, &tags);
         let cached_total = self
@@ -174,7 +197,7 @@ impl Database {
             .filter(|cache| cache.key == cache_key)
             .map(|cache| cache.total_count);
 
-        let total_count = match cached_total {
+        Ok(match cached_total {
             Some(total) => total,
             None => {
                 self.query_cache = None;
@@ -204,27 +227,17 @@ impl Database {
                 });
                 total
             }
-        };
-
-        create_page_rows_table(&self.connection)?;
-        create_page_rows(
-            &self.connection,
-            FILTERED_ROWS_TABLE,
-            query.limit,
-            offset,
-            sort,
-        )?;
-        let mut rows = query_page_metadata(&self.connection)?;
-        attach_page_tags(&self.connection, &mut rows)?;
-        self.connection
-            .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
-
-        Ok(RowPage {
-            rows,
-            total_count,
-            offset: query.offset,
-            limit: query.limit,
         })
+    }
+
+    pub fn filtered_group_counts(&mut self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
+        self.ensure_filtered_rows(query)?;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT rows.group_id, COUNT(*) FROM {FILTERED_ROWS_TABLE} AS matched
+             JOIN rows ON rows.id = matched.id GROUP BY rows.group_id"
+        ))?;
+        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
+            .collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn get_rows_by_ids(&mut self, ids: &[i64]) -> Result<Vec<RowRecord>, DatabaseError> {
@@ -293,6 +306,12 @@ impl Database {
         limit: u32,
         sort: SortMode,
     ) -> Result<RowPage, DatabaseError> {
+        self.group_members_page(Some(group_id), offset, limit, sort, None)
+    }
+
+    pub fn group_members_page(
+        &mut self, group_id: Option<i64>, offset: u64, limit: u32, sort: SortMode, query: Option<&RowQuery>,
+    ) -> Result<RowPage, DatabaseError> {
         if limit == 0 || limit > MAX_PAGE_SIZE {
             return Err(DatabaseError::InvalidPageSize {
                 requested: limit,
@@ -300,12 +319,18 @@ impl Database {
             });
         }
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
+        let matched = if let Some(query) = query {
+            self.ensure_filtered_rows(query)?;
+            format!("JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id")
+        } else {
+            String::new()
+        };
         let transaction = self.connection.transaction()?;
         create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
         transaction.execute(
             &format!(
                 "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
-                 SELECT id FROM rows WHERE group_id = ?1"
+                 SELECT rows.id FROM rows {matched} WHERE rows.group_id IS ?1"
             ),
             [group_id],
         )?;
