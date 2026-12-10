@@ -1,29 +1,17 @@
 use super::{AppRuntime, AppRuntimeError};
-use crate::db::{DedupeCluster, DedupeMode, LibraryFilter, RowPage, SortMode, TagMatchMode};
+use crate::db::{DedupeCluster, DedupeMode, RowQuery, RowPage, SortMode};
 
 impl AppRuntime {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn list_dedupe_clusters(
         &self,
         dedupe: DedupeMode,
-        tags: &[String],
-        tag_mode: TagMatchMode,
-        single_artist_only: bool,
-        has_vibe: bool,
-        untagged_only: bool,
-        filters: &[LibraryFilter],
-        hide_grouped: bool,
+        query: &RowQuery,
     ) -> Result<Vec<DedupeCluster>, AppRuntimeError> {
         self.with_database(|db| {
-            db.list_dedupe_clusters(
+            db.filtered_clusters(
                 dedupe,
-                tags,
-                tag_mode,
-                single_artist_only,
-                has_vibe,
-                untagged_only,
-                filters,
-                hide_grouped,
+                query,
             )
         })
     }
@@ -33,28 +21,16 @@ impl AppRuntime {
         &self,
         dedupe: DedupeMode,
         key: &str,
-        tags: &[String],
-        tag_mode: TagMatchMode,
-        single_artist_only: bool,
-        has_vibe: bool,
-        untagged_only: bool,
-        filters: &[LibraryFilter],
-        hide_grouped: bool,
+        query: &RowQuery,
         offset: u64,
         limit: u32,
         sort: SortMode,
     ) -> Result<RowPage, AppRuntimeError> {
         self.with_database(|db| {
-            db.get_dedupe_cluster_members(
+            db.filtered_cluster_members(
                 dedupe,
                 key,
-                tags,
-                tag_mode,
-                single_artist_only,
-                has_vibe,
-                untagged_only,
-                filters,
-                hide_grouped,
+                query,
                 offset,
                 limit,
                 sort,

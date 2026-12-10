@@ -1,33 +1,21 @@
 use super::dto::{DedupeClusterDto, RowPageDto};
 use super::error_text;
 use crate::app::AppRuntime;
-use crate::db::{DedupeMode, LibraryFilter, SortMode, TagMatchMode};
+use crate::db::{DedupeMode, RowQuery, SortMode};
 use tauri::{Manager, State};
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn list_dedupe_clusters(
     dedupe: DedupeMode,
-    tags: Vec<String>,
-    tag_mode: TagMatchMode,
-    single_artist_only: bool,
-    has_vibe: bool,
-    untagged_only: bool,
-    filters: Vec<LibraryFilter>,
-    hide_grouped: bool,
+    query: RowQuery,
     app: tauri::AppHandle,
 ) -> Result<Vec<DedupeClusterDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<AppRuntime>()
             .list_dedupe_clusters(
                 dedupe,
-                &tags,
-                tag_mode,
-                single_artist_only,
-                has_vibe,
-                untagged_only,
-                &filters,
-                hide_grouped,
+                &query,
             )
             .map(|clusters| clusters.into_iter().map(DedupeClusterDto::from).collect())
             .map_err(error_text)
@@ -41,13 +29,7 @@ pub(crate) async fn list_dedupe_clusters(
 pub(crate) async fn get_dedupe_cluster_members(
     dedupe: DedupeMode,
     key: String,
-    tags: Vec<String>,
-    tag_mode: TagMatchMode,
-    single_artist_only: bool,
-    has_vibe: bool,
-    untagged_only: bool,
-    filters: Vec<LibraryFilter>,
-    hide_grouped: bool,
+    query: RowQuery,
     offset: u64,
     limit: u32,
     sort: Option<SortMode>,
@@ -58,13 +40,7 @@ pub(crate) async fn get_dedupe_cluster_members(
             .get_dedupe_cluster_members(
                 dedupe,
                 &key,
-                &tags,
-                tag_mode,
-                single_artist_only,
-                has_vibe,
-                untagged_only,
-                &filters,
-                hide_grouped,
+                &query,
                 offset,
                 limit,
                 sort.unwrap_or_default(),

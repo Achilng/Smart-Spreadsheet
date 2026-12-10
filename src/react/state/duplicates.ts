@@ -14,18 +14,20 @@ const memberPager = createSectionPager({
   write: (key, value) => useDuplicates.setState(state => ({ members: { ...state.members, [key]: value } })),
   clear: preserve => useDuplicates.setState(state => ({ members: preserve ? Object.fromEntries(Object.entries(state.members).map(([key, value]) => [key, { ...value, loading: false, stale: true }])) : {} })),
   fetch: (key, offset, limit) => {
-    const [mode, ...filters] = args();
+    const [mode, ...filters] = duplicateQueryArgs();
     return getDedupeClusterMembers(mode, key, ...filters, offset, limit, useDuplicates.getState().memberSort);
   },
 });
 let listGeneration = 0;
 let directory: string | null | undefined;
 let memberMode: DuplicateMode | undefined;
-function args(): Parameters<typeof listDedupeClusters> { const q = queryForView("duplicates"); return [useDuplicates.getState().mode, [...q.tags], q.tagMode, q.singleArtistOnly, q.hasVibe, q.untaggedOnly, structuredClone(q.filters), q.hideGrouped]; }
+export function duplicateQueryArgs(): Parameters<typeof listDedupeClusters> {
+  return [useDuplicates.getState().mode, { ...queryForView("duplicates"), groupView: false, offset: 0, limit: 1 }];
+}
 export function syncDuplicates(force = false): void {
   const nextDirectory = useLibrary.getState().snapshot?.dataDirectory;
   const changedDirectory = directory !== nextDirectory;
-  const next = JSON.stringify([nextDirectory, useRows.getState().resetToken, ...args(), useDuplicates.getState().memberSort]);
+  const next = JSON.stringify([nextDirectory, useRows.getState().resetToken, ...duplicateQueryArgs(), useDuplicates.getState().memberSort]);
   const changedMode = memberMode !== useDuplicates.getState().mode;
   if (!memberPager.sync(next, force, changedDirectory || changedMode)) return;
   directory = nextDirectory;
@@ -48,14 +50,14 @@ export async function loadClusters(): Promise<void> {
   const request = ++listGeneration;
   useDuplicates.setState(state => ({ loading: !state.clusters.length, error: null }));
   try {
-    const clusters = await listDedupeClusters(...args());
+    const clusters = await listDedupeClusters(...duplicateQueryArgs());
     if (request === listGeneration) useDuplicates.setState(state => ({ clusters, expanded: state.expanded.filter(key => clusters.some(cluster => cluster.key === key)) }));
   } catch (error) { if (request === listGeneration) useDuplicates.setState({ error: errorText(error) }); }
   finally { if (request === listGeneration) useDuplicates.setState({ loading: false }); }
 }
 export const loadClusterMembers = memberPager.load;
 export function loadClusterPreview(key: string) {
-  const [mode, ...filters] = args();
+  const [mode, ...filters] = duplicateQueryArgs();
   return getDedupeClusterMembers(mode, key, ...filters, 0, 3);
 }
 export function toggleCluster(key: string): void {

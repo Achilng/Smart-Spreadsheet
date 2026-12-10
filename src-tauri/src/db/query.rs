@@ -441,59 +441,32 @@ impl Database {
         filters: &[LibraryFilter],
         hide_grouped: bool,
     ) -> Result<Vec<DedupeCluster>, DatabaseError> {
-        let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else {
-            return Ok(Vec::new());
-        };
-        let normalized = normalize_tags(tags);
-        let transaction = self.connection.transaction()?;
-        create_filter_tags(&transaction, &normalized)?;
+        let query = duplicate_filter_query(tags, tag_mode, single_artist_only, has_vibe, untagged_only, filters, hide_grouped);
+        self.filtered_clusters(dedupe, &query)
+    }
 
-        let tag_predicate = filter_predicate(tag_mode);
-        let mut predicate = tag_predicate.to_owned();
-        if single_artist_only {
-            predicate = format!(
-                "({predicate})
-                 AND rows.artists IS NOT NULL
-                 AND TRIM(rows.artists) != ''
-                 AND INSTR(rows.artists, CHAR(10)) = 0
-                 AND INSTR(rows.artists, ',') = 0"
-            );
-        }
-        if has_vibe {
-            predicate = format!("({predicate}) AND rows.vibe_reference_count > 0");
-        }
-        if untagged_only {
-            predicate = format!(
-                "({predicate}) AND NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)"
-            );
-        }
-        if hide_grouped {
-            predicate = format!("({predicate}) AND rows.group_id IS NULL");
-        }
-        let mut filter_params = Vec::new();
-        predicate = append_library_filters(predicate, filters, &mut filter_params);
-        filter_params.push(Value::Text(mode_str.to_owned()));
-        let mode_parameter = filter_params.len();
-
+    pub fn filtered_clusters(&mut self, dedupe: DedupeMode, query: &RowQuery) -> Result<Vec<DedupeCluster>, DatabaseError> {
+        let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else { return Ok(Vec::new()); };
+        self.ensure_filtered_rows(query)?;
         let clusters = {
-            let mut statement = transaction.prepare(&format!(
+            let mut statement = self.connection.prepare(&format!(
                 "SELECT g.dedupe_key, g.cnt, NULLIF(da.alias, '')
                  FROM (
                      SELECT dedupe_key, COUNT(*) AS cnt
                      FROM (
                          SELECT {key_expression} AS dedupe_key
                          FROM rows
-                         WHERE {predicate}
+                         JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
                      )
                      WHERE dedupe_key IS NOT NULL
                      GROUP BY dedupe_key
                      HAVING cnt >= 2
                  ) g
-                 LEFT JOIN dedupe_aliases da ON da.mode = ?{mode_parameter} AND da.key = g.dedupe_key
+                 LEFT JOIN dedupe_aliases da ON da.mode = ?1 AND da.key = g.dedupe_key
                  ORDER BY g.cnt DESC, g.dedupe_key"
             ))?;
             statement
-                .query_map(params_from_iter(filter_params.iter()), |row| {
+                .query_map([mode_str], |row| {
                     Ok(DedupeCluster {
                         key: row.get(0)?,
                         member_count: row.get::<_, i64>(1)? as u64,
@@ -503,8 +476,6 @@ impl Database {
                 .collect::<Result<Vec<_>, _>>()?
         };
 
-        transaction.execute_batch(&format!("DROP TABLE {FILTER_TAGS_TABLE};"))?;
-        transaction.commit()?;
         Ok(clusters)
     }
 
@@ -524,6 +495,11 @@ impl Database {
         limit: u32,
         sort: SortMode,
     ) -> Result<RowPage, DatabaseError> {
+        let query = duplicate_filter_query(tags, tag_mode, single_artist_only, has_vibe, untagged_only, filters, hide_grouped);
+        self.filtered_cluster_members(dedupe, key, &query, offset, limit, sort)
+    }
+
+    pub fn filtered_cluster_members(&mut self, dedupe: DedupeMode, key: &str, query: &RowQuery, offset: u64, limit: u32, sort: SortMode) -> Result<RowPage, DatabaseError> {
         if limit == 0 || limit > MAX_PAGE_SIZE {
             return Err(DatabaseError::InvalidPageSize {
                 requested: limit,
@@ -544,44 +520,17 @@ impl Database {
             Some(key.to_owned())
         };
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        let normalized = normalize_tags(tags);
+        self.ensure_filtered_rows(query)?;
         let transaction = self.connection.transaction()?;
-        create_filter_tags(&transaction, &normalized)?;
-
-        let tag_predicate = filter_predicate(tag_mode);
-        let mut predicate = tag_predicate.to_owned();
-        if single_artist_only {
-            predicate = format!(
-                "({predicate})
-                 AND rows.artists IS NOT NULL
-                 AND TRIM(rows.artists) != ''
-                 AND INSTR(rows.artists, CHAR(10)) = 0
-                 AND INSTR(rows.artists, ',') = 0"
-            );
-        }
-        if has_vibe {
-            predicate = format!("({predicate}) AND rows.vibe_reference_count > 0");
-        }
-        if untagged_only {
-            predicate = format!(
-                "({predicate}) AND NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)"
-            );
-        }
-        if hide_grouped {
-            predicate = format!("({predicate}) AND rows.group_id IS NULL");
-        }
-        let mut filter_params = vec![key.map(Value::Text).unwrap_or(Value::Null)];
-        predicate = append_library_filters(predicate, filters, &mut filter_params);
-
         create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
         transaction.execute(
             &format!(
                 "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
                  SELECT rows.id FROM rows
-                 WHERE {key_expression} = ?1
-                   AND ({predicate})"
+                 JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
+                 WHERE {key_expression} = ?1"
             ),
-            params_from_iter(filter_params.iter()),
+            [key],
         )?;
         create_page_rows_table(&transaction)?;
         create_page_rows(
@@ -598,8 +547,7 @@ impl Database {
 
         transaction.execute_batch(&format!(
             "DROP TABLE {PAGE_ROWS_TABLE};
-             DROP TABLE {SCRATCH_ROWS_TABLE};
-             DROP TABLE {FILTER_TAGS_TABLE};"
+             DROP TABLE {SCRATCH_ROWS_TABLE};"
         ))?;
         transaction.commit()?;
 
@@ -662,6 +610,11 @@ fn dedupe_identity(mode: DedupeMode) -> Option<(&'static str, &'static str)> {
 }
 
 /// 缓存键覆盖影响筛选结果集的全部参数（分页参数除外）。
+fn duplicate_filter_query(tags: &[String], tag_mode: TagMatchMode, single_artist_only: bool, has_vibe: bool, untagged_only: bool, filters: &[LibraryFilter], hide_grouped: bool) -> RowQuery {
+    RowQuery { offset: 0, limit: 1, tags: tags.to_vec(), tag_mode, single_artist_only, has_vibe, untagged_only,
+        filters: filters.to_vec(), hide_grouped, dedupe: DedupeMode::None, group_view: false, artist_filter: String::new(), search: String::new() }
+}
+
 fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> String {
     format!(
         "{tags:?}\u{1}{mode:?}\u{1}{dedupe:?}\u{1}{sao}\u{1}{artist}\u{1}{vibe}\u{1}{untagged}\u{1}{filters}\u{1}{gv}\u{1}{hg}\u{1}{search}",

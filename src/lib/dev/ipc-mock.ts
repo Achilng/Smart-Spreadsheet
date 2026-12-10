@@ -468,10 +468,10 @@ export function installIpcMock(): void {
       seen.add(key); return true;
     });
   };
-  const clustersFor = (query: Partial<RowQuery>) => {
+  const clustersFor = (query: Partial<RowQuery>, mode: unknown) => {
     const clusters = new Map<string, RowRecord[]>();
-    for (const row of filteredRows(query)) {
-      const key = clusterKey(row, query.dedupe);
+    for (const row of representativeRows(query)) {
+      const key = clusterKey(row, mode);
       if (!key) continue;
       const members = clusters.get(key);
       if (members) members.push(row); else clusters.set(key, [row]);
@@ -783,9 +783,17 @@ export function installIpcMock(): void {
           if (command === "assign_rows_to_group" && !group) throw new Error("分组不存在");
           const rows = selectedRows(payload.selection as RowSelection); for (const row of rows) { row.groupId = group?.id ?? null; row.groupName = group?.name ?? null; } return rows.length;
         }
-        case "get_group_members": return rowPage(sortMemberRows(libraryRows.filter(row => row.groupId === payload.groupId), payload.sort), Number(payload.offset), Number(payload.limit));
-        case "list_dedupe_clusters": return [...clustersFor(payload as Partial<RowQuery>)].map(([key, rows]) => ({ key, memberCount: rows.length, alias: aliases.get(`${payload.dedupe}:${key}`) ?? null }));
-        case "get_dedupe_cluster_members": return rowPage(sortMemberRows(clustersFor(payload as Partial<RowQuery>).get(String(payload.key)) ?? [], payload.sort), Number(payload.offset), Number(payload.limit));
+        case "filtered_group_counts": {
+          const counts = new Map<number | null, number>();
+          for (const row of filteredRows(payload.query as RowQuery)) counts.set(row.groupId, (counts.get(row.groupId) ?? 0) + 1);
+          return [...counts];
+        }
+        case "get_group_members": {
+          const rows = payload.query ? filteredRows(payload.query as RowQuery) : libraryRows;
+          return rowPage(sortMemberRows(rows.filter(row => row.groupId === payload.groupId), payload.sort), Number(payload.offset), Number(payload.limit));
+        }
+        case "list_dedupe_clusters": return [...clustersFor(payload.query as RowQuery, payload.dedupe)].map(([key, rows]) => ({ key, memberCount: rows.length, alias: aliases.get(`${payload.dedupe}:${key}`) ?? null }));
+        case "get_dedupe_cluster_members": return rowPage(sortMemberRows(clustersFor(payload.query as RowQuery, payload.dedupe).get(String(payload.key)) ?? [], payload.sort), Number(payload.offset), Number(payload.limit));
         case "set_dedupe_alias": { const key = `${payload.dedupe}:${payload.key}`; const alias = String(payload.alias).trim(); if (alias) aliases.set(key, alias); else aliases.delete(key); return null; }
         case "list_distinct_artists": return ["artist:alpha", "artist:beta"];
         case "list_negative_presets": return negativePresets.map(withNegativeCount);

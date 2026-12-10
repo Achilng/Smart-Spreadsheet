@@ -1,40 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { RowPage, SortMode } from "./rows";
-import type { DedupeCluster, DedupeMode, LibraryFilter, TagMatchMode } from "./types";
+import type { RowPage, RowQuery, SortMode } from "./rows";
+import type { DedupeCluster, DedupeMode } from "./types";
 
 export function listDedupeClusters(
   dedupe: DedupeMode,
-  tags: string[],
-  tagMode: TagMatchMode,
-  singleArtistOnly: boolean,
-  hasVibe: boolean,
-  untaggedOnly: boolean,
-  filters: LibraryFilter[],
-  hideGrouped: boolean,
+  query: RowQuery,
 ): Promise<DedupeCluster[]> {
   return invoke<DedupeCluster[]>("list_dedupe_clusters", {
     dedupe,
-    tags,
-    tagMode,
-    singleArtistOnly,
-    hasVibe,
-    untaggedOnly,
-    filters,
-    hideGrouped,
+    query,
   });
 }
 
 export function getDedupeClusterMembers(
   dedupe: DedupeMode,
   key: string,
-  tags: string[],
-  tagMode: TagMatchMode,
-  singleArtistOnly: boolean,
-  hasVibe: boolean,
-  untaggedOnly: boolean,
-  filters: LibraryFilter[],
-  hideGrouped: boolean,
+  query: RowQuery,
   offset: number,
   limit: number,
   sort: SortMode = "timeAsc",
@@ -42,13 +24,7 @@ export function getDedupeClusterMembers(
   return invoke<RowPage>("get_dedupe_cluster_members", {
     dedupe,
     key,
-    tags,
-    tagMode,
-    singleArtistOnly,
-    hasVibe,
-    untaggedOnly,
-    filters,
-    hideGrouped,
+    query,
     offset,
     limit,
     sort,
