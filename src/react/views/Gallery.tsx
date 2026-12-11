@@ -61,7 +61,8 @@ const GalleryCardContent = memo(function GalleryCardContent({ row, index, checke
   const dragged = useRef(false);
   const badge = modelVersionBadge(row.generationModel);
   const fileName = rowFileName(row);
-  const title = fileName ? `#${row.id} ${fileName}` : `#${row.id}`;
+  const imageNumber = `#${row.id}`;
+  const fileLabel = fileName ? ` ${fileName}` : "";
   return <RowContextMenu row={row}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
     {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggleRow(row.id, index, event.shiftKey)} />}
     <FavoriteButton row={row} />
@@ -76,7 +77,7 @@ const GalleryCardContent = memo(function GalleryCardContent({ row, index, checke
       })}{row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}</span>}
     </button>
     <motion.div layout="position" layoutDependency={layoutKey} className="r-card-meta">
-      <div title={title}>{title}</div>
+      <div title={imageNumber + fileLabel}><span className="r-card-number">{imageNumber}</span>{fileLabel}</div>
       <small>
         <span>{rowResolution(row)}</span>
         {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
