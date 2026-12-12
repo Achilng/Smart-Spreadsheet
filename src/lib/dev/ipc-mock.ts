@@ -559,6 +559,9 @@ export function installIpcMock(): void {
           return { path: String(payload.path), exportedRules: ids.length };
         }
         case "memory_pressure": return params.get("pressure") ?? "normal";
+        case "plugin:updater|check": return params.has("updateVersion") ? {
+          rid: 1, currentVersion: "0.12.40", version: params.get("updateVersion"), body: params.get("updateNotes"),
+        } : null;
         case "get_app_snapshot": return structuredClone(snapshot);
         case "plugin:dialog|save": return params.has("mockPaths") ? "D:\\Agent\\Agent_temp\\mock-export.json" : null;
         case "plugin:dialog|open": return params.has("mockPaths") ? "D:\\Agent\\Agent_temp\\mock-images" : null;
@@ -962,6 +965,8 @@ export function installIpcMock(): void {
           window.__mockEmit?.(String(payload.event), structuredClone(payload.payload));
           return null;
         // Cross-window/native window chrome have no host window in browser QA.
+        case "open_toolbox_window":
+        case "plugin:resources|close":
         case "plugin:event|emit_to":
         case "plugin:window|minimize":
         case "plugin:window|maximize":

@@ -347,39 +347,76 @@
 
 .r-update-reminder {
   position: fixed;
-  top: calc(var(--topbar-h) + 12px);
+  top: calc(var(--topbar-h) + 14px);
   right: 18px;
-  z-index: var(--z-toast);
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  max-width: min(340px, calc(100vw - 36px));
-  padding: 4px;
-  border-radius: var(--radius-m);
-  background: var(--surface);
-  box-shadow: var(--elev-3);
+  z-index: var(--z-dropdown);
+  width: min(336px, calc(100vw - 36px));
+  border: 1px solid var(--accent-soft-border);
+  border-radius: var(--radius-l);
+  background: linear-gradient(115deg, var(--accent-soft), var(--surface) 65%);
+  box-shadow: var(--elev-4);
   animation: r-notice-in var(--dur-slow) var(--ease-emphasized);
 }
-.r-update-reminder > button:first-child {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  padding: 8px 6px 8px 10px;
+.r-update-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
   border: 0;
-  border-radius: calc(var(--radius-m) - 4px);
+  border-radius: inherit;
   background: none;
-  color: inherit;
+  color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.r-update-reminder > button:first-child:hover:not(:disabled) { background: var(--accent-soft); }
-.r-update-reminder > button:first-child:disabled { cursor: progress; }
-.r-update-reminder > button:first-child > svg { flex: none; margin-top: 2px; color: var(--accent); }
-.r-update-reminder span { display: flex; flex-direction: column; gap: 2px; font-size: var(--font-sm); line-height: 1.5; }
-.r-update-reminder small { color: var(--text-3); }
-.r-update-reminder .btn-icon { flex: none; width: 24px; height: 24px; min-height: 24px; margin: 6px 4px 0 0; color: var(--text-3); }
+.r-update-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-right: 30px; }
+.r-update-heading strong { font-size: var(--font-lg); }
+.r-update-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 3px;
+  border-radius: var(--radius-m);
+  color: white;
+  background: var(--accent);
+}
+.r-update-version {
+  color: var(--accent-hover);
+  font-size: var(--font-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.r-update-headline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  color: var(--text-2);
+  font-size: var(--font-sm);
+}
+.r-update-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  background: var(--accent);
+  color: white;
+  border-radius: var(--radius-s);
+  font-size: var(--font-sm);
+  font-weight: 600;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.r-update-open:is(:hover, :focus-visible):not(:disabled) .r-update-action { background: var(--accent-hover); }
+.r-update-open:disabled { cursor: progress; }
+.r-update-reminder .btn-icon { position: absolute; right: 10px; top: 12px; color: var(--text-3); }
+.r-task-progress ~ .r-update-reminder { top: calc(var(--topbar-h) + 70px); }
 
 .r-task-progress {
   position: fixed;
