@@ -1,5 +1,5 @@
 use super::{AppRuntime, AppRuntimeError};
-use crate::db::{GroupSummary, RowQuery, RowPage, RowSelection, SortMode};
+use crate::db::{DedupeMode, GroupSummary, RowQuery, RowPage, RowSelection, SortMode};
 
 impl AppRuntime {
     pub(crate) fn create_group(&self, name: &str) -> Result<GroupSummary, AppRuntimeError> {
@@ -43,6 +43,12 @@ impl AppRuntime {
 
     pub(crate) fn ungroup_rows(&self, selection: &RowSelection) -> Result<u64, AppRuntimeError> {
         self.with_database_mut(|db| db.ungroup_rows(selection))
+    }
+
+    pub(crate) fn album_covers(
+        &self, query: &RowQuery, mode: DedupeMode, keys: &[String], sort: SortMode,
+    ) -> Result<Vec<Vec<(i64, bool)>>, AppRuntimeError> {
+        self.with_database(|database| database.album_covers(query, mode, keys, sort))
     }
 
     pub(crate) fn filtered_group_counts(&self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, AppRuntimeError> {

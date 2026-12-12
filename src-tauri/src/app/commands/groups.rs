@@ -1,7 +1,7 @@
 use super::dto::RowPageDto;
 use super::error_text;
 use crate::app::AppRuntime;
-use crate::db::{GroupSummary, RowQuery, RowSelection, SortMode};
+use crate::db::{DedupeMode, GroupSummary, RowQuery, RowSelection, SortMode};
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -74,6 +74,19 @@ pub(crate) async fn filtered_group_counts(query: RowQuery, app: tauri::AppHandle
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<AppRuntime>().filtered_group_counts(&query).map_err(error_text)
     }).await.map_err(|error| format!("读取任务异常中止: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn album_covers(
+    query: RowQuery,
+    mode: DedupeMode,
+    keys: Vec<String>,
+    sort: SortMode,
+    app: tauri::AppHandle,
+) -> Result<Vec<Vec<(i64, bool)>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppRuntime>().album_covers(&query, mode, &keys, sort).map_err(error_text)
+    }).await.map_err(error_text)?
 }
 
 #[tauri::command]

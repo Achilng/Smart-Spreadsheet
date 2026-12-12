@@ -235,6 +235,64 @@ impl Database {
         })
     }
 
+    pub fn album_covers(
+        &mut self,
+        query: &RowQuery,
+        mode: DedupeMode,
+        keys: &[String],
+        sort: SortMode,
+    ) -> Result<Vec<Vec<(i64, bool)>>, DatabaseError> {
+        const MAX_ALBUMS: u32 = 48;
+        if keys.is_empty() || keys.len() > MAX_ALBUMS as usize {
+            return Err(DatabaseError::InvalidPageSize {
+                requested: keys.len() as u32,
+                maximum: MAX_ALBUMS,
+            });
+        }
+        self.ensure_filtered_rows(query)?;
+        let mut values = Vec::with_capacity(keys.len());
+        let mut statements = Vec::with_capacity(keys.len());
+        let order = sort_order_sql(sort, "rows");
+        let updated = if sort == SortMode::RecentlyUpdated { "COALESCE(rows.updated_at, '')" } else { "NULL" };
+        for (slot, key) in keys.iter().enumerate() {
+            let predicate = match dedupe_identity(mode) {
+                Some((expression, _)) => {
+                    values.push(key.as_str());
+                    format!("{expression} = ?")
+                }
+                None if key == "ungrouped" => "rows.group_id IS NULL".to_owned(),
+                None => {
+                    values.push(key.as_str());
+                    "rows.group_id = ?".to_owned()
+                }
+            };
+            statements.push(format!(
+                "SELECT * FROM (
+                     SELECT {slot} AS slot, rows.id AS id,
+                            (TRIM(COALESCE(rows.image_path, '')) != '' OR
+                             TRIM(COALESCE(rows.stored_image_path, '')) != '') AS has_image,
+                            {updated} AS modified
+                     FROM rows JOIN {FILTERED_ROWS_TABLE} matched ON rows.id = matched.id
+                     WHERE {predicate} ORDER BY {order} LIMIT 3
+                 )"
+            ));
+        }
+        let sorted = match sort {
+            SortMode::TimeAsc => "id ASC",
+            SortMode::TimeDesc => "id DESC",
+            SortMode::RecentlyUpdated => "modified DESC, id DESC",
+        };
+        let sql = format!("{} ORDER BY slot, {sorted}", statements.join(" UNION ALL "));
+        let mut statement = self.connection.prepare(&sql)?;
+        let mut rows = statement.query(params_from_iter(values))?;
+        let mut covers = vec![Vec::new(); keys.len()];
+        while let Some(row) = rows.next()? {
+            let slot = row.get::<_, usize>(0)?;
+            covers[slot].push((row.get(1)?, row.get(2)?));
+        }
+        Ok(covers)
+    }
+
     pub fn filtered_group_counts(&mut self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
         self.ensure_filtered_rows(query)?;
         let mut statement = self.connection.prepare(&format!(

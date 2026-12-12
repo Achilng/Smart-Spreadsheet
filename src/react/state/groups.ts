@@ -4,9 +4,10 @@ import { errorText } from "../../lib/utils/format";
 import { beginHistoryGroup, captureSelectionStates, commitHistoryGroup, recordHistory, recordRowStateChange } from "./history";
 import { queryForView, useLibrary, useRows } from "./library";
 import { afterLibraryMutation } from "./library-changes";
-import type { SortMode } from "../../lib/api";
+import { useWorkspace } from "./workspace";
+import { albumCovers, type SortMode } from "../../lib/api";
 
-import { createSectionPager, type SectionMembers } from "./section-members";
+import { createSectionPager, limitClosedSections, type SectionMembers } from "./section-members";
 export type { SectionMembers } from "./section-members";
 interface GroupsState {
   visibleGroups: GroupSummary[];
@@ -16,16 +17,21 @@ interface GroupsState {
   expanded: string[]; members: Record<string, SectionMembers>; renderLimits: Record<string, number>; version: number;
 }
 export const useGroups = create<GroupsState>(() => ({ memberSort: "timeAsc", list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, renderLimits: {}, version: 0 }));
+limitClosedSections(useGroups);
+
 function browseQuery() {
   return { ...queryForView("group"), dedupe: "none" as const, groupView: false, offset: 0, limit: 1 };
 }
 export function browseGroupMembers(key: string, offset: number, limit: number) {
   return getGroupMembers(key === "ungrouped" ? null : Number(key), offset, limit, useGroups.getState().memberSort, browseQuery());
 }
+export function loadGroupCovers(keys: string[]) {
+  return albumCovers(browseQuery(), "none", keys, useGroups.getState().memberSort);
+}
 const memberPager = createSectionPager({
   read: key => useGroups.getState().members[key],
   write: (key, value) => useGroups.setState(state => ({ members: { ...state.members, [key]: value } })),
-  clear: preserve => useGroups.setState(state => ({ members: preserve ? Object.fromEntries(Object.entries(state.members).map(([key, value]) => [key, { ...value, loading: false, stale: true }])) : {} })),
+  clear: preserve => useGroups.setState(state => ({ members: preserve ? Object.fromEntries(state.expanded.filter(key => state.members[key]).map(key => [key, { ...state.members[key], loading: false, stale: true }])) : {} })),
   fetch: browseGroupMembers,
 });
 let listGeneration = 0;
@@ -34,6 +40,11 @@ export async function loadGroups(): Promise<void> {
   const request = ++listGeneration;
   useGroups.setState({ loading: true, error: null });
   try {
+    if (useWorkspace.getState().viewMode !== "group") {
+      const list = await listGroups();
+      if (request === listGeneration) useGroups.setState({ list });
+      return;
+    }
     const [list, counts] = await Promise.all([listGroups(), filteredGroupCounts(browseQuery())]);
     if (request !== listGeneration) return;
     const matches = new Map(counts);
@@ -48,12 +59,13 @@ export function syncGroups(force = false): Promise<void> {
   const rows = useRows.getState();
   const nextDirectory = useLibrary.getState().snapshot?.dataDirectory;
   const changedDirectory = nextDirectory !== directory;
-  const next = JSON.stringify([nextDirectory, rows.resetToken, queryForView("group"), useGroups.getState().memberSort]);
+  const active = useWorkspace.getState().viewMode === "group";
+  const next = JSON.stringify([nextDirectory, active, rows.resetToken, queryForView("group"), useGroups.getState().memberSort]);
   if (!memberPager.sync(next, force, changedDirectory)) return Promise.resolve();
   directory = nextDirectory;
   useGroups.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { list: [], visibleGroups: [], ungroupedCount: 0, expanded: [], search: "" } : {}) }));
   const loading = loadGroups();
-  for (const key of useGroups.getState().expanded) void loadGroupMembers(key);
+  if (active) for (const key of useGroups.getState().expanded) void loadGroupMembers(key);
   return loading;
 }
 export const invalidateGroups = () => syncGroups(true);

@@ -3,6 +3,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { RowPage, RowQuery, SortMode } from "./rows";
 import type { DedupeCluster, DedupeMode } from "./types";
 
+export type AlbumCover = [rowId: number, hasImage: boolean];
+
+export function albumCovers(query: RowQuery, mode: DedupeMode, keys: string[], sort: SortMode) {
+  return invoke<AlbumCover[][]>("album_covers", { query, mode, keys, sort });
+}
+
 export function listDedupeClusters(
   dedupe: DedupeMode,
   query: RowQuery,

@@ -1,18 +1,20 @@
 import { create } from "zustand";
-import { getDedupeClusterMembers, listDedupeClusters, setDedupeAlias, type DedupeCluster, type DedupeMode } from "../../lib/api";
+import { albumCovers, getDedupeClusterMembers, listDedupeClusters, setDedupeAlias, type DedupeCluster, type DedupeMode } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
 import { queryForView, useLibrary, useRows } from "./library";
-import { createSectionPager, type SectionMembers } from "./section-members";
+import { createSectionPager, limitClosedSections, type SectionMembers } from "./section-members";
 import { recordHistory } from "./history";
+import { useWorkspace } from "./workspace";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
 import type { SortMode } from "../../lib/api";
 
 export type DuplicateMode = Exclude<DedupeMode, "none">;
 export const useDuplicates = create<{ mode: DuplicateMode; memberSort: SortMode; layout: "shelf" | "list"; sortByCount: boolean; clusters: DedupeCluster[]; expanded: string[]; members: Record<string, SectionMembers>; renderLimits: Record<string, number>; loading: boolean; error: string | null; version: number }>(() => ({ mode: "artists", memberSort: "timeAsc", layout: "shelf", sortByCount: true, clusters: [], expanded: [], members: {}, renderLimits: {}, loading: false, error: null, version: 0 }));
+limitClosedSections(useDuplicates);
 const memberPager = createSectionPager({
   read: key => useDuplicates.getState().members[key],
   write: (key, value) => useDuplicates.setState(state => ({ members: { ...state.members, [key]: value } })),
-  clear: preserve => useDuplicates.setState(state => ({ members: preserve ? Object.fromEntries(Object.entries(state.members).map(([key, value]) => [key, { ...value, loading: false, stale: true }])) : {} })),
+  clear: preserve => useDuplicates.setState(state => ({ members: preserve ? Object.fromEntries(state.expanded.filter(key => state.members[key]).map(key => [key, { ...state.members[key], loading: false, stale: true }])) : {} })),
   fetch: (key, offset, limit) => {
     const [mode, ...filters] = duplicateQueryArgs();
     return getDedupeClusterMembers(mode, key, ...filters, offset, limit, useDuplicates.getState().memberSort);
@@ -27,12 +29,18 @@ export function duplicateQueryArgs(): Parameters<typeof listDedupeClusters> {
 export function syncDuplicates(force = false): void {
   const nextDirectory = useLibrary.getState().snapshot?.dataDirectory;
   const changedDirectory = directory !== nextDirectory;
-  const next = JSON.stringify([nextDirectory, useRows.getState().resetToken, ...duplicateQueryArgs(), useDuplicates.getState().memberSort]);
+  const active = useWorkspace.getState().viewMode === "duplicates";
+  const next = JSON.stringify([nextDirectory, active, useRows.getState().resetToken, ...duplicateQueryArgs(), useDuplicates.getState().memberSort]);
   const changedMode = memberMode !== useDuplicates.getState().mode;
   if (!memberPager.sync(next, force, changedDirectory || changedMode)) return;
   directory = nextDirectory;
   memberMode = useDuplicates.getState().mode;
   useDuplicates.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { clusters: [], expanded: [] } : {}) }));
+  if (!active) {
+    listGeneration++;
+    useDuplicates.setState({ clusters: [], loading: false, error: null });
+    return;
+  }
   void loadClusters();
   for (const key of useDuplicates.getState().expanded) void loadClusterMembers(key);
 }
@@ -56,9 +64,9 @@ export async function loadClusters(): Promise<void> {
   finally { if (request === listGeneration) useDuplicates.setState({ loading: false }); }
 }
 export const loadClusterMembers = memberPager.load;
-export function loadClusterPreview(key: string) {
-  const [mode, ...filters] = duplicateQueryArgs();
-  return getDedupeClusterMembers(mode, key, ...filters, 0, 3);
+export function loadClusterCovers(keys: string[]) {
+  const [mode, query] = duplicateQueryArgs();
+  return albumCovers(query, mode, keys, useDuplicates.getState().memberSort);
 }
 export function toggleCluster(key: string): void {
   const state = useDuplicates.getState();

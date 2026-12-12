@@ -788,6 +788,15 @@ export function installIpcMock(): void {
           for (const row of filteredRows(payload.query as RowQuery)) counts.set(row.groupId, (counts.get(row.groupId) ?? 0) + 1);
           return [...counts];
         }
+        case "album_covers": {
+          const query = payload.query as RowQuery;
+          const clusters = payload.mode === "none" ? null : clustersFor(query, payload.mode);
+          const groups = clusters ? [] : filteredRows(query);
+          return (payload.keys as string[]).map(key => {
+            const rows = clusters ? clusters.get(key) ?? [] : groups.filter(row => String(row.groupId ?? "ungrouped") === key);
+            return sortMemberRows(rows, payload.sort).slice(0, 3).map(row => [row.id, Boolean(row.imagePath?.trim() || row.storedImagePath?.trim())]);
+          });
+        }
         case "get_group_members": {
           const rows = payload.query ? filteredRows(payload.query as RowQuery) : libraryRows;
           return rowPage(sortMemberRows(rows.filter(row => row.groupId === payload.groupId), payload.sort), Number(payload.offset), Number(payload.limit));

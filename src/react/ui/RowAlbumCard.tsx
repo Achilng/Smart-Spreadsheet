@@ -1,34 +1,59 @@
 import { useEffect, useRef, useState } from "react";
-import type { RowPage } from "../../lib/api";
+import type { AlbumCover, RowPage } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
 import { AlbumStack } from "./AlbumStack";
 import { Thumbnail } from "./Thumbnail";
 import { Button, RightClickMenu, type MenuItem } from "./controls";
 
-let active = 0;
-const waiting: (() => void)[] = [];
-type Preview = Pick<RowPage, "rows" | "totalCount">;
+type LoadCovers = (keys: string[]) => Promise<AlbumCover[][]>;
+type Preview = { covers: AlbumCover[]; totalCount: number };
+interface CoverRequest {
+  key: string;
+  fetch: LoadCovers;
+  ready: (covers: AlbumCover[]) => void;
+  fail: (error: unknown) => void;
+}
+const waiting = new Set<CoverRequest>();
+let scheduled = false;
+function schedule() {
+  if (scheduled || !waiting.size) return;
+  scheduled = true;
+  setTimeout(async () => {
+    const first = waiting.values().next().value;
+    if (!first) { scheduled = false; return; }
+    const batch = [...waiting].filter(item => item.fetch === first.fetch).slice(0, 48);
+    try {
+      const covers = await first.fetch(batch.map(item => item.key));
+      batch.forEach((item, index) => { if (waiting.has(item)) item.ready(covers[index] ?? []); });
+    } catch (error) {
+      for (const item of batch) if (waiting.has(item)) item.fail(error);
+    } finally {
+      for (const item of batch) waiting.delete(item);
+      scheduled = false;
+      schedule();
+    }
+  }, 0);
+}
 // Keep the bookshelf ready while visiting an album. Source version is part of
 // the key, so filters, edits and library switches never reuse stale covers.
 const previews = new Map<string, Preview>();
 function rememberPreview(key: string, page: Preview) {
   previews.delete(key);
-  previews.set(key, { rows: page.rows.slice(0, 3), totalCount: page.totalCount });
+  previews.set(key, page);
   while (previews.size > 96) previews.delete(previews.keys().next().value!);
-}
-function limited<T>(run: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const begin = () => { active++; void run().then(resolve, reject).finally(() => { active--; waiting.shift()?.(); }); };
-    if (active < 4) begin(); else waiting.push(begin);
-  });
 }
 
 /** Refresh covers in place; changing the query must not remount the album frame. */
-export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, loadPreview, initialPreview, onOpen, menu }: {
-  albumKey: string; previewKey: string; label: string; count?: number; actionLabel: string; loadPreview: () => Promise<RowPage>; initialPreview?: Preview; onOpen: () => void; menu?: MenuItem[];
+export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, loadCovers, initialPreview, onOpen, menu }: {
+  albumKey: string; previewKey: string; label: string; count: number; actionLabel: string; loadCovers: LoadCovers; initialPreview?: Pick<RowPage, "rows" | "totalCount">; onOpen: () => void; menu?: MenuItem[];
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [preview, setPreview] = useState(() => ({ key: previewKey, page: initialPreview ? { rows: initialPreview.rows.slice(0, 3), totalCount: initialPreview.totalCount } : previews.get(previewKey) ?? null }));
+  const [preview, setPreview] = useState<{ key: string; page: Preview | null }>(() => ({
+    key: previewKey, page: initialPreview ? {
+      covers: initialPreview.rows.slice(0, 3).map(row => [row.id, Boolean(row.imagePath?.trim() || row.storedImagePath?.trim())]),
+      totalCount: initialPreview.totalCount,
+    } : previews.get(previewKey) ?? null,
+  }));
   const page = preview.page;
   const [visible, setVisible] = useState(Boolean(page));
   const [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
@@ -39,20 +64,26 @@ export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, 
   }, []);
   useEffect(() => {
     if (!visible) return;
-    if (count === 0) { const empty = { rows: [], totalCount: 0 }; rememberPreview(previewKey, empty); setPreview({ key: previewKey, page: empty }); setError(""); return; }
-    if (preview.key === previewKey && page && (count === undefined || page.totalCount === count)) { rememberPreview(previewKey, page); return; }
-    let cancelled = false;
+    if (preview.key === previewKey && page?.totalCount === count) { rememberPreview(previewKey, page); return; }
     setError("");
-    void limited(async () => cancelled ? null : loadPreview()).then(result => {
-      if (!cancelled && result) { rememberPreview(previewKey, result); setPreview({ key: previewKey, page: result }); }
-    }, cause => { if (!cancelled) setError(errorText(cause)); });
-    return () => { cancelled = true; };
-  }, [visible, count, loadPreview, attempt, previewKey]);
-  const total = count ?? page?.totalCount;
+    const request: CoverRequest = {
+      key: albumKey, fetch: loadCovers,
+      ready: covers => {
+        const result = { covers, totalCount: count };
+        rememberPreview(previewKey, result);
+        setPreview({ key: previewKey, page: result });
+      },
+      fail: cause => setError(errorText(cause)),
+    };
+    if (!count) { request.ready([]); return; }
+    waiting.add(request);
+    schedule();
+    return () => { waiting.delete(request); };
+  }, [visible, count, albumKey, loadCovers, attempt, previewKey, preview.key, page]);
   return <div ref={ref} role="listitem" className="r-group-album" data-album-key={albumKey}>
     <RightClickMenu items={menu}><button className="r-album-trigger" type="button" aria-label={actionLabel} onClick={onOpen}>
-      <AlbumStack images={visible ? (page?.rows ?? []).map(row => <Thumbnail key={row.id} rowId={row.id} hasImage={Boolean(row.imagePath?.trim() || row.storedImagePath?.trim())} alt={label} />) : []} empty={error ? "封面加载失败" : total === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"} />
-      <span className="r-album-title" title={label}>{label}</span><span className="r-album-meta">{total === undefined ? "待整理的图片" : `${total.toLocaleString()} 张图片`}</span>
+      <AlbumStack images={visible ? (page?.covers ?? []).map(([id, hasImage]) => <Thumbnail key={id} rowId={id} hasImage={hasImage} alt={label} />) : []} empty={error ? "封面加载失败" : count === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"} />
+      <span className="r-album-title" title={label}>{label}</span><span className="r-album-meta">{count.toLocaleString()} 张图片</span>
     </button></RightClickMenu>
     {error && <div className="r-group-cover-error"><span role="alert">{error}</span><Button size="sm" onClick={() => setAttempt(value => value + 1)}>重试封面</Button></div>}
   </div>;

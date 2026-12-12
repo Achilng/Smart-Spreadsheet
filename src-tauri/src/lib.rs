@@ -106,6 +106,7 @@ pub fn run() {
             app::commands::groups::assign_rows_to_group,
             app::commands::groups::ungroup_rows,
             app::commands::groups::get_group_members,
+            app::commands::groups::album_covers,
             app::commands::duplicates::list_dedupe_clusters,
             app::commands::duplicates::get_dedupe_cluster_members,
             app::commands::duplicates::set_dedupe_alias,
