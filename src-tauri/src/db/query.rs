@@ -14,7 +14,7 @@ use super::{Database, DatabaseError};
 pub const MAX_PAGE_SIZE: u32 = 500;
 pub(super) const FILTER_TAGS_TABLE: &str = "temp.query_filter_tags";
 /// 主查询的筛选结果缓存表：随 `Database::query_cache` 一起跨调用复用。
-const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
+pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 /// 分组成员等一次性查询的物化表，与缓存表分开以免破坏缓存。
 const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
@@ -24,7 +24,9 @@ pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
 #[derive(Debug)]
 pub(super) struct QueryCache {
     key: String,
-    total_count: u64,
+    pub(super) total_count: u64,
+    pub(super) can_prune: bool,
+    pub(super) data_version: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,10 +193,11 @@ impl Database {
     fn ensure_filtered_rows(&mut self, query: &RowQuery) -> Result<u64, DatabaseError> {
         let tags = normalize_tags(&query.tags);
         let cache_key = query_cache_key(query, &tags);
+        let data_version: i64 = self.connection.pragma_query_value(None, "data_version", |row| row.get(0))?;
         let cached_total = self
             .query_cache
             .as_ref()
-            .filter(|cache| cache.key == cache_key)
+            .filter(|cache| cache.key == cache_key && cache.data_version == data_version)
             .map(|cache| cache.total_count);
 
         Ok(match cached_total {
@@ -224,6 +227,8 @@ impl Database {
                 self.query_cache = Some(QueryCache {
                     key: cache_key,
                     total_count: total,
+                    can_prune: !query.group_view && query.dedupe == DedupeMode::None && query.filters.is_empty(),
+                    data_version,
                 });
                 total
             }
@@ -744,7 +749,7 @@ pub(super) fn populate_filtered_rows(
         // EXISTS probe followed by a second full scan (especially costly on misses).
         let insert_matches = |search_predicate: &str, values: &[Value]| connection.execute(
             &format!("INSERT INTO temp.query_search_matches(id)
-                SELECT rows.id FROM temp.query_search_text AS search_text
+                SELECT rows.id FROM main.row_search_v1 AS search_text
                 JOIN rows ON rows.id = search_text.id
                 WHERE ({predicate}) AND ({search_predicate})"),
             params_from_iter(values.iter()),
@@ -815,6 +820,9 @@ pub(super) fn populate_filtered_rows(
                 )?
             }
         };
+    }
+    if has_search {
+        connection.execute_batch("DROP TABLE temp.query_search_matches")?;
     }
     Ok(())
 }

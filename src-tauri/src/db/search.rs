@@ -1,4 +1,3 @@
-//! Connection-local, lazily populated search text. No schema migration or image reads.
 use rusqlite::{Connection, params};
 
 pub(super) const SEARCH_COLUMNS: [&str; 6] = [
@@ -35,64 +34,67 @@ fn normalize_column(text: &str) -> String {
 }
 
 pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "CREATE TEMP TABLE IF NOT EXISTS query_search_text (
+    let initialized: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='row_search_v1')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !initialized {
+        connection.execute_batch(
+        "CREATE TABLE main.row_search_v1 (
             id INTEGER PRIMARY KEY,
-            image_path TEXT NOT NULL, positive_prompt TEXT NOT NULL,
-            character_prompt TEXT NOT NULL, negative_prompt TEXT NOT NULL,
-            note TEXT NOT NULL, artists TEXT NOT NULL
+            image_path TEXT, positive_prompt TEXT, character_prompt TEXT,
+            negative_prompt TEXT, note TEXT, artists TEXT
          ) STRICT;
-         CREATE TEMP TABLE IF NOT EXISTS query_search_version (version INTEGER NOT NULL) STRICT;
-         CREATE TEMP TRIGGER IF NOT EXISTS query_search_update
+         CREATE INDEX row_search_pending_v1 ON row_search_v1(id) WHERE image_path IS NULL;
+         CREATE TRIGGER row_search_update_v1
          AFTER UPDATE OF id, image_path, positive_prompt, character_prompt, negative_prompt, note, artists ON main.rows
          WHEN OLD.id IS NOT NEW.id OR OLD.image_path IS NOT NEW.image_path
            OR OLD.positive_prompt IS NOT NEW.positive_prompt
            OR OLD.character_prompt IS NOT NEW.character_prompt
            OR OLD.negative_prompt IS NOT NEW.negative_prompt
            OR OLD.note IS NOT NEW.note OR OLD.artists IS NOT NEW.artists
-         BEGIN DELETE FROM query_search_text WHERE id IN (OLD.id, NEW.id); END;
-         CREATE TEMP TRIGGER IF NOT EXISTS query_search_delete AFTER DELETE ON main.rows
-         BEGIN DELETE FROM query_search_text WHERE id = OLD.id; END;
-         CREATE TEMP TRIGGER IF NOT EXISTS query_search_insert AFTER INSERT ON main.rows
-         BEGIN DELETE FROM query_search_text WHERE id = NEW.id; END;",
-    )?;
-    // TEMP triggers see this connection's writes only. Another connection (imports,
-    // toolbox edits, etc.) invalidates the cache via SQLite's data_version instead.
-    let version: i64 = connection.pragma_query_value(None, "data_version", |row| row.get(0))?;
-    let current: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM temp.query_search_version WHERE version = ?1)",
-        [version],
-        |row| row.get(0),
-    )?;
-    if !current {
-        connection.execute_batch(
-            "DELETE FROM temp.query_search_text; DELETE FROM temp.query_search_version;",
-        )?;
-        connection.execute(
-            "INSERT INTO temp.query_search_version VALUES (?1)",
-            [version],
+         BEGIN
+             DELETE FROM row_search_v1 WHERE id = OLD.id;
+             INSERT INTO row_search_v1(id) VALUES (NEW.id);
+         END;
+         CREATE TRIGGER row_search_delete_v1 AFTER DELETE ON main.rows
+         BEGIN DELETE FROM row_search_v1 WHERE id = OLD.id; END;
+         CREATE TRIGGER row_search_insert_v1 AFTER INSERT ON main.rows
+         BEGIN
+             INSERT INTO row_search_v1(id) VALUES (NEW.id)
+             ON CONFLICT(id) DO UPDATE SET image_path = NULL;
+         END;
+         INSERT INTO row_search_v1(id) SELECT id FROM main.rows;",
         )?;
     }
+    let mut pending = connection.prepare(
+        "SELECT id FROM main.row_search_v1 INDEXED BY row_search_pending_v1
+         WHERE image_path IS NULL ORDER BY id LIMIT 512",
+    )?;
     let mut select = connection.prepare(
-        "SELECT id, image_path, positive_prompt, character_prompt, negative_prompt, note, artists
-         FROM main.rows WHERE id NOT IN (SELECT id FROM temp.query_search_text)",
+        "SELECT image_path, positive_prompt, character_prompt, negative_prompt, note, artists
+         FROM main.rows WHERE id = ?1",
     )?;
-    let mut insert = connection
-        .prepare("INSERT INTO temp.query_search_text VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
-    let mut rows = select.query([])?;
-    while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let text = (1..=6)
-            .map(|index| {
-                let text = row.get_ref(index)?;
-                Ok(normalize_column(text.as_str_or_null()?.unwrap_or_default()))
-            })
+    let mut update = connection.prepare(
+        "UPDATE main.row_search_v1 SET image_path=?2, positive_prompt=?3, character_prompt=?4,
+         negative_prompt=?5, note=?6, artists=?7 WHERE id=?1",
+    )?;
+    loop {
+        let ids = pending.query_map([], |row| row.get::<_, i64>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        insert.execute(params![
-            id, text[0], text[1], text[2], text[3], text[4], text[5]
-        ])?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        for id in ids {
+            let text = select.query_row([id], |row| {
+                (0..SEARCH_COLUMNS.len()).map(|index| {
+                    Ok(normalize_column(row.get_ref(index)?.as_str_or_null()?.unwrap_or_default()))
+                }).collect::<rusqlite::Result<Vec<_>>>()
+            })?;
+            update.execute(params![id, text[0], text[1], text[2], text[3], text[4], text[5]])?;
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -110,7 +112,7 @@ mod tests {
     fn cached_note(connection: &Connection, id: i64) -> String {
         connection
             .query_row(
-                "SELECT note FROM temp.query_search_text WHERE id = ?1",
+                "SELECT note FROM main.row_search_v1 WHERE id = ?1",
                 [id],
                 |r| r.get(0),
             )
@@ -153,7 +155,7 @@ mod tests {
             .execute("DELETE FROM rows WHERE id = 3", [])
             .unwrap();
         let count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM temp.query_search_text", [], |r| {
+            .query_row("SELECT COUNT(*) FROM main.row_search_v1", [], |r| {
                 r.get(0)
             })
             .unwrap();
@@ -194,7 +196,7 @@ mod tests {
         assert_eq!(cached_note(&connection, 1), "external");
         assert_eq!(cached_note(&connection, 3), "imported");
         let count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM temp.query_search_text", [], |r| {
+            .query_row("SELECT COUNT(*) FROM main.row_search_v1", [], |r| {
                 r.get(0)
             })
             .unwrap();

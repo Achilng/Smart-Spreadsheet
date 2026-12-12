@@ -5,7 +5,7 @@ use std::path::Path;
 use thiserror::Error;
 
 use super::{DataDirectory, StorageError, check_original};
-use crate::db::{RowSelection, TagMutationError};
+use crate::db::{DeleteOutcome, RowSelection, TagMutationError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowDeletionReport {
@@ -47,15 +47,27 @@ impl DataDirectory {
         &self,
         selection: &RowSelection,
         trash_originals: bool,
-        mut trash_file: impl FnMut(&Path) -> bool,
+        trash_file: impl FnMut(&Path) -> bool,
     ) -> Result<RowDeletionReport, RowDeletionError> {
         let mut database = self.open_database()?;
         let outcome = database.delete_rows(selection)?;
         drop(database);
+        Ok(self.finish_deletion(outcome, trash_originals, trash_file, |_, _, _| {}))
+    }
 
+    pub(crate) fn finish_deletion(
+        &self,
+        outcome: DeleteOutcome,
+        trash_originals: bool,
+        mut trash_file: impl FnMut(&Path) -> bool,
+        mut progress: impl FnMut(&str, usize, usize),
+    ) -> RowDeletionReport {
         let mut removed_files = 0;
         let mut cleanup_failures = 0;
-        for relative in &outcome.stored_image_paths {
+        for (index, relative) in outcome.stored_image_paths.iter().enumerate() {
+            if index % 32 == 0 {
+                progress("deleteCopies", index, outcome.stored_image_paths.len());
+            }
             let path = self.root().join(relative);
             match fs::remove_file(&path) {
                 Ok(()) => removed_files += 1,
@@ -71,7 +83,10 @@ impl DataDirectory {
             // 删之前逐张核对内容指纹：原位置上如果已经是别的图（原图被移走后
             // 同名新图占了位置），绝不能删；原图移到别处的按文件编号找过去删。
             let mut seen = HashSet::new();
-            for record in &outcome.original_files {
+            for (index, record) in outcome.original_files.iter().enumerate() {
+                if index % 8 == 0 || index + 1 == outcome.original_files.len() {
+                    progress("trashOriginals", index, outcome.original_files.len());
+                }
                 let check = check_original(record, true);
                 let Some(original) = check.found_path() else {
                     original_files_not_found += 1;
@@ -89,7 +104,8 @@ impl DataDirectory {
         }
 
         // 派生图片缓存统一以 row-<行ID>- 开头，一次目录扫描按行 ID 清理。
-        let deleted_ids: HashSet<i64> = outcome.deleted_row_ids.iter().copied().collect();
+        progress("deleteThumbnails", 0, 0);
+        let deleted_ids: HashSet<i64> = outcome.deleted_row_ids.into_iter().collect();
         if !deleted_ids.is_empty()
             && let Ok(entries) = fs::read_dir(self.thumbnail_cache_path())
         {
@@ -109,7 +125,7 @@ impl DataDirectory {
             }
         }
 
-        Ok(RowDeletionReport {
+        RowDeletionReport {
             deleted_rows: outcome.deleted_rows,
             removed_files,
             cleanup_failures,
@@ -121,7 +137,7 @@ impl DataDirectory {
             } else {
                 0
             },
-        })
+        }
     }
 }
 

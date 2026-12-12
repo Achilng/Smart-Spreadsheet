@@ -141,9 +141,16 @@ impl RuntimeState {
 pub(crate) struct AppRuntime {
     locator_path: PathBuf,
     state: Mutex<RuntimeState>,
+    deletion: Mutex<()>,
 }
 
 impl AppRuntime {
+    fn guard_deletion(&self) -> Result<MutexGuard<'_, ()>, AppRuntimeError> {
+        self.deletion.try_lock().map_err(|_| {
+            AppRuntimeError::Busy("正在删除图片资料，请稍后重试。".into())
+        })
+    }
+
     pub(crate) fn load(locator_path: PathBuf, default_data_dir: PathBuf) -> Self {
         let (active, startup_error) = match load_directory(&locator_path) {
             Ok(Some(directory)) => (Some(directory), None),
@@ -158,6 +165,7 @@ impl AppRuntime {
         };
         Self {
             locator_path,
+            deletion: Mutex::new(()),
             state: Mutex::new(RuntimeState {
                 active,
                 startup_error,
@@ -293,6 +301,7 @@ impl AppRuntime {
         destination: impl AsRef<Path>,
         progress: impl FnMut(MigrationProgress),
     ) -> Result<RuntimeMigrationOutcome, AppRuntimeError> {
+        let _guard = self.guard_deletion()?;
         let mut state = self.lock_state()?;
         ensure_startup_valid(&state)?;
         let current = state
@@ -325,6 +334,7 @@ impl AppRuntime {
     }
 
     pub(crate) fn reset_configuration(&self) -> Result<RuntimeSnapshot, AppRuntimeError> {
+        let _guard = self.guard_deletion()?;
         let mut state = self.lock_state()?;
         if self.locator_path.exists() {
             fs::remove_file(&self.locator_path)?;
@@ -337,6 +347,7 @@ impl AppRuntime {
     }
 
     pub(crate) fn reset_data(&self) -> Result<RuntimeSnapshot, AppRuntimeError> {
+        let _guard = self.guard_deletion()?;
         let mut state = self.lock_state()?;
         ensure_startup_valid(&state)?;
         let directory = state

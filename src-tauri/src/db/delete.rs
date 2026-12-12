@@ -1,5 +1,6 @@
 use rusqlite::TransactionBehavior;
 
+use super::query::FILTERED_ROWS_TABLE;
 use super::tags::{
     TARGET_ROWS_TABLE, TagMutationError, create_selection_rows, drop_selection_tables,
 };
@@ -76,8 +77,24 @@ impl Database {
             &format!("DELETE FROM rows WHERE id IN (SELECT id FROM {TARGET_ROWS_TABLE})"),
             [],
         )?;
+        let version: i64 = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
+        let remaining = match &self.query_cache {
+            Some(cache) if cache.can_prune && cache.data_version == version => {
+                let removed = transaction.execute(
+                    &format!("DELETE FROM {FILTERED_ROWS_TABLE} WHERE id IN (SELECT id FROM {TARGET_ROWS_TABLE})"),
+                    [],
+                )?;
+                cache.total_count.checked_sub(removed as u64).filter(|count| *count > 0)
+            }
+            _ => None,
+        };
         drop_selection_tables(&transaction)?;
         transaction.commit()?;
+        if let (Some(cache), Some(count)) = (&mut self.query_cache, remaining) {
+            cache.total_count = count;
+        } else {
+            self.bump_data_version();
+        }
 
         Ok(DeleteOutcome {
             deleted_rows: u64::try_from(deleted)

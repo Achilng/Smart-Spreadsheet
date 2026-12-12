@@ -72,6 +72,20 @@ export class ImageLoader {
     this.#cache.delete(rowId);
   }
 
+  remove(rowIds: ReadonlySet<number>): void {
+    for (const rowId of rowIds) {
+      const cached = this.#cache.get(rowId);
+      if (cached) this.invalidate(rowId, cached.url);
+      const pending = this.#pending.get(rowId);
+      if (!pending) continue;
+      this.#pending.delete(rowId);
+      pending.reject(new ImageLoadCancelled("图片已删除"));
+    }
+    for (let index = this.#queue.length - 1; index >= 0; index--) {
+      if (rowIds.has(this.#queue[index].rowId)) this.#queue.splice(index, 1);
+    }
+  }
+
   load(rowId: number, priority = false, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted) return Promise.reject(new ImageLoadCancelled("图片已离开可视区域"));
     if (this.#disposed) {
@@ -208,7 +222,7 @@ export class ImageLoader {
     try {
       const response = await this.#fetch(request.rowId);
       const buffer = binaryBuffer(response);
-      if (this.#disposed || request.generation !== this.#generation) {
+      if (this.#disposed || request.generation !== this.#generation || this.#pending.get(request.rowId) !== request) {
         request.reject(new ImageLoadCancelled("图片请求已过期"));
         return;
       }

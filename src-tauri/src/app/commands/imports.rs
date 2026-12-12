@@ -115,14 +115,22 @@ pub(crate) async fn update_existing_images(
 }
 
 #[tauri::command]
-pub(crate) fn delete_rows(
+pub(crate) async fn delete_rows(
     selection: RowSelection,
     trash_originals: bool,
-    runtime: State<'_, AppRuntime>,
+    window: tauri::WebviewWindow,
 ) -> Result<DeleteResultDto, String> {
-    runtime
-        .delete_rows(&selection, trash_originals)
-        .map(|(snapshot, report)| DeleteResultDto {
+    let directory = window.state::<AppRuntime>().active_directory().map_err(error_text)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = window.state::<AppRuntime>();
+        let (snapshot, report) = runtime.delete_rows_with_progress(
+            &directory, &selection, trash_originals, |stage, processed, total| {
+                let _ = window.emit("delete-rows://progress", serde_json::json!({
+                    "stage": stage, "processed": processed, "total": total,
+                }));
+            },
+        ).map_err(error_text)?;
+        Ok(DeleteResultDto {
             snapshot: snapshot.into(),
             deleted_rows: report.deleted_rows,
             cleanup_failures: report.cleanup_failures,
@@ -131,7 +139,9 @@ pub(crate) fn delete_rows(
             original_files_not_found: report.original_files_not_found,
             archive_rows_skipped: report.archive_rows_skipped,
         })
-        .map_err(error_text)
+    })
+    .await
+    .map_err(|error| format!("删除任务异常中止: {error}"))?
 }
 
 #[tauri::command]

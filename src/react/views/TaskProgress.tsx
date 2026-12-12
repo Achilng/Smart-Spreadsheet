@@ -1,7 +1,11 @@
 import { useTasks } from "../state/tasks";
 import { useMaintenance } from "../state/library-session";
 
-const stages: Record<string, string> = { extracting: "解压图片", scanning: "扫描文件", hashing: "检查重复", processing: "读取元数据", perceptualHashing: "计算图片指纹", copying: "保存图片" };
+const stages: Record<string, string> = {
+  extracting: "解压图片", scanning: "扫描文件", hashing: "检查重复", processing: "读取元数据",
+  perceptualHashing: "计算图片指纹", copying: "保存图片", deleteCopies: "清理图片副本",
+  trashOriginals: "核对原图并移入回收站", deleteThumbnails: "清理缩略图",
+};
 export function TaskProgress() {
   const task = useTasks(), maintenance = useMaintenance();
   const { label, progress } = task.busy ? task : maintenance;

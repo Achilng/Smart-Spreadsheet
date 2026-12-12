@@ -81,18 +81,29 @@ impl AppRuntime {
         selection: &RowSelection,
         trash_originals: bool,
     ) -> Result<(RuntimeSnapshot, RowDeletionReport), AppRuntimeError> {
-        let state = self.lock_state()?;
-        ensure_startup_valid(&state)?;
-        let directory = state
-            .active
-            .as_ref()
-            .ok_or(AppRuntimeError::NotConfigured)?
-            .clone();
-        drop(state);
-        let report = directory.delete_rows(selection, trash_originals)?;
-        // 删除走独立连接写库，常驻连接上的查询缓存必须失效。
-        self.lock_state()?.invalidate_query_cache();
-        Ok((self.snapshot()?, report))
+        self.delete_rows_with_progress(&self.active_directory()?, selection, trash_originals, |_, _, _| {})
+    }
+
+    pub(crate) fn delete_rows_with_progress(
+        &self,
+        directory: &DataDirectory,
+        selection: &RowSelection,
+        trash_originals: bool,
+        progress: impl FnMut(&str, usize, usize),
+    ) -> Result<(RuntimeSnapshot, RowDeletionReport), AppRuntimeError> {
+        let _guard = self.guard_deletion()?;
+        let mut before = self.snapshot()?;
+        if before.data_directory.as_deref() != Some(directory.root()) {
+            return Err(AppRuntimeError::Busy("资料库已切换，请重新选择图片。".into()));
+        }
+        let outcome = self.with_database(|database| database.delete_rows(selection))?;
+        let report = directory.finish_deletion(
+            outcome, trash_originals, |path| trash::delete(path).is_ok(), progress,
+        );
+        if let Some(summary) = before.library.as_mut() {
+            summary.row_count = summary.row_count.saturating_sub(report.deleted_rows);
+        }
+        Ok((self.snapshot().unwrap_or(before), report))
     }
 
     pub(crate) fn undo_import_batch(

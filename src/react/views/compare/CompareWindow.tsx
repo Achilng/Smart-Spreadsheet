@@ -49,7 +49,6 @@ function viewFromQuery(params: URLSearchParams): CompareWindowView | undefined {
 }
 
 const afterCompareDelete: AfterRowsDeleted = async (_result, selection) => {
-  thumbnails.clear(); clearProgressiveImages();
   await notifyMainStateChanged("libraryEdited");
   notifyToolboxLibraryChanged("main");
   const sampleId = useCompare.getState().rowId;

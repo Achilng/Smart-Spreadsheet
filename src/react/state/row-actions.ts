@@ -1,9 +1,11 @@
 import { create } from "zustand";
 import { save } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import { deleteRows, exportRowImage, getRowFilePath, rowIdsWithArtists, selectedRowIds, setSelectionFavorite, showItemInExplorer, type DeleteResult, type RowRecord, type RowSelection } from "../../lib/api";
 import { errorText, formatCount } from "../../lib/utils/format";
 import { defaultFilters, reloadRows, setQuery, useLibrary, useRows } from "./library";
-import { afterLibraryMutation, refreshLibrary } from "./library-changes";
+import { afterLibraryMutation } from "./library-changes";
+import { forgetDeletedImages, invalidateImageCache } from "./image-cache";
 import { clearHistory } from "./history";
 import { notify } from "./notices";
 import { clearSelection, setExplicitSelection } from "./selection";
@@ -59,11 +61,17 @@ export async function confirmDelete(afterDelete?: AfterRowsDeleted): Promise<voi
   useRowActions.setState({ deleting: true, error: null });
   try {
     await runTask("删除图片资料", async () => {
-      const result = await deleteRows(state.request!.selection, state.trashOriginals);
+      const selection = state.request!.selection;
+      const stop = await listen<{ processed: number; total: number; stage: string }>("delete-rows://progress",
+        event => useTasks.setState({ progress: event.payload })).catch(() => undefined);
+      const result = await deleteRows(selection, state.trashOriginals).finally(() => stop?.());
       // Deletion has committed. Close before refreshing so a failed reread can
       // never invite submitting a completed destructive operation again.
       useRowActions.setState({ request: null });
       useLibrary.setState({ snapshot: result.snapshot });
+      useTasks.setState({ label: "刷新图片列表", progress: null });
+      if (selection.kind === "explicit") forgetDeletedImages(selection.rowIds);
+      else invalidateImageCache();
       clearHistory();
       const parts = [`已删除 ${formatCount(result.deletedRows)} 行`];
       if (state.trashOriginals) {
@@ -75,8 +83,14 @@ export async function confirmDelete(afterDelete?: AfterRowsDeleted): Promise<voi
       if (result.cleanupFailures) parts.push(`受管文件清理失败 ${formatCount(result.cleanupFailures)} 个`);
       notify(`${parts.join("，")}。`, result.originalFileFailures || result.cleanupFailures ? "error" : "success");
       try {
-        if (afterDelete) await afterDelete(result, state.request!.selection);
-        else await refreshLibrary({ snapshot: result.snapshot });
+        if (afterDelete) await afterDelete(result, selection);
+        else {
+          clearSelection();
+          if (selection.kind === "explicit" && selection.rowIds.includes(useRows.getState().activeRow?.id ?? -1)) {
+            useRows.setState({ activeRow: null });
+          }
+          await afterLibraryMutation();
+        }
       }
       catch (error) { notify(`删除已完成，但刷新资料库失败：${errorText(error)}`, "error"); }
     });
