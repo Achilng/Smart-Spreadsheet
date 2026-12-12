@@ -61,7 +61,7 @@ export function syncGroups(force = false): Promise<void> {
   const changedDirectory = nextDirectory !== directory;
   const active = useWorkspace.getState().viewMode === "group";
   const next = JSON.stringify([nextDirectory, active, rows.resetToken, queryForView("group"), useGroups.getState().memberSort]);
-  if (!memberPager.sync(next, force, changedDirectory)) return Promise.resolve();
+  if (!memberPager.sync(next, force, changedDirectory || !active)) return Promise.resolve();
   directory = nextDirectory;
   useGroups.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { list: [], visibleGroups: [], ungroupedCount: 0, expanded: [], search: "" } : {}) }));
   const loading = loadGroups();

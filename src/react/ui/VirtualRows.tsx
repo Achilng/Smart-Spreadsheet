@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { GalleryLayoutItem } from "./GalleryMotion";
 import { useReducedMotionPreference } from "./use-reduced-motion";
+import { usePressure } from "../../lib/images/memory-pressure";
 
 const noStickyRows: number[] = [];
 
@@ -12,11 +13,12 @@ export function VirtualRows({ count, itemKey, estimateSize, render, renderCells,
   renderCells?: (index: number) => { key: string; content: ReactNode; style: CSSProperties; className?: string }[] | undefined;
 }) {
   const reducedMotion = useReducedMotionPreference();
+  const overscan = usePressure(level => level === "critical" ? 0 : level === "saving" ? 1 : 3);
   const ref = useRef<HTMLDivElement>(null);
   const activeSticky = useRef(-1);
   const [margin, setMargin] = useState(0);
   const virtual = useVirtualizer({
-    count, getItemKey: itemKey, estimateSize, overscan: 3, scrollMargin: margin,
+    count, getItemKey: itemKey, estimateSize, overscan, scrollMargin: margin,
     getScrollElement: () => ref.current?.closest<HTMLElement>(".r-section-list") ?? null,
     rangeExtractor: range => {
       // Keep the current section heading mounted without retaining previous sections.

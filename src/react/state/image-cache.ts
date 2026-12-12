@@ -1,10 +1,9 @@
 import { create } from "zustand";
-import { getRowThumbnail } from "../../lib/api";
-import { ImageLoader } from "../../lib/images/image-loader";
+import { thumbnails } from "../../lib/images/thumbnails";
 import { detailPreviews, galleryPreviews, originalImages } from "../../lib/images/progressive-images";
 import { vibeStatuses } from "../../lib/images/vibe-statuses";
 
-export const thumbnails = new ImageLoader(getRowThumbnail, 6, 360, "image/png");
+export { thumbnails };
 export const useImageCache = create<{ version: number }>(() => ({ version: 0 }));
 export function forgetDeletedImages(ids: readonly number[]): void {
   const removed = new Set(ids);

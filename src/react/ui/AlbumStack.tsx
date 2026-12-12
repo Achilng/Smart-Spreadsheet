@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode, type PointerEvent } from "react";
 import { Images } from "lucide-react";
 import "./album.css";
+import { usePressure } from "../../lib/images/memory-pressure";
 
 /** Transform only: opening an album never moves neighboring cards. Front image first. */
 export function AlbumStack({ images, empty = "暂无图片" }: { images: ReactNode[]; empty?: string }) {
@@ -16,7 +17,7 @@ export function AlbumStack({ images, empty = "暂无图片" }: { images: ReactNo
     return () => { cancelAnimationFrame(frame.current); window.removeEventListener("blur", reset); reduced.removeEventListener("change", reset); };
   }, []);
   function move(event: PointerEvent<HTMLSpanElement>) {
-    if (event.pointerType === "touch" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (event.pointerType === "touch" || usePressure.getState() !== "normal" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const box = event.currentTarget.getBoundingClientRect();
     const x = Math.max(-1, Math.min(1, (event.clientX - box.left) / box.width * 2 - 1));
     const y = Math.max(-1, Math.min(1, (event.clientY - box.top) / box.height * 2 - 1));

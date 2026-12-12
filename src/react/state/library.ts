@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { getAppSnapshot, getRowsByIds, listTags, queryRows, type AppSnapshot, type RowQuery, type RowRecord, type TagSummary } from "../../lib/api";
 import { createRequestQueue } from "../../lib/utils/request-queue";
+import { usePressure } from "../../lib/images/memory-pressure";
 import { trimPageCache } from "../../lib/utils/page-cache";
 import { errorText } from "../../lib/utils/format";
 import { applyScrollSnapshot, captureScrollSnapshot, clearScrollPositions, prepareFilterScrollSnapshot, type ScrollSnapshot } from "../../lib/stores/view-state";
@@ -54,6 +55,11 @@ let replacing = false;
 let incoming = new Map<number, RowRecord[]>();
 let requiredPages = new Set([0]);
 let visiblePages = new Set([0]);
+const pageLimit = () => ({ normal: MAX_CACHED_ROW_PAGES, saving: 4, critical: 2 })[usePressure.getState()];
+usePressure.subscribe(() => {
+  const { pages } = useRows.getState();
+  if (pages.size > pageLimit()) useRows.setState({ pages: trimPageCache(new Map(pages), visiblePages, pageLimit()) });
+});
 // Range selection only needs IDs, not every visited row's prompts and metadata.
 let visitedRowIds = new Map<number, readonly number[]>();
 let pendingScroll: ScrollSnapshot | null = null;
@@ -217,7 +223,7 @@ export async function ensurePage(page: number): Promise<void> {
       pages = new Map(current.pages); pages.set(page, result.rows);
       visitedRowIds.set(page, result.rows.map(row => row.id));
     }
-    trimPageCache(pages, visiblePages, MAX_CACHED_ROW_PAGES);
+    trimPageCache(pages, visiblePages, pageLimit());
     const activeRow = replacing && !keepActive ? null : current.activeRow;
     useRows.setState({ pages, total: result.totalCount, loading: false, refreshing: false, error: null,
       resetToken: current.resetToken + (replacing ? 1 : 0), activeRow });

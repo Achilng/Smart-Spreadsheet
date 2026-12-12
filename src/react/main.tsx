@@ -9,6 +9,9 @@ async function start(): Promise<void> {
     installIpcMock();
   }
   const windowType = new URLSearchParams(location.search).get("window");
+  const { monitorMemory } = await import("../lib/images/memory-pressure");
+  const stopMonitoring = monitorMemory();
+  import.meta.hot?.dispose(stopMonitoring);
   const { ArtistHighlightEvents } = await import("./ui/ArtistText");
   const App = windowType === "compare" ? (await import("./views/compare/CompareWindow")).CompareWindow
     : windowType === "toolbox" ? (await import("./views/tools/ToolboxWindow")).ToolboxWindow

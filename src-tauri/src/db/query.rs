@@ -287,7 +287,7 @@ impl Database {
         let mut rows = statement.query(params_from_iter(values))?;
         let mut covers = vec![Vec::new(); keys.len()];
         while let Some(row) = rows.next()? {
-            let slot = row.get::<_, usize>(0)?;
+            let slot = row.get::<_, i64>(0)? as usize;
             covers[slot].push((row.get(1)?, row.get(2)?));
         }
         Ok(covers)

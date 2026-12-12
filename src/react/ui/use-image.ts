@@ -3,6 +3,7 @@ import { ImageLoader, isImageLoadCancelled } from "../../lib/images/image-loader
 import { useImageCache } from "../state/image-cache";
 import { thumbnails } from "../state/image-cache";
 import { detailPreviews, galleryPreviews } from "../../lib/images/progressive-images";
+import { usePressure } from "../../lib/images/memory-pressure";
 export { thumbnails } from "../state/image-cache";
 
 export function useImage(loader: ImageLoader, rowId: number | undefined, priority = false, enabled = true) {
@@ -14,6 +15,7 @@ export function useImage(loader: ImageLoader, rowId: number | undefined, priorit
     let disposed = false;
     if (rowId === undefined) return;
     const controller = new AbortController();
+    const release = enabled ? loader.pin(rowId) : undefined;
     const cached = loader.cached(rowId);
     setImage({ loader, id: rowId, version, url: cached, error: false });
     if (enabled && !cached) void loader.load(rowId, priority, controller.signal).then(url => {
@@ -21,7 +23,7 @@ export function useImage(loader: ImageLoader, rowId: number | undefined, priorit
     }, error => {
       if (!disposed && !isImageLoadCancelled(error)) setImage({ loader, id: rowId, version, url: null, error: true });
     });
-    return () => { disposed = true; controller.abort(); };
+    return () => { disposed = true; controller.abort(); release?.(); };
   }, [loader, rowId, version, revision, priority, enabled]);
   // Cached tiers are available in the first render, without a placeholder frame.
   return { ...(image.loader === loader && image.id === rowId && image.version === version ? image : { id: rowId, url: rowId === undefined ? null : loader.cached(rowId), error: false }), retry };
@@ -29,6 +31,8 @@ export function useImage(loader: ImageLoader, rowId: number | undefined, priorit
 
 /** Keep a lower-resolution image visible until the higher-resolution layer arrives. */
 export function useProgressiveImage(rowId: number | undefined, tier: "thumbnail" | "gallery" | "detail" = "detail", enabled = true) {
+  const critical = usePressure(level => level === "critical");
+  if (critical && tier === "gallery") tier = "thumbnail";
   const thumb = useImage(thumbnails, rowId, false, enabled);
   const preview = useImage(tier === "detail" ? detailPreviews : galleryPreviews, tier === "thumbnail" ? undefined : rowId, true, enabled);
   const cachedGallery = tier === "detail" && rowId !== undefined ? galleryPreviews.cached(rowId) : null;

@@ -8,6 +8,7 @@ import { notify } from "../state/notices";
 import { errorText } from "../../lib/utils/format";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
 import { galleryCellPosition, galleryLayout, galleryVisibleIndices } from "../../lib/images/gallery-layout";
+import { usePressure } from "../../lib/images/memory-pressure";
 import { clearFilters, ensureVisibleRowPages, PAGE_SIZE, patchRowFields, reloadRows, useLibrary, useRows } from "../state/library";
 import { useGalleryPick } from "../state/gallery-pick";
 import { useWorkspace } from "../state/workspace";
@@ -114,7 +115,8 @@ export function Gallery() {
   const hasSelection = useSelection(state => selectedCount(state) > 0);
   const tags = useLibrary(state => state.tags);
   const layout = useMemo(() => galleryLayout(size.width, cardSize, total), [size.width, cardSize, total]);
-  const indices = galleryVisibleIndices(layout, size.top, size.height, total);
+  const overscan = usePressure(level => level === "critical" ? 0 : level === "saving" ? 1 : 2);
+  const indices = galleryVisibleIndices(layout, size.top, size.height, total, overscan);
   const pageKey = [...new Set(indices.map(index => Math.floor(index / PAGE_SIZE)))].join(",");
   const selectionActive = !pickingImage && hasSelection;
   const first = indices[0] ?? 0;

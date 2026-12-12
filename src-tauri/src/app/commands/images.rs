@@ -5,6 +5,11 @@ use std::path::PathBuf;
 use tauri::Manager;
 use tauri::ipc::Response;
 
+#[tauri::command]
+pub(crate) fn memory_pressure() -> crate::memory::Pressure {
+    crate::memory::pressure()
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RowCharacterPrompts {

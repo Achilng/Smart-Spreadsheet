@@ -10,6 +10,7 @@ import { ArtistText } from "../ui/ArtistText";
 import { LlmBadge } from "../ui/LlmBadge";
 import { thumbnails } from "../ui/use-image";
 import { rememberVisibleRange } from "../../lib/stores/view-state";
+import { usePressure } from "../../lib/images/memory-pressure";
 
 import { RowContextMenu } from "../ui/RowContextMenu";
 import { beginFileDrag } from "../state/file-drag";
@@ -24,8 +25,9 @@ export function Table() {
   const error = useRows(state => state.error);
   const activeId = useRows(state => state.activeRow?.id);
   const selection = useSelection();
-  const first = Math.max(0, Math.floor((size.top - 36) / height) - 6);
-  const last = Math.min(total, first + Math.ceil(size.height / height) + 12);
+  const overscan = usePressure(level => level === "critical" ? 0 : level === "saving" ? 2 : 6);
+  const first = Math.max(0, Math.floor((size.top - 36) / height) - overscan);
+  const last = Math.min(total, Math.ceil((size.top + size.height - 36) / height) + overscan);
   const indices = Array.from({ length: Math.max(0, last - first) }, (_, index) => first + index);
   const pageKey = [...new Set(indices.map(index => Math.floor(index / PAGE_SIZE)))].join(",");
   const thumbWidth = Math.max(52, Math.round(height * 1.15));

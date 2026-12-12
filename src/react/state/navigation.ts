@@ -89,10 +89,13 @@ export async function navigateHistory(direction: -1 | 1): Promise<void> {
         if (get()?.rows.length === before.rows.length) return;
       }
     };
-    await Promise.all([
-      ...entry.position.groups.expanded.map(key => restoreMembers(entry.position.groups.counts[key] ?? 0, () => useGroups.getState().members[key], more => loadGroupMembers(key, more), useGroups.subscribe)),
-      ...entry.position.duplicates.expanded.map(key => restoreMembers(entry.position.duplicates.counts[key] ?? 0, () => useDuplicates.getState().members[key], more => loadClusterMembers(key, more), useDuplicates.subscribe)),
-    ]);
+    if (entry.route.view === "group") {
+      const { expanded, counts } = entry.position.groups;
+      await Promise.all(expanded.map(key => restoreMembers(counts[key] ?? 0, () => useGroups.getState().members[key], more => loadGroupMembers(key, more), useGroups.subscribe)));
+    } else if (entry.route.view === "duplicates") {
+      const { expanded, counts } = entry.position.duplicates;
+      await Promise.all(expanded.map(key => restoreMembers(counts[key] ?? 0, () => useDuplicates.getState().members[key], more => loadClusterMembers(key, more), useDuplicates.subscribe)));
+    }
     if (current === serial && !useRows.getState().activeRow) useRows.setState({ activeRow: rows[0] ?? null });
   } catch (error) { if (current === serial) notify(`恢复浏览状态失败：${errorText(error)}`, "error"); }
   finally { if (current === serial) useNavigation.setState({ restoring: false }); }

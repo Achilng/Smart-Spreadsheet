@@ -1,6 +1,9 @@
+import { usePressure, type Pressure } from "./memory-pressure";
+
 interface CachedImage {
   url: string;
   lastUsed: number;
+  bytes: number;
 }
 
 interface QueuedRequest {
@@ -14,6 +17,15 @@ interface QueuedRequest {
 }
 
 type ImageFetcher = (rowId: number) => Promise<ArrayBuffer>;
+type Budget = readonly [requests: number, entries: number, mebibytes: number];
+type Tier = "thumbnail" | "gallery" | "detail" | "original" | "material";
+const budgets: Record<Tier, Record<Pressure, Budget>> = {
+  thumbnail: { normal: [6, 360, 64], saving: [2, 120, 24], critical: [1, 60, 10] },
+  gallery: { normal: [2, 96, 96], saving: [1, 24, 24], critical: [1, 8, 8] },
+  detail: { normal: [2, 8, 48], saving: [1, 4, 20], critical: [1, 2, 8] },
+  original: { normal: [1, 1, 64], saving: [1, 1, 32], critical: [1, 0, 0] },
+  material: { normal: [4, 144, 48], saving: [2, 48, 16], critical: [1, 16, 6] },
+};
 
 /**
  * 取消类失败（离开可视区域、缓存重置、请求过期）。
@@ -35,8 +47,12 @@ export class ImageLoader {
   readonly #pending = new Map<number, QueuedRequest>();
   readonly #queue: QueuedRequest[] = [];
   readonly #fetch: ImageFetcher;
-  readonly #maxConcurrentRequests: number;
-  readonly #maxCachedUrls: number;
+  readonly #pins = new Map<number, number>();
+  readonly #stopMonitoring: () => void;
+  #maxConcurrentRequests = 1;
+  #maxCachedUrls = 0;
+  #maxBytes = 0;
+  #cachedBytes = 0;
   readonly #mimeType: string | undefined;
   #activeRequests = 0;
   #clock = 0;
@@ -48,11 +64,30 @@ export class ImageLoader {
     maxConcurrentRequests: number,
     maxCachedUrls: number,
     mimeType?: string,
+    tier: Tier = "material",
   ) {
     this.#fetch = fetch;
-    this.#maxConcurrentRequests = maxConcurrentRequests;
-    this.#maxCachedUrls = maxCachedUrls;
     this.#mimeType = mimeType;
+    const adapt = (level: Pressure) => {
+      const [requests, entries, mebibytes] = budgets[tier][level];
+      this.#maxConcurrentRequests = Math.min(maxConcurrentRequests, requests);
+      this.#maxCachedUrls = Math.min(maxCachedUrls, entries);
+      this.#maxBytes = mebibytes * 1024 * 1024;
+      this.#evict();
+      this.#drain();
+    };
+    adapt(usePressure.getState());
+    this.#stopMonitoring = usePressure.subscribe(adapt);
+  }
+
+  pin(rowId: number): () => void {
+    this.#pins.set(rowId, (this.#pins.get(rowId) ?? 0) + 1);
+    return () => {
+      const remaining = (this.#pins.get(rowId) ?? 1) - 1;
+      if (remaining) this.#pins.set(rowId, remaining);
+      else this.#pins.delete(rowId);
+      this.#evict();
+    };
   }
 
   cached(rowId: number): string | null {
@@ -69,6 +104,7 @@ export class ImageLoader {
     const cached = this.#cache.get(rowId);
     if (!cached || cached.url !== expectedUrl) return;
     URL.revokeObjectURL(cached.url);
+    this.#cachedBytes -= cached.bytes;
     this.#cache.delete(rowId);
   }
 
@@ -179,6 +215,9 @@ export class ImageLoader {
 
   dispose(): void {
     this.#disposed = true;
+    this.#stopMonitoring();
+    this.#pins.clear();
+    this.#cachedBytes = 0;
     this.#generation += 1;
     for (const request of this.#queue.splice(0)) {
       request.reject(new ImageLoadCancelled("图片加载器已关闭"));
@@ -193,6 +232,7 @@ export class ImageLoader {
   /** 清空缓存与排队请求；工作簿替换后行 ID 可能重复，必须丢弃旧图。 */
   clear(): void {
     this.#generation += 1;
+    this.#cachedBytes = 0;
     for (const request of this.#queue.splice(0)) {
       request.reject(new ImageLoadCancelled("图片缓存已重置"));
     }
@@ -222,7 +262,8 @@ export class ImageLoader {
     try {
       const response = await this.#fetch(request.rowId);
       const buffer = binaryBuffer(response);
-      if (this.#disposed || request.generation !== this.#generation || this.#pending.get(request.rowId) !== request) {
+      if (this.#disposed || request.generation !== this.#generation || this.#pending.get(request.rowId) !== request
+        || (!request.persistent && !request.consumers.size && !this.#pins.has(request.rowId))) {
         request.reject(new ImageLoadCancelled("图片请求已过期"));
         return;
       }
@@ -230,8 +271,9 @@ export class ImageLoader {
         ? new Blob([buffer], { type: this.#mimeType })
         : new Blob([buffer]);
       const url = URL.createObjectURL(blob);
-      this.#cache.set(request.rowId, { url, lastUsed: ++this.#clock });
-      this.#evict();
+      this.#cache.set(request.rowId, { url, lastUsed: ++this.#clock, bytes: blob.size });
+      this.#cachedBytes += blob.size;
+      this.#evict(request.rowId);
       request.resolve(url);
     } catch (error) {
       request.reject(error);
@@ -244,11 +286,12 @@ export class ImageLoader {
     }
   }
 
-  #evict(): void {
-    while (this.#cache.size > this.#maxCachedUrls) {
+  #evict(delivering?: number): void {
+    while (this.#cache.size > this.#maxCachedUrls || this.#cachedBytes > this.#maxBytes) {
       let oldestRowId: number | null = null;
       let oldestUse = Number.POSITIVE_INFINITY;
       for (const [rowId, image] of this.#cache) {
+        if (rowId === delivering || this.#pins.has(rowId)) continue;
         if (image.lastUsed < oldestUse) {
           oldestUse = image.lastUsed;
           oldestRowId = rowId;
@@ -258,10 +301,7 @@ export class ImageLoader {
         return;
       }
       const image = this.#cache.get(oldestRowId);
-      if (image) {
-        URL.revokeObjectURL(image.url);
-      }
-      this.#cache.delete(oldestRowId);
+      if (image) this.invalidate(oldestRowId, image.url);
     }
   }
 }

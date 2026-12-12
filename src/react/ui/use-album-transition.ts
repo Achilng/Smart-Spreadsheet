@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
+import { usePressure } from "../../lib/images/memory-pressure";
 import "./album-transition.css";
 
 type Direction = "enter" | "leave";
@@ -13,7 +14,7 @@ export function useAlbumTransition() {
   const navigate = useCallback(async (direction: Direction, key: string, update: () => void, prepare?: () => Promise<void>) => {
     if (active.current) return;
     const node = root.current;
-    if (!node || matchMedia("(prefers-reduced-motion: reduce)").matches) { update(); return; }
+    if (!node || usePressure.getState() !== "normal" || matchMedia("(prefers-reduced-motion: reduce)").matches) { update(); return; }
     let cancelled = false, applied = false, transition: ViewTransition | undefined;
     const names = new Map<HTMLElement, string>();
     const poses = new Map<HTMLElement, { transform: string; shadow: string }>();

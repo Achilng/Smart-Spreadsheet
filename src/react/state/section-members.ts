@@ -1,5 +1,6 @@
 import type { RowRecord } from "../../lib/api";
 import type { StoreApi } from "zustand";
+import { usePressure } from "../../lib/images/memory-pressure";
 import { errorText } from "../../lib/utils/format";
 
 export interface SectionMembers {
@@ -8,13 +9,12 @@ export interface SectionMembers {
 }
 
 export function limitClosedSections<State extends { members: Record<string, SectionMembers>; expanded: string[] }>(store: StoreApi<State>) {
-  store.subscribe((current, previous) => {
-    if (current.members === previous.members && current.expanded === previous.expanded) return;
+  function trim(current: State) {
     const expanded = new Set(current.expanded);
     const closed = Object.entries(current.members)
       .filter(([key, value]) => !expanded.has(key) && !value.loading)
       .sort(([, left], [, right]) => (right.accessed ?? 0) - (left.accessed ?? 0));
-    let remaining = 1200;
+    let remaining = { normal: 1200, saving: 400, critical: 0 }[usePressure.getState()];
     let trimmed: Record<string, SectionMembers> | undefined;
     for (const [index, [key, value]] of closed.entries()) {
       if (value.stale || index >= 8 || value.rows.length > remaining) {
@@ -25,6 +25,10 @@ export function limitClosedSections<State extends { members: Record<string, Sect
       }
     }
     if (trimmed) store.setState({ ...current, members: trimmed });
+  }
+  usePressure.subscribe(() => trim(store.getState()));
+  store.subscribe((current, previous) => {
+    if (current.members !== previous.members || current.expanded !== previous.expanded) trim(current);
   });
 }
 

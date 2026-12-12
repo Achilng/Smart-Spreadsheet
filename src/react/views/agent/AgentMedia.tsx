@@ -59,13 +59,14 @@ function useRowImage(loader: ImageLoader, id: number, enabled = true): { url: st
   const current = state.id === id ? state : { id, url: loader.cached(id), failed: false };
   useEffect(() => {
     if (!enabled) return;
+    const release = loader.pin(id);
     const cached = loader.cached(id);
-    if (cached) { setState({ id, url: cached, failed: false }); return; }
+    if (cached) { setState({ id, url: cached, failed: false }); return release; }
     const controller = new AbortController();
     loader.load(id, false, controller.signal)
       .then(url => setState({ id, url, failed: false }))
       .catch(error => { if (!isImageLoadCancelled(error)) setState({ id, url: null, failed: true }); });
-    return () => controller.abort();
+    return () => { controller.abort(); release(); };
   }, [loader, id, enabled]);
   return current;
 }

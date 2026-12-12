@@ -32,7 +32,7 @@ export function syncDuplicates(force = false): void {
   const active = useWorkspace.getState().viewMode === "duplicates";
   const next = JSON.stringify([nextDirectory, active, useRows.getState().resetToken, ...duplicateQueryArgs(), useDuplicates.getState().memberSort]);
   const changedMode = memberMode !== useDuplicates.getState().mode;
-  if (!memberPager.sync(next, force, changedDirectory || changedMode)) return;
+  if (!memberPager.sync(next, force, changedDirectory || changedMode || !active)) return;
   directory = nextDirectory;
   memberMode = useDuplicates.getState().mode;
   useDuplicates.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { clusters: [], expanded: [] } : {}) }));

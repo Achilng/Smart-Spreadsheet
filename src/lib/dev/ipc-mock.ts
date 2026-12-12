@@ -558,6 +558,7 @@ export function installIpcMock(): void {
           ruleFiles.set(String(payload.path), JSON.stringify({ format: "smart-spreadsheet.automation-rules", version: 1, rules: drafts }));
           return { path: String(payload.path), exportedRules: ids.length };
         }
+        case "memory_pressure": return params.get("pressure") ?? "normal";
         case "get_app_snapshot": return structuredClone(snapshot);
         case "plugin:dialog|save": return params.has("mockPaths") ? "D:\\Agent\\Agent_temp\\mock-export.json" : null;
         case "plugin:dialog|open": return params.has("mockPaths") ? "D:\\Agent\\Agent_temp\\mock-images" : null;

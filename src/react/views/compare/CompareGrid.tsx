@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { usePressure } from "../../../lib/images/memory-pressure";
 import type { RowRecord } from "../../../lib/api";
 
 const MIN_CARD = 180;
@@ -28,6 +29,7 @@ export function CompareGrid({ scrollRef, sections, renderCard, footer, onNearEnd
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [margin, setMargin] = useState(0);
+  const overscan = usePressure(level => level === "critical" ? 0 : level === "saving" ? 1 : 3);
   useLayoutEffect(() => {
     const node = ref.current, scroller = scrollRef.current;
     if (!node || !scroller) return;
@@ -67,7 +69,7 @@ export function CompareGrid({ scrollRef, sections, renderCard, footer, onNearEnd
       const line = lines[index];
       return line.kind === "cards" ? cardWidth * 1.25 + CARD_EXTRA + ROW_GAP : line.kind === "heading" ? 56 : 72;
     },
-    overscan: 3,
+    overscan,
     scrollMargin: margin,
   });
   useLayoutEffect(() => { virtual.measure(); }, [cardWidth, virtual]);

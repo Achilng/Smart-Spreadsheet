@@ -10,6 +10,7 @@ use image::{DynamicImage, ImageFormat, ImageReader};
 use thiserror::Error;
 
 use crate::db::{DatabaseError, RowImageLocator};
+use crate::memory::DecodePermit;
 use crate::storage::{DataDirectory, ImageSource, StorageError, image_sources};
 
 const THUMBNAIL_MAX_EDGE: u32 = 256;
@@ -154,11 +155,10 @@ fn load_external(
         if let Some(payload) = read_cached_image(&cache_path, ImageOrigin::ExternalPath)? {
             return Ok(payload);
         }
-        let image = ImageReader::open(path)?.with_guessed_format()?.decode()?;
-        return encode_and_cache_image(
+        return decode_and_cache_image(
             directory,
             cache_path,
-            image,
+            path,
             variant
                 .max_edge()
                 .expect("cached image variants always have a maximum edge"),
@@ -192,11 +192,10 @@ fn load_stored(
         if let Some(payload) = read_cached_image(&cache_path, ImageOrigin::StoredCopy)? {
             return Ok(payload);
         }
-        let image = ImageReader::open(&path)?.with_guessed_format()?.decode()?;
-        return encode_and_cache_image(
+        return decode_and_cache_image(
             directory,
             cache_path,
-            image,
+            &path,
             variant
                 .max_edge()
                 .expect("cached image variants always have a maximum edge"),
@@ -218,14 +217,22 @@ fn load_original(path: &Path, origin: ImageOrigin) -> Result<ImagePayload, RowIm
     })
 }
 
-fn encode_and_cache_image(
+fn decode_and_cache_image(
     directory: &DataDirectory,
     cache_path: PathBuf,
-    image: DynamicImage,
+    path: &Path,
     max_edge: u32,
     origin: ImageOrigin,
 ) -> Result<ImagePayload, RowImageError> {
+    let mut source = std::io::BufReader::new(fs::File::open(path)?);
+    let reader = ImageReader::new(&mut source).with_guessed_format()?;
+    let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
+    let (width, height) = reader.into_dimensions()?;
+    let _permit = DecodePermit::acquire(width, height);
+    std::io::Seek::rewind(&mut source)?;
+    let image = ImageReader::with_format(source, format).decode()?;
     let payload = encode_resized(image, max_edge, origin, false)?;
+    drop(_permit);
     if write_cache_atomically(&cache_path, &payload.png_bytes)? {
         let written_bytes = u64::try_from(payload.png_bytes.len()).unwrap_or(u64::MAX);
         prune_derived_cache_if_needed(directory, &cache_path, written_bytes);
