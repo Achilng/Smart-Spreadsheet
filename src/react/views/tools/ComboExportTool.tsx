@@ -117,6 +117,9 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const plan = useMemo(() => planCombos(rows, columns, checked, mode), [rows, columns, checked, mode]);
   const columnCounts = useMemo(() => columns.map(column => rows.reduce((count, row) => count + (checked.has(comboCellKey(row.id, column.id)) ? 1 : 0), 0)), [rows, columns, checked]);
   const duplicates = plan.duplicateOf.size;
+  const totalCells = rows.length * columns.length;
+  const checkedCells = columnCounts.reduce((sum, count) => sum + count, 0);
+  const uncheckedCells = totalCells - checkedCells;
 
   const update = (change: (next: Set<string>) => void) => setChecked(previous => { const next = new Set(previous); change(next); return next; });
   const setAll = (value: boolean) => update(next => { for (const row of rows) for (const column of columns) { const key = comboCellKey(row.id, column.id); if (value) next.add(key); else next.delete(key); } });
@@ -243,9 +246,15 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
     <ToolError error={error ?? selectionError} />
     <footer className="rt-row rt-card ce-footer">
       <div>
-        <p>{!rows.length || !columns.length ? "选好图和负面后，这里会显示要导出多少条。" : plan.items.length ? <>将导出 <b>{formatCount(plan.items.length)}</b> 条组合</> : "表格里还没有勾选任何格子。"}</p>
+        {!rows.length || !columns.length ? <p>选好图和负面后，这里会算出一共要导出多少条。</p>
+          : <p className="ce-math" aria-label="导出条数计算">
+            <span><b>{formatCount(rows.length)}</b> 张图</span><i>×</i><span><b>{formatCount(columns.length)}</b> 个负面</span><i>=</i><span><b>{formatCount(totalCells)}</b> 种搭配</span>
+            {uncheckedCells > 0 && <><i>−</i><span className="is-minus"><b>{formatCount(uncheckedCells)}</b> 格没打勾</span></>}
+            {duplicates > 0 && <><i>−</i><span className="is-minus"><b>{formatCount(duplicates)}</b> 格重复</span></>}
+            <i>=</i><span className="is-result">导出 <b>{formatCount(plan.items.length)}</b> 条</span>
+          </p>}
         <small>
-          {[duplicates ? `${formatCount(duplicates)} 格和别的组合完全一样，已自动去掉` : "", plan.items.length && plan.emptyRows ? `${formatCount(plan.emptyRows)} 张图一个负面都没勾，不会导出` : "", plan.items.length > COMBO_WARN_COUNT ? `超过 ${COMBO_WARN_COUNT} 条，导出前会再确认一次` : ""].filter(Boolean).join("；") || "名字是「#图片编号_序号」，例如 #12345_1、#12345_2；格式与智绘姬 JSON 相同。"}
+          {[plan.items.length && plan.emptyRows ? `${formatCount(plan.emptyRows)} 张图一个负面都没勾，不会出现在文件里` : "", skipped ? `另有 ${formatCount(skipped)} 张${emptyLabel}，没算进来` : "", plan.items.length > COMBO_WARN_COUNT ? `超过 ${COMBO_WARN_COUNT} 条，导出前会再确认一次` : ""].filter(Boolean).join("；") || "名字是「#图片编号_序号」，例如 #12345_1、#12345_2；格式与智绘姬 JSON 相同。"}
         </small>
       </div>
       <Button variant="primary" disabled={!plan.items.length || exporting || busy} onClick={() => void runExport()}>{exporting ? "正在导出…" : "导出 JSON…"}</Button>

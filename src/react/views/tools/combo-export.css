@@ -45,3 +45,10 @@
 .ce-chip { padding:3px 10px; border-radius:999px; border:1px solid var(--border-strong); background:var(--surface); font-size:var(--font-xs); color:var(--text-2); cursor:pointer; }
 .ce-chip:hover { border-color:var(--border-hover); }
 .ce-chip[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent-soft-border); color:var(--accent); font-weight:600; }
+
+.ce-math { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; color:var(--text-2); }
+.ce-math b { font-size:var(--font-lg); color:var(--text); font-variant-numeric:tabular-nums; margin-right:2px; }
+.ce-math i { font-style:normal; color:var(--text-3); }
+.ce-math .is-minus b { color:var(--warning); }
+.ce-math .is-result { padding:1px 10px; border-radius:999px; background:var(--accent-soft); color:var(--accent); }
+.ce-math .is-result b { color:var(--accent); }
