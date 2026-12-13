@@ -98,8 +98,6 @@
   .chat-view.is-collapsed .chat-head { padding-left: 10px; }
   .chat-title { flex: 1; align-self: stretch; min-width: 0; margin-left: 4px; font-size: var(--font-md); font-weight: 600; line-height: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-head .r-window-controls { align-self: flex-start; height: 34px; }
-  .chat-head .r-window-controls button:hover { background: var(--chat-active); }
-  .chat-head .r-window-controls button.close:hover { background: #e81123; }
 
   .chat-scroll-box { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .chat-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; display: flex; flex-direction: column; }
@@ -200,8 +198,7 @@
   .ag-file-chip button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; }
   .ag-file-chip button:hover { background: var(--chat-hover); }
   .ag-file-note { font-size: 12px; color: var(--text-3); }
-  .chat-composer:hover { border-color: var(--border-hover); }
-  .chat-composer:focus-within { border-color: color-mix(in srgb, var(--accent) 48%, var(--border)); background: var(--surface); }
+  .chat-composer:is(:hover, :focus-within) { border-color: var(--border-hover); }
   .chat-composer textarea { display: block; width: 100%; min-height: 36px; max-height: min(220px, 23vh); padding: 4px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; resize: none; field-sizing: content; color: var(--text); font-size: var(--font-md); line-height: 1.6; overflow-y: auto; }
   .chat-composer textarea:hover, .chat-composer textarea:focus, .chat-composer textarea:focus-visible { border: 0; box-shadow: none; outline: none; }
   .chat-composer textarea::placeholder { color: var(--text-3); }
@@ -250,7 +247,7 @@
   .ag-model-settings .r-select > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ag-model-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .ag-model-trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding-block: 7px; }
-  .ag-model-trigger[aria-expanded="true"] { border-color: var(--accent-text); }
+  .ag-model-trigger[aria-expanded="true"] { border-color: var(--border-hover); }
   .ag-model-trigger > span, .ag-model-option > span { min-width: 0; overflow-wrap: anywhere; }
   .ag-model-trigger > svg, .ag-model-option > small, .ag-model-option > svg { flex: none; }
   .ag-model-picker { display: grid; gap: 5px; min-width: 0; }
@@ -416,7 +413,7 @@
     .chat-hero-mark { display: none; }
     .chat-suggestions { margin-top: 8px; }
     .chat-hint { margin-top: 6px; }
-    .r-dialog:has(.ag-model-settings) { --dialog-inset: 16px; border-radius: 24px; }
+    .r-dialog:has(.ag-model-settings) { --dialog-inset: 16px; }
     .r-dialog:has(.ag-model-settings) .r-dialog-header { padding-bottom: 4px; }
     .r-dialog:has(.ag-model-settings) .r-dialog-body { padding-bottom: 10px; }
     .ag-form { gap: 8px; }

@@ -1,5 +1,5 @@
 /*
- * Single source of design tokens for all three windows.
+ * Single source of design tokens for all windows.
  * One cool-neutral gray family, black primary actions, blue selection/focus.
  * Helper text colors keep at least 4.5:1 contrast on --surface and --surface-2.
  */
@@ -23,6 +23,8 @@
   --border-strong: #d5dae1;
   --border-faint: #eef1f4;
   --border-hover: #bfc6cf;
+  --field-border: 1px solid var(--border-strong);
+  --field-surface: rgb(255 255 255 / 65%);
 
   /* ---- Text ---- */
   --text: #16181d;
@@ -78,14 +80,13 @@
   /* Concentric surfaces: outer radius = inner radius + inset, without a border. */
   --menu-inset: 4px;
   --menu-radius: calc(var(--radius-s) + var(--menu-inset));
-  --menu-highlight: var(--surface-3);
+  --menu-highlight: var(--hover-wash);
   --card-inset: 20px;
   --card-radius: calc(var(--radius-s) + var(--card-inset));
   --dialog-inset: 24px;
-  --dialog-radius: calc(var(--radius-s) + var(--dialog-inset));
+  --dialog-radius: 20px;
   --stagger-step: 35ms;
   --stagger-limit: 140ms;
-  --edge-shadow: 0 1px 4px rgb(16 24 40 / 4%), 0 4px 14px -5px rgb(16 24 40 / 6%);
   --control-h: 32px;
   --control-h-sm: 28px;
 

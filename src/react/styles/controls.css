@@ -1,20 +1,3 @@
-:root:is([data-window="main"], [data-window="toolbox"], [data-window="compare"], [data-window="multi"], [data-window="agent"]) {
-  --button-radius: var(--radius-s);
-  --button-surface: transparent;
-  --button-ink: var(--text-2);
-  --button-hover: var(--hover-wash);
-  --button-press: var(--press-wash);
-  --button-scale: 1;
-  --field-border: 1px solid var(--border-strong);
-  --field-surface: rgb(255 255 255 / 65%);
-  --field-radius: var(--radius-s);
-  --field-shadow: none;
-  --segment-surface: transparent;
-  --segment-active: var(--selected-wash);
-  --segment-ink: var(--accent-hover);
-  --button-shadow: none;
-}
-
 /* ---- Buttons ---- */
 .btn {
   display: inline-flex;
@@ -24,10 +7,9 @@
   min-height: var(--control-h);
   padding: 0 14px;
   border: 0;
-  box-shadow: var(--button-shadow, var(--elev-2));
-  border-radius: var(--button-radius, var(--radius-full));
-  background: var(--button-surface, var(--surface));
-  color: var(--button-ink, var(--text));
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-2);
   font-size: var(--font-sm);
   font-weight: 500;
   line-height: 1.2;
@@ -35,14 +17,11 @@
   user-select: none;
   transition:
     background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
-    transform var(--dur-instant) var(--ease-out);
+    color var(--dur-fast) var(--ease-out);
 }
 .btn > svg { flex: none; }
-.btn:hover:not(:disabled) { box-shadow: var(--button-shadow, var(--elev-2)); border-color: var(--border-hover); background: var(--button-hover, var(--surface-2)); }
-.btn:active:not(:disabled) { background: var(--button-press, var(--surface-3)); transform: scale(var(--button-scale, .97)); }
+.btn:hover:not(:disabled) { background: var(--hover-wash); }
+.btn:active:not(:disabled) { background: var(--press-wash); }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -53,22 +32,19 @@
 .btn-danger { color: var(--danger); }
 .btn-danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong)); background: var(--danger-soft); }
 
-.btn-ghost { box-shadow: none; border-color: transparent; background: transparent; color: var(--text-2); }
-.btn-ghost:hover:not(:disabled) { box-shadow: none; border-color: transparent; background: var(--button-hover, var(--surface-3)); color: var(--text); }
-.btn-ghost:active:not(:disabled) { background: var(--button-press, var(--border)); }
+.btn-ghost:hover:not(:disabled) { color: var(--text); }
 
 .btn-sm { min-height: var(--control-h-sm); padding: 0 10px; font-size: var(--font-xs); }
 .btn-icon { width: var(--control-h); height: var(--control-h); min-height: var(--control-h); padding: 0; }
 .btn-icon.btn-sm, .btn-sm.btn-icon { width: var(--control-h-sm); height: var(--control-h-sm); }
 
 /* Toggles: pressed buttons and open panels share the light-blue selected state. */
-.btn[aria-pressed="true"]:not(.btn-primary),
+.btn:is([aria-pressed="true"], [aria-selected="true"]):not(.btn-primary),
 .btn.is-toggle[aria-expanded="true"] {
-  border-color: var(--accent-soft-border);
-  background: var(--segment-active, var(--accent-soft));
-  color: var(--segment-ink, var(--text));
+  background: var(--selected-wash);
+  color: var(--accent-hover);
 }
-.btn[aria-pressed="true"]:not(.btn-primary):hover:not(:disabled),
+.btn:is([aria-pressed="true"], [aria-selected="true"]):not(.btn-primary):hover:not(:disabled),
 .btn.is-toggle[aria-expanded="true"]:hover:not(:disabled) { background: var(--accent-soft-hover); }
 
 .r-text-action {
@@ -90,8 +66,6 @@
   gap: 2px;
   height: var(--control-h);
   padding: 3px;
-  border-radius: var(--button-radius, var(--radius-full));
-  background: var(--segment-surface, var(--surface-3));
 }
 .r-segmented > button {
   display: inline-flex;
@@ -100,15 +74,15 @@
   height: 100%;
   padding: 0 12px;
   border: none;
-  border-radius: var(--button-radius, var(--radius-full));
+  border-radius: var(--radius-s);
   background: transparent;
   color: var(--text-3);
   font-size: var(--font-sm);
   white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.r-segmented > button:hover { background: var(--button-hover, transparent); color: var(--text); }
-.r-segmented > button[aria-pressed="true"] { background: var(--segment-active, var(--surface)); color: var(--segment-ink, var(--text)); box-shadow: var(--button-shadow, var(--elev-2)); }
+.r-segmented > button:hover { background: var(--hover-wash); color: var(--text); }
+.r-segmented > button[aria-pressed="true"] { background: var(--selected-wash); color: var(--accent-hover); }
 
 /* ---- Text fields ---- */
 .r-input {
@@ -116,37 +90,26 @@
   min-width: 0;
   min-height: var(--control-h);
   padding: 5px 11px;
-  border: var(--field-border, 0);
-  box-shadow: var(--field-shadow, var(--elev-2));
-  border-radius: var(--field-radius, var(--radius-s));
-  background: var(--field-surface, var(--surface));
+  border: var(--field-border);
+  border-radius: var(--radius-s);
+  background: var(--field-surface);
   color: var(--text);
   font-size: var(--font-sm);
   line-height: 1.5;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out);
 }
 .r-input:hover:not(:disabled):not(:focus) { border-color: var(--border-hover); }
-.r-input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); outline: none; }
+.r-input:focus { border-color: var(--border-hover); box-shadow: none; outline: none; }
 .r-input::placeholder { color: var(--text-4); }
 .r-input:disabled { opacity: .55; }
 .r-textarea { min-height: 90px; padding: 8px 11px; font-size: var(--font-md); line-height: 1.7; resize: vertical; }
 
 /* Search-style fields in toolbars. */
 .r-input.is-pill {
-  border-color: transparent;
-  border-radius: var(--radius-full);
-  background: var(--surface-2);
+  border-color: var(--press-wash);
   padding-left: 14px;
 }
-.r-input.is-pill:hover:not(:disabled):not(:focus) { border-color: transparent; background: var(--surface-3); }
-.r-input.is-pill:focus { border-color: var(--accent); background: var(--surface); }
-.r-workspace .r-input.is-pill {
-  border-radius: var(--field-radius);
-  border-color: var(--press-wash);
-  background: var(--field-surface);
-}
-.r-workspace .r-input.is-pill:hover:not(:disabled):not(:focus) { border-color: var(--border-hover); background: var(--surface); }
-.r-workspace .r-input.is-pill:focus { border-color: var(--accent); background: var(--surface); }
+.r-input.is-pill:is(:hover, :focus):not(:disabled) { border-color: var(--border-hover); }
 
 .r-search-field { position: relative; display: flex; align-items: center; min-width: 0; }
 .r-search-field > svg { position: absolute; left: 12px; color: var(--text-4); pointer-events: none; }
@@ -160,14 +123,15 @@
 /* ---- Select ---- */
 .r-select {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; text-align: left; cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), transform var(--dur-instant) var(--ease-out);
 }
-.r-select:active:not(:disabled) { transform: scale(.98); }
+.r-select:active:not(:disabled) { background: var(--press-wash); }
+.r-select[data-state="open"] { border-color: var(--border-hover); background: var(--surface); }
+button.r-input:focus-visible { outline: 1px solid var(--text-3); outline-offset: 1px; }
 .r-select > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-select > span:first-child:has([data-placeholder]), .r-select[data-placeholder] > span:first-child { color: var(--text-4); }
 .r-select > span:last-child { display: flex; flex: none; color: var(--text-3); transition: transform var(--dur-base) var(--ease-emphasized); }
 .r-select[data-state="open"] > span:last-child { transform: rotate(180deg); }
-.r-select.is-pill { border-radius: var(--radius-full); padding-left: 14px; padding-right: 10px; }
+.r-select.is-pill { padding-right: 10px; }
 .r-select-button .r-select-icon { display: flex; }
 /* The picked label settles in from a slight blur. */
 .r-select-value[data-swap] { animation: r-value-swap 180ms var(--ease-out); }
@@ -217,19 +181,19 @@
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-.r-check-row:hover, .r-check-row:focus-within { background: var(--button-hover, var(--surface-2)); color: var(--text); }
+.r-check-row:hover, .r-check-row:has(:focus-visible) { background: var(--hover-wash); color: var(--text); }
 
 .r-option-row {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 12px;
-  border: 0;
-  box-shadow: var(--button-shadow, var(--elev-2));
-  border-radius: var(--radius-m);
-  background: var(--surface-2);
+  border-radius: var(--radius-s);
+  transition: background var(--dur-fast) var(--ease-out);
   cursor: pointer;
 }
+.r-option-row:hover, .r-option-row:has(:focus-visible) { background: var(--hover-wash); }
+.r-option-row + .r-muted { margin-top: 8px; }
 .r-option-row .r-checkbox { flex: none; margin-top: 2px; }
 .r-option-row > span { display: grid; gap: 4px; min-width: 0; }
 .r-option-row strong { font-size: var(--font-md); font-weight: 600; }
@@ -237,24 +201,21 @@
 
 /* ---- Slider ---- */
 .r-slider { position: relative; display: flex; align-items: center; width: 88px; height: 24px; touch-action: none; user-select: none; }
-.r-slider-track { position: relative; flex: 1; height: 4px; overflow: hidden; border-radius: 99px; background: var(--surface-3); }
+.r-slider-track { position: relative; flex: 1; height: 4px; overflow: hidden; border-radius: 99px; background: var(--press-wash); }
 .r-slider-range { position: absolute; height: 100%; border-radius: inherit; background: var(--text-4); }
 .r-slider-thumb {
   display: block;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border: 0;
   border-radius: 50%;
-  background: var(--surface);
-  box-shadow: 0 1px 3px rgb(16 24 40 / 16%);
+  background: var(--text-3);
   cursor: grab;
-  transition: transform var(--dur-fast) var(--ease-emphasized), box-shadow var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
-.r-slider-thumb:hover { transform: scale(1.08); }
-.r-slider-thumb:active { cursor: grabbing; transform: scale(1.12); box-shadow: 0 0 0 4px var(--accent-soft), 0 1px 3px rgb(16 24 40 / 16%); }
-:is(.r-workspace, .md-window) .r-slider-track { background: var(--press-wash); }
-:is(.r-workspace, .md-window) .r-slider-thumb { width: 14px; height: 14px; background: var(--text-3); box-shadow: none; }
-:is(.r-workspace, .md-window) .r-slider-thumb:is(:hover, :active, :focus-visible) { background: var(--accent); box-shadow: var(--focus-ring); }
+.r-slider-thumb:active { cursor: grabbing; }
+.r-slider-thumb:is(:hover, :active) { background: var(--accent); }
+.r-slider-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---- Tooltip ---- */
 .r-tooltip {
@@ -276,7 +237,7 @@
 .r-menu-trigger .r-caret { flex: none; color: var(--text-3); transition: transform var(--dur-base) var(--ease-emphasized); }
 .r-menu-trigger.btn-primary .r-caret { color: currentColor; opacity: .7; }
 .r-menu-trigger[data-state="open"] .r-caret { transform: rotate(180deg); }
-.r-menu-trigger[data-state="open"]:not(.btn-primary) { background: var(--button-press, var(--surface-3)); }
+.r-menu-trigger[data-state="open"]:not(.btn-primary) { background: var(--press-wash); }
 
 .r-menu {
   position: relative;
@@ -336,8 +297,8 @@
     opacity var(--dur-fast) var(--ease-out);
 }
 .r-glide-pill[data-shown="true"] { opacity: 1; }
-/* With nothing under the pointer, the pill rests dimmed on a select's current choice. */
-.r-glide-pill[data-shown="rest"] { opacity: .7; }
+.r-glide-pill[data-shown="rest"] { opacity: 1; background: var(--selected-wash); }
+.r-select-menu .r-menu-item[data-state="checked"] { color: var(--accent-hover); }
 .r-glide-pill.is-danger { background: var(--danger-soft); }
 .r-menu-copy { display: grid; gap: 1px; min-width: 0; }
 .r-menu-copy small { color: var(--text-3); font-size: var(--font-xs); }
@@ -367,7 +328,6 @@
   animation: r-dialog-in var(--dur-slow) var(--ease-emphasized);
 }
 .r-dialog[data-state="closed"] { animation: r-dialog-out 220ms var(--ease-in); pointer-events: none; }
-.r-dialog:has(.rm-editor, .r-explanation, .r-option-row) { --dialog-radius: calc(var(--radius-m) + var(--dialog-inset)); }
 .r-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; flex: none; gap: 12px; padding: var(--dialog-inset) var(--dialog-inset) 12px; }
 .r-dialog-header > div { min-width: 0; }
 .r-dialog-title { margin: 0; font-size: var(--font-xl); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
@@ -380,10 +340,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 14px 24px;
-  border-top: 0;
-  border-radius: 0 0 var(--dialog-radius) var(--dialog-radius);
-  background: var(--surface-2);
+  padding: 6px var(--dialog-inset) 18px;
 }
 
 /* ---- Filter chips ---- */
@@ -418,15 +375,15 @@
   max-width: 100%;
   height: var(--control-h);
   padding: 0 13px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-full);
-  background: var(--surface-2);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
   color: var(--text-2);
   font-size: var(--font-sm);
   overflow-wrap: anywhere;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
-.r-pill:hover { background: var(--surface-3); color: var(--text); }
+.r-pill:hover { background: var(--hover-wash); color: var(--text); }
 .r-pill small { color: var(--text-4); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
-.r-pill[aria-pressed="true"] { border-color: var(--accent-soft-border); background: var(--accent-soft); color: var(--text); }
-.r-pill[aria-pressed="true"] small { color: var(--accent); }
+.r-pill[aria-pressed="true"] { background: var(--selected-wash); color: var(--accent-hover); }
+.r-pill[aria-pressed="true"] small { color: inherit; }

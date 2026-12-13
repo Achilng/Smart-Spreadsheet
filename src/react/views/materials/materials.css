@@ -81,10 +81,9 @@
 /* ---- Editor ---- */
 .rm-editor { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; }
 .rm-cover-column { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.rm-image-switch { display: flex; gap: 4px; padding: 3px; border-radius: var(--radius-full); background: var(--surface-3); }
-.rm-image-switch > .btn { flex: 1; min-height: 26px; border-color: transparent; background: transparent; font-size: var(--font-sm); }
-.rm-image-switch > .btn.btn-ghost[aria-pressed="true"] { border-color: transparent; background: var(--surface); box-shadow: var(--elev-2); }
-.rm-cover { display: grid; place-items: center; height: 310px; overflow: hidden; border: 0; box-shadow: var(--elev-2); border-radius: var(--radius-m); background: var(--surface-2); color: var(--text-3); font-size: var(--font-sm); }
+.rm-image-switch { display: flex; gap: 4px; }
+.rm-image-switch > .btn { flex: 1; }
+.rm-cover { display: grid; place-items: center; height: 310px; overflow: hidden; border-radius: var(--radius-m); background: var(--surface-2); color: var(--text-3); font-size: var(--font-sm); }
 .rm-cover > .rm-image, .rm-cover > img { width: 100%; height: 100%; object-fit: contain; }
 .rm-fields { display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .rm-fields label { display: flex; flex-direction: column; gap: 7px; color: var(--text-2); font-size: var(--font-sm); }
@@ -92,8 +91,8 @@
 .rm-fields .r-input { box-sizing: border-box; width: 100%; min-width: 0; }
 .rm-version-list { display: grid; gap: 4px; max-height: 180px; padding: 3px 0; overflow: auto; overscroll-behavior: contain; }
 .rm-version-row { position: relative; display: flex; align-items: center; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-s); transition: background var(--dur-fast) var(--ease-out); }
-.rm-version-row:hover { background: var(--surface-2); }
-.rm-version-row.is-active { border-color: var(--accent-soft-border); background: var(--accent-soft); }
+.rm-version-row:hover { background: var(--hover-wash); }
+.rm-version-row.is-active { background: var(--selected-wash); color: var(--accent-hover); }
 .rm-version-row.is-dragging { opacity: .4; }
 .rm-version-row.drop-before { border-top-color: var(--accent); }
 .rm-version-row [data-sort-handle] { cursor: grab; touch-action: none; }
