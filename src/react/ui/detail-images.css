@@ -3,7 +3,7 @@
 .rd-header-actions, .rd-lightbox-actions { display: flex; flex: none; align-items: center; gap: 6px; }
 
 /* ---- Preview ---- */
-.rd-preview { position: relative; overflow: hidden; border-radius: var(--radius-m); background: var(--surface-2); }
+.rd-preview { position: relative; overflow: hidden; border-radius: var(--radius-m); background: rgb(28 43 64 / 4%); }
 .rd-preview-button {
   position: relative;
   display: flex;

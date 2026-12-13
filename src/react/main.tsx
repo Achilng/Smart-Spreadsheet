@@ -9,6 +9,7 @@ async function start(): Promise<void> {
     installIpcMock();
   }
   const windowType = new URLSearchParams(location.search).get("window");
+  document.documentElement.dataset.window = windowType || "main";
   const { monitorMemory } = await import("../lib/images/memory-pressure");
   const stopMonitoring = monitorMemory();
   import.meta.hot?.dispose(stopMonitoring);

@@ -1,7 +1,7 @@
 import { Grid2X2, SlidersHorizontal, X } from "lucide-react";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { clearFilters, setQuery, useRows } from "../state/library";
+import { clearFilters, hasActiveFilters, setQuery, useRows } from "../state/library";
 import { useWorkspace } from "../state/workspace";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { formatCount } from "../../lib/utils/format";
@@ -108,7 +108,17 @@ export function FilterLayout({ children }: { children: ReactNode }) {
   </div></GalleryMotion>;
 }
 
-export function CanvasHeader({ filtersOpen, onFilters }: { filtersOpen: boolean; onFilters: () => void }) {
+type FilterToggleProps = { filtersOpen: boolean; onFilters: () => void };
+
+export function ImageFilterToggle({ filtersOpen, onFilters }: FilterToggleProps) {
+  const filtered = useRows(state => hasActiveFilters(state.query));
+  return <Button variant="ghost" className="is-toggle r-image-filter" aria-expanded={filtersOpen}
+    data-filtered={filtered} aria-description={filtered ? "已启用筛选" : undefined} onClick={onFilters}>
+    <SlidersHorizontal size={15} />图片筛选
+  </Button>;
+}
+
+export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const view = useWorkspace(state => state.viewMode);
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const rowHeight = useWorkspace(state => state.tableRowHeight);
@@ -121,6 +131,6 @@ export function CanvasHeader({ filtersOpen, onFilters }: { filtersOpen: boolean;
   return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张符合条件</span></h1><div className="r-page-actions">
     <div className="r-size-control"><Grid2X2 size={11} aria-hidden="true" /><Slider aria-label={isTable ? "行高" : "卡片大小"} value={[isTable ? rowHeight : cardSize]} min={isTable ? 40 : 120} max={isTable ? 128 : 400} step={1} onValueChange={values => setSize(values[0])} /><Grid2X2 size={15} aria-hidden="true" /></div>
     <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
-    <Button className="is-toggle" aria-expanded={filtersOpen} onClick={onFilters}><SlidersHorizontal size={15} />图片筛选</Button>
+    <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
   </div></header></div>;
 }

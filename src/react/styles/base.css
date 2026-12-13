@@ -118,8 +118,8 @@ input[type="checkbox"].switch:checked::before { transform: translateX(14px); }
 
 /* ---- Native text fields and select ---- */
 input[type="text"], input[type="search"], input[type="number"], textarea {
-  border: 0;
-  box-shadow: var(--elev-2);
+  border: var(--field-border, 0);
+  box-shadow: var(--field-shadow, var(--elev-2));
   border-radius: var(--radius-s);
   background: var(--surface);
   color: var(--text);

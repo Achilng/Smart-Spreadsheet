@@ -32,7 +32,8 @@
 .r-pd-shell { flex: 1; min-height: 0; overflow: auto; padding: 18px; }
 .r-pd-surface { position: relative; min-height: 100%; max-width: 980px; margin: 0 auto; }
 .r-pd-content { min-height: 100%; }
-.r-pd-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--surface); color: var(--text-2); padding: 20px; text-align: center; }
+.r-pd-surface.is-disabled .r-pd-content { visibility: hidden; }
+.r-pd-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--text-2); padding: 20px; text-align: center; }
 .r-pd-empty h3 { font-size: var(--font-lg); }
 .r-pd-empty p { color: var(--text-3); font-size: var(--font-sm); }
 .r-prompt-docs .ProseMirror { min-height: calc(100vh - 230px); padding: 36px 44px; outline: none; color: var(--text); line-height: 1.7; font-size: var(--font-lg); overflow-wrap: anywhere; }

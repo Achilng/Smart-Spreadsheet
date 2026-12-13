@@ -63,6 +63,9 @@
 .rm-detail-scroll { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; padding: 0 18px 24px; overflow: auto;  }
 .rm-detail-scroll > h2 { margin: 0; font-size: var(--font-lg); overflow-wrap: anywhere; }
 .rm-detail-scroll > .rm-image { flex: none; height: 240px; border-radius: var(--radius-m); }
+.r-workspace .rm-image-switch { gap: 2px; padding: 3px 0; border-radius: var(--radius-s); background: transparent; }
+.r-workspace .rm-image-switch > .btn.btn-ghost[aria-pressed="true"] { border-color: transparent; background: var(--selected-wash); color: var(--accent-hover); box-shadow: none; }
+.r-workspace .rm-cover { box-shadow: none; }
 .rm-detail-collapsed { display: flex; justify-content: center; width: 40px; padding-top: 14px; }
 .rm-detail-version-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .rm-detail-version-tabs .r-pill { height: 30px; }

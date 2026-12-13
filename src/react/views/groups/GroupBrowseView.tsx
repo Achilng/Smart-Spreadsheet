@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List } from "lucide-react";
 import type { GroupSummary } from "../../../lib/api";
 import { errorText } from "../../../lib/utils/format";
 import { loadGroupMembers, loadGroups, renameExistingGroup, setGroupMemberSort, syncGroups, toggleGroup, useGroups } from "../../state/groups";
 import { hasActiveFilters, useLibrary, useRows } from "../../state/library";
 import { runTask, useTasks } from "../../state/tasks";
 import { Button, Input, Menu, Modal, SearchField, Segmented, Select, type MenuItem } from "../../ui/controls";
-import { FilterLayout } from "../CanvasHeader";
+import { FilterLayout, ImageFilterToggle } from "../CanvasHeader";
 import { DeleteGroupDialog, GroupManageDialog, MergeGroupDialog } from "./GroupManageDialog";
 import { SectionBrowseList, SectionList, SectionMembersGrid, type BrowseSection } from "./SectionParts";
 import { GroupAlbumShelf } from "./GroupAlbumShelf";
@@ -66,9 +66,9 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
   return <div ref={motion.root} className={`r-section-view${albumOpen ? " r-group-album-detail" : ""}`}>
     {albumOpen ? <header className="r-page-head r-group-detail-header">
       <div className="r-group-detail-title"><Button variant="ghost" size="icon" aria-label="返回所有分组" title="返回所有分组" onClick={returnToShelf}><ArrowLeft size={20} /></Button><h1 className="r-page-title" title={albumName}>{albumName}</h1>{albumCount !== undefined && <span className="r-page-count">{albumCount.toLocaleString()} 张</span>}</div>
-      <div className="r-page-actions"><Button className="is-toggle" aria-expanded={filtersOpen} onClick={onFilters}><SlidersHorizontal size={15} />图片筛选</Button>{currentGroup && <Menu label="分组操作" items={groupActions(currentGroup)} />}</div>
+      <div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />{currentGroup && <Menu label="分组操作" items={groupActions(currentGroup)} />}</div>
     </header> : <>
-    <header className="r-page-head"><h1 className="r-page-title">分组<span className="r-page-count" aria-label={`${sorted.length.toLocaleString()} 个分组`}>{sorted.length.toLocaleString()}</span></h1><div className="r-page-actions"><Button className="is-toggle" aria-expanded={filtersOpen} onClick={onFilters}><SlidersHorizontal size={15} />图片筛选</Button><Button variant="primary" onClick={() => setManaging(true)}>新建 / 管理分组</Button></div></header>
+    <header className="r-page-head"><h1 className="r-page-title">分组<span className="r-page-count" aria-label={`${sorted.length.toLocaleString()} 个分组`}>{sorted.length.toLocaleString()}</span></h1><div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} /><Button variant="primary" onClick={() => setManaging(true)}>新建 / 管理分组</Button></div></header>
     <div className="r-page-toolbar"><SearchField aria-label="搜索分组名称" placeholder="搜索分组名称…" value={search} onChange={event => setSearch(event.target.value)} onClear={() => setSearch("")} clearLabel="清除分组搜索" /><Select pill label="分组顺序" value={groups.sortByCount ? "count" : "default"} onChange={value => useGroups.setState({ sortByCount: value === "count" })} options={[["default", "默认顺序"], ["count", "按图片数排序"]]} /><span className="r-toolbar-spacer" /><Segmented label="分组布局" value={shelf ? "shelf" : "list"} onChange={value => { if (value === "shelf") returnToShelf(); else setShelf(false); }} options={[{ value: "shelf", label: "书架", icon: <LayoutGrid size={14} /> }, { value: "list", label: "列表", icon: <List size={14} /> }]} /></div>
     </>}
     {(albumOpen || !shelf) && <div className="r-page-toolbar"><span>组内图片排序</span><ImageSortMenu value={groups.memberSort} onChange={sort => { clearSelection(); useRows.setState({ activeRow: null }); setGroupMemberSort(sort); }} /></div>}

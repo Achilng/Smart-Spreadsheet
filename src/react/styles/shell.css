@@ -112,6 +112,20 @@
 .r-toolbar-spacer { flex: 1; }
 .r-size-control { display: flex; align-items: center; gap: 6px; flex: none; padding: 0 4px; color: var(--text-4); }
 .r-sort-trigger { padding-right: 10px; }
+.r-image-filter[data-filtered="true"][aria-expanded="false"] {
+  position: relative;
+  color: var(--accent-hover);
+}
+.r-image-filter[data-filtered="true"][aria-expanded="false"]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 
 /* ---- Library filter panel ---- */
 /* The panel stays mounted: its width animates and the sidebar keeps a fixed width pinned to the right edge, so it slides out from the left instead of squeezing. */
@@ -144,27 +158,27 @@
   min-height: 36px;
   margin-top: 10px;
   padding: 0 10px 0 12px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-s);
-  background: var(--surface-2);
+  background: transparent;
   color: var(--text);
   text-align: left;
   user-select: none;
-  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-instant) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out);
 }
-.r-filter-launch:hover { background: var(--surface-3); }
-.r-filter-launch:active { transform: scale(.98); }
+.r-filter-launch:hover { background: var(--hover-wash); }
+.r-filter-launch:active { background: var(--press-wash); }
 .r-filter-launch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .r-filter-launch-label { flex: 1; font-size: var(--font-sm); font-weight: 600; }
 .r-filter-launch-count { flex: none; min-width: 20px; padding: 1px 8px; border-radius: var(--radius-full); background: var(--accent); color: #fff; font-size: var(--font-xs); font-weight: 600; line-height: 1.4; text-align: center; font-variant-numeric: tabular-nums; }
 .r-filter-launch-arrow { flex: none; color: var(--text-4); transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .r-filter-launch:hover .r-filter-launch-arrow { color: var(--text-2); transform: translateX(2px); }
-.r-filter-launch[data-active="true"] { border-color: var(--accent-soft-border); background: var(--accent-soft); }
+.r-filter-launch[data-active="true"] { background: var(--selected-wash); color: var(--accent-hover); }
 .r-filter-launch[data-active="true"]:hover { background: var(--accent-soft-hover); }
 .r-filter-launch[data-active="true"] .r-filter-launch-arrow { color: var(--accent); }
 .r-tag-heading { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 4px 12px; }
 .r-tag-heading h4 { margin: 0; }
-.r-tag-mode { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: var(--radius-s); background: var(--surface-3); }
+.r-tag-mode { display: flex; flex: none; gap: 2px; padding: 2px; }
 .r-tag-mode-option {
   display: grid;
   place-items: center;
@@ -180,11 +194,11 @@
   line-height: 1;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
-.r-tag-mode-option:hover { color: var(--text); }
-.r-tag-mode-option[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: var(--elev-2); }
+.r-tag-mode-option:hover { background: var(--hover-wash); color: var(--text); }
+.r-tag-mode-option[aria-checked="true"] { background: var(--selected-wash); color: var(--accent-hover); }
 .r-tag-list { min-height: 0; padding: 0 12px 12px; overflow-y: auto; }
 .r-tag-row { gap: 8px; }
-.r-tag-row[data-active="true"] { color: var(--text); font-weight: 600; }
+.r-tag-row[data-active="true"] { color: var(--accent-hover); font-weight: 600; }
 .r-tag-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%); }
 .r-tag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-tag-row small { margin-left: auto; color: var(--text-3); font-size: var(--font-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -312,7 +326,6 @@
 
 }
 .r-selection-bar > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.r-selection-bar { border-radius: calc(var(--control-h) / 2 + 8px); }
 .r-selection-bar > * { animation: r-content-in var(--dur-base) var(--ease-out) backwards; }
 .r-selection-bar > div { animation-delay: var(--stagger-step); }
 .r-selection-bar strong { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -478,7 +491,7 @@
 .r-tag-pick small { flex: none; color: var(--text-3); font-size: var(--font-xs); }
 .r-footer-summary { margin-right: auto; color: var(--text-3); font-size: var(--font-xs); }
 .r-success { color: var(--success); font-size: var(--font-sm); }
-.r-explanation { padding: 14px; border: 0; box-shadow: var(--elev-2); border-radius: var(--radius-m); background: var(--surface-2); font-size: var(--font-sm); line-height: 1.7; }
+.r-explanation { padding: 14px; border: 0; box-shadow: var(--button-shadow, var(--elev-2)); border-radius: var(--radius-m); background: var(--surface-2); font-size: var(--font-sm); line-height: 1.7; }
 .r-explanation ul { margin: 8px 0 0; padding-left: 18px; color: var(--text-2); }
 .r-filter-sections { display: grid; }
 .r-filter-section { display: grid; gap: 9px; min-width: 0; padding: 16px 0; border-bottom: 0; }
@@ -489,8 +502,9 @@
 .r-inline-fields > *, .r-numeric-row > * { flex: 1; min-width: 0; }
 .r-numeric-row input { max-width: 130px; }
 .r-filter-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.r-filter-choices { overflow: hidden; border: 0; box-shadow: var(--elev-2); border-radius: calc(var(--radius-s) + 4px); }
-.r-filter-choices > input { border: 0; border-bottom: 0; border-radius: 0; box-shadow: none; }
+.r-filter-choices { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-s); }
+.r-filter-choices > input { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.r-filter-choices:focus-within { border-color: var(--accent); }
 .r-filter-choices > div { max-height: 150px; padding: 4px; overflow-y: auto; }
 
 .r-flow-header { position: relative; z-index: 1; box-shadow: var(--edge-shadow); }

@@ -129,7 +129,7 @@
 /* The resolution always stays readable; a badge that does not fit wraps onto a hidden second line. */
 .r-card-meta > small > span:first-child { flex: none; }
 .r-card-badges { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; height: 18px; margin-left: auto; overflow: hidden; }
-.r-card-badges > span { flex: none; height: 18px; }
+.r-card-badges > span { flex: none; height: 18px; box-shadow: none; }
 
 /* ---- Table ---- */
 .r-table {
