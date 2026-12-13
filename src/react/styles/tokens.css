@@ -14,6 +14,8 @@
   --rail: #f7f8fa;
   --workspace-canvas: linear-gradient(180deg, #edf3fb 0%, #f8fafd 23%, #fdfdfe 52%, #f8f9fb 100%);
   --workspace-rail: rgb(48 73 113 / 5%);
+  --comparison-canvas: linear-gradient(180deg, #eff3f8, #fafafa 24vh, #fafafa);
+  --comparison-matte: #f4f4f4;
   --hover-wash: rgb(34 57 91 / 6%);
   --press-wash: rgb(34 57 91 / 10%);
   --selected-wash: rgb(31 111 209 / 11%);

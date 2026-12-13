@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowUpRight, Images, Layers } from "lucide-react";
+import { ArrowUpRight, Images, Layers, SlidersHorizontal } from "lucide-react";
 import type { RowRecord } from "../../../lib/api";
 import { compareFields, describeChange, orderedRows, startingConditions, type ChangeSummary, type CompareField } from "../../../lib/api/compare-conditions";
 import { modelVersionBadge } from "../../../lib/utils/model-version";
@@ -128,7 +128,7 @@ export function CompareSection({ section, scrollRef, reveal }: { section: Compar
           <h1>{title}{state.loaded && <span className="section-count">{grouped ? `${formatCount(state.total)} 组 · 共 ${formatCount(imageCount ?? 0)} 张` : `${formatCount(state.total)} 张`}</span>}</h1>
           {!custom && <p>{RELATION_COPY[section].description}</p>}
         </div>
-        {!custom && <Button size="sm" onClick={() => setCompareOptions(startingConditions(section))} title="以这个关系为起点，自己调整比较条件">自定义条件</Button>}
+        {!custom && <Button size="sm" onClick={() => setCompareOptions(startingConditions(section))} title="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>}
       </div>
       {custom && <CompareConditionsBar options={options} />}
     </header>
@@ -160,7 +160,7 @@ export function ModelSection({ scrollRef, reveal }: { scrollRef: RefObject<HTMLE
           <h1>相同提示词 · 不同模型{!modelsLoading && <span className="section-count">{formatCount(total)} 张</span>}</h1>
           <p>正向提示词一致，按作画模型分段，往下滚依次查看。</p>
         </div>
-        <Button size="sm" onClick={() => setCompareOptions(startingConditions("models"))} title="以这个关系为起点，自己调整比较条件">自定义条件</Button>
+        <Button size="sm" onClick={() => setCompareOptions(startingConditions("models"))} title="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>
       </div>
     </header>
     {models.truncated && <div className="truncate-note">仅比较最新 500 张同画风图片。其他模型的结果也可能在更早的图片中。</div>}

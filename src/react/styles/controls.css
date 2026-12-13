@@ -1,4 +1,4 @@
-:root:is([data-window="main"], [data-window="toolbox"]) {
+:root:is([data-window="main"], [data-window="toolbox"], [data-window="compare"], [data-window="multi"]) {
   --button-radius: var(--radius-s);
   --button-surface: transparent;
   --button-ink: var(--text-2);
