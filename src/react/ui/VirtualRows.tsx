@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { GalleryLayoutItem } from "./GalleryMotion";
 import { useReducedMotionPreference } from "./use-reduced-motion";
 import { usePressure } from "../../lib/images/memory-pressure";
@@ -7,9 +7,10 @@ import { usePressure } from "../../lib/images/memory-pressure";
 const noStickyRows: number[] = [];
 
 /** Shared windowing for shelves, section headers and image rows in SectionList. */
-export function VirtualRows({ count, itemKey, estimateSize, render, renderCells, layoutKey, stickyRows = noStickyRows }: {
+export function VirtualRows({ count, itemKey, estimateSize, render, renderCells, layoutKey, stickyRows = noStickyRows, virtualRef }: {
   count: number; itemKey: (index: number) => string; estimateSize: (index: number) => number;
-  render: (index: number) => ReactNode; layoutKey: number; stickyRows?: number[];
+  render: (index: number) => ReactNode; layoutKey: number | string; stickyRows?: number[];
+  virtualRef?: Ref<Virtualizer<HTMLElement, Element>>;
   renderCells?: (index: number) => { key: string; content: ReactNode; style: CSSProperties; className?: string }[] | undefined;
 }) {
   const reducedMotion = useReducedMotionPreference();
@@ -41,7 +42,7 @@ export function VirtualRows({ count, itemKey, estimateSize, render, renderCells,
     observer.observe(viewport); observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  useLayoutEffect(() => { virtual.measure(); }, [layoutKey, virtual]);
+  useImperativeHandle(virtualRef, () => virtual, [virtual]);
   return <div ref={ref} className="r-virtual-rows" style={{ height: virtual.getTotalSize(), position: "relative" }}>
     {virtual.getVirtualItems().flatMap(item => {
       const cells = renderCells?.(item.index);

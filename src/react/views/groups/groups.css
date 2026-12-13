@@ -41,30 +41,23 @@
 .r-section-header .r-menu-trigger .r-caret { display: none; }
 
 /* ---- Image grid inside a section or album ---- */
-.r-section-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, 120px);
-  align-content: start;
-  gap: 16px 12px;
-  padding: 16px var(--page-gutter) 20px;
-  border-bottom: 0;
-}
 /* Album grids must not fade in: the album transition snapshots them immediately. */
 .r-section-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 120px;
-  height: calc(127px + var(--font-xs) * 3);
+  width: 100%;
+  height: 100%;
   min-width: 0;
   content-visibility: auto;
-  contain-intrinsic-size: 120px calc(127px + var(--font-xs) * 3);
 }
 .r-section-card-main { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; }
 .r-section-thumb {
   position: relative;
-  width: 120px;
-  height: 120px;
+  width: 100%;
+  aspect-ratio: 1;
+  min-height: 0;
+  flex: none;
   border-radius: var(--radius-m);
   background: var(--surface-2);
 }
@@ -103,7 +96,6 @@
   white-space: nowrap;
 }
 .r-section-resolution { padding-top: 1px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.r-section-grid > :is(.r-group-status, .r-section-sentinel, .r-section-load) { grid-column: 1 / -1; }
 .r-section-sentinel { width: 100%; height: 1px; }
 .r-section-load { width: 100%; border-style: dashed; }
 
@@ -134,7 +126,6 @@
 .r-virtual-shelf .r-group-album { position: relative; }
 .r-virtual-sections { padding: 0 var(--page-gutter); }
 .r-virtual-sections .r-section-header { margin: 0 -8px; }
-.r-section-grid.r-virtual-image-row { padding: 8px 0; }
 .r-section-footer { padding: 0 0 20px; }
 .r-group-cover-error { display: grid; gap: 8px; padding: 8px; color: var(--danger); font-size: var(--font-sm); overflow-wrap: anywhere; }
 
@@ -142,7 +133,6 @@
 .r-group-detail-title { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; margin-left: -6px; }
 .r-group-detail-title h1 { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-group-detail-title .r-page-count { align-self: baseline; margin-top: 10px; }
-.r-group-album-detail > .r-section-list > .r-section-grid { padding: 8px var(--page-gutter) 24px; border-bottom: 0; }
 /*
  * The album transition names thumbnails inside freshly mounted cards; content-visibility:auto
  * would hide them from the snapshot, and toggling it during the transition crashes Chromium.
@@ -164,6 +154,5 @@
 .r-group-manage-row > .btn { flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .r-browse-section .r-section-grid { animation: none; }
   .r-section-thumb, .r-section-check, .r-section-header > button > svg { transition: none; }
 }

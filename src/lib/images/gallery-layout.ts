@@ -5,9 +5,14 @@ export const GALLERY_PADDING_TOP = 4;
 export const GALLERY_FOOTER_HEIGHT = 50; // 8px padding + 21px name + 1px gap + 20px metadata.
 
 /** Shared square-card geometry for the gallery and material library. */
+export function gridMetrics(contentWidth: number, minCardWidth: number, gap: number) {
+  const columns = Math.max(1, Math.floor((contentWidth + gap) / (minCardWidth + gap)));
+  const cardWidth = Math.max(1, Math.floor((contentWidth - gap * (columns - 1)) / columns));
+  return { columns, cardWidth };
+}
+
 export function galleryLayout(viewportWidth: number, minCardWidth: number, count: number) {
-  const columns = Math.max(1, Math.floor((viewportWidth - GALLERY_PADDING * 2 + GALLERY_GAP) / (minCardWidth + GALLERY_GAP)));
-  const cardWidth = Math.max(1, Math.floor((viewportWidth - GALLERY_PADDING * 2 - GALLERY_GAP * (columns - 1)) / columns));
+  const { columns, cardWidth } = gridMetrics(viewportWidth - GALLERY_PADDING * 2, minCardWidth, GALLERY_GAP);
   const imageHeight = cardWidth;
   const cellHeight = imageHeight + GALLERY_FOOTER_HEIGHT + GALLERY_GAP;
   const gridRows = Math.ceil(count / columns);

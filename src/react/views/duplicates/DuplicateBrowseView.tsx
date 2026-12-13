@@ -8,10 +8,9 @@ import { clearSelection } from "../../state/selection";
 import { runTask, useTasks } from "../../state/tasks";
 import { Button, Input, Menu, Modal, Segmented, Select, type MenuItem } from "../../ui/controls";
 import { FilterLayout, ImageFilterToggle } from "../CanvasHeader";
-import { SectionBrowseList, SectionList, SectionMembersGrid, type BrowseSection } from "../groups/SectionParts";
+import { SectionBrowseList, SectionList, SectionMembersGrid, SectionToolbar, type BrowseSection } from "../groups/SectionParts";
 import { DuplicateAlbumShelf } from "./DuplicateAlbumShelf";
 import { useAlbumTransition } from "../../ui/use-album-transition";
-import { ImageSortMenu } from "../../ui/ImageSortMenu";
 import "../groups/groups.css";
 
 export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: boolean; onFilters: () => void }) {
@@ -60,7 +59,7 @@ export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: b
       <header className="r-page-head"><h1 className="r-page-title">重复项<span className="r-page-count" aria-label={`${state.clusters.length.toLocaleString()} 组重复项`}>{state.clusters.length.toLocaleString()}</span></h1><div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} /></div></header>
       <div className="r-page-toolbar"><Select pill label="重复项依据" value={state.mode} onChange={mode => { clearActive(); setDuplicateMode(mode); }} options={[["artists", "按画师串"], ["positivePrompt", "按正向提示词"], ["vibes", "按 VIBE 引用"]]} /><Select pill label="重复项顺序" value={state.sortByCount ? "count" : "name"} onChange={value => useDuplicates.setState({ sortByCount: value === "count" })} options={[["count", "按图片数排序"], ["name", "按名称排序"]]} /><span className="r-toolbar-spacer" /><Segmented label="重复项布局" value={shelf ? "shelf" : "list"} onChange={value => setLayout(value)} options={[{ value: "shelf", label: "书架", icon: <LayoutGrid size={14} /> }, { value: "list", label: "列表", icon: <List size={14} /> }]} /></div>
     </>}
-    {(albumOpen || !shelf) && <div className="r-page-toolbar"><span>组内图片排序</span><ImageSortMenu value={state.memberSort} onChange={sort => { clearActive(); setDuplicateMemberSort(sort); }} /></div>}
+    {(albumOpen || !shelf) && <SectionToolbar sort={state.memberSort} onSort={sort => { clearActive(); setDuplicateMemberSort(sort); }} />}
     <FilterLayout>
     {state.loading && <p className="r-group-status" role="status">正在加载重复项…</p>}
     {state.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{state.error}</p><Button onClick={() => void loadClusters()}>重试</Button></div>}

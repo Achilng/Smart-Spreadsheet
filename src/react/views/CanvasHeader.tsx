@@ -118,18 +118,21 @@ export function ImageFilterToggle({ filtersOpen, onFilters }: FilterToggleProps)
   </Button>;
 }
 
+export function CanvasSizeControl({ isTable = false }: { isTable?: boolean }) {
+  const size = useWorkspace(state => isTable ? state.tableRowHeight : state.galleryCardSize);
+  const setSize = useWorkspace(state => state.setSize);
+  return <div className="r-size-control"><Grid2X2 size={11} aria-hidden="true" /><Slider aria-label={isTable ? "行高" : "卡片大小"} value={[size]} min={isTable ? 40 : 120} max={isTable ? 128 : 400} step={1} onValueChange={values => setSize(values[0])} /><Grid2X2 size={15} aria-hidden="true" /></div>;
+}
+
 export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const view = useWorkspace(state => state.viewMode);
-  const cardSize = useWorkspace(state => state.galleryCardSize);
-  const rowHeight = useWorkspace(state => state.tableRowHeight);
-  const setSize = useWorkspace(state => state.setSize);
   const query = useRows(state => state.query);
   const total = useRows(state => state.total);
   const { frame, header } = useCanvasHeaderMotion(view);
   const isTable = view === "table";
   if (view !== "gallery" && !isTable) return null;
   return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张符合条件</span></h1><div className="r-page-actions">
-    <div className="r-size-control"><Grid2X2 size={11} aria-hidden="true" /><Slider aria-label={isTable ? "行高" : "卡片大小"} value={[isTable ? rowHeight : cardSize]} min={isTable ? 40 : 120} max={isTable ? 128 : 400} step={1} onValueChange={values => setSize(values[0])} /><Grid2X2 size={15} aria-hidden="true" /></div>
+    <CanvasSizeControl isTable={isTable} />
     <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
     <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
   </div></header></div>;

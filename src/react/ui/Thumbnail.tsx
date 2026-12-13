@@ -11,7 +11,7 @@ export const Thumbnail = memo(function Thumbnail({ rowId, detail = false, enhanc
   const [readyId, setReadyId] = useState<number | undefined>(() => enhanced && rowId !== undefined && galleryPreviews.cached(rowId) ? rowId : undefined);
   useEffect(() => {
     if (!autoPreview || rowId === undefined || !root.current) return;
-    const scrollRoot = root.current.closest(".r-gallery");
+    const scrollRoot = root.current.closest(".r-gallery, .r-section-list");
     let visible = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settled = () => {

@@ -1,15 +1,18 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Virtualizer } from "@tanstack/react-virtual";
 import { OriginalMissingBadge } from "../../ui/OriginalMissingBadge";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, ImageOff, MoreHorizontal } from "lucide-react";
-import type { RowRecord } from "../../../lib/api";
+import type { RowRecord, SortMode } from "../../../lib/api";
+import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { modelVersionBadge } from "../../../lib/utils/model-version";
 import { rowFileName, rowResolution } from "../../../lib/utils/row-display";
 import { vibeStatuses } from "../../../lib/images/vibe-statuses";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
 import { useRows } from "../../state/library";
+import { useWorkspace } from "../../state/workspace";
 import { isSelected, selectedCount, toggleOrderedRow, useSelection } from "../../state/selection";
 import type { SectionMembers } from "../../state/groups";
 import { beginFileDrag } from "../../state/file-drag";
@@ -18,6 +21,15 @@ import { Thumbnail } from "../../ui/Thumbnail";
 import { RowContextMenu } from "../../ui/RowContextMenu";
 import { useNavigation } from "../../state/navigation";
 import { VirtualRows } from "../../ui/VirtualRows";
+import { ImageSortMenu } from "../../ui/ImageSortMenu";
+import { CanvasSizeControl } from "../CanvasHeader";
+
+export function SectionToolbar({ sort, onSort }: { sort: SortMode; onSort: (sort: SortMode) => void }) {
+  return <div className="r-page-toolbar">
+    <span>组内图片排序</span><ImageSortMenu value={sort} onChange={onSort} />
+    <span className="r-toolbar-spacer" /><CanvasSizeControl />
+  </div>;
+}
 
 export function SectionHeader({ label, count, expanded, onToggle, items, suffix }: { label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
   const content = <div className="r-section-header"><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button>{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={items} />}</div>;
@@ -49,10 +61,41 @@ export interface BrowseSection {
 }
 type BrowseBlock = { section: BrowseSection; kind: "header" | "images" | "footer"; start: number };
 
+function useSectionAnchor(blocks: BrowseBlock[], columns: number, rowHeight: number) {
+  const virtualRef = useRef<Virtualizer<HTMLElement, Element>>(null);
+  const anchor = useRef<{ key: string; kind: BrowseBlock["kind"]; start: number; offset: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const virtual = virtualRef.current, viewport = virtual?.scrollElement;
+    if (!virtual || !viewport) return;
+    const capture = () => {
+      const top = viewport.scrollTop;
+      if (anchor.current && Math.abs(anchor.current.top - top) <= 1) return;
+      const item = virtual.getVirtualItemForOffset(top);
+      const block = item && blocks[item.index];
+      anchor.current = item && block ? { key: block.section.key, kind: block.kind, start: block.start, offset: top - item.start, top } : null;
+    };
+    viewport.addEventListener("scroll", capture);
+    return () => viewport.removeEventListener("scroll", capture);
+  }, [blocks]);
+  useLayoutEffect(() => {
+    const virtual = virtualRef.current, viewport = virtual?.scrollElement, saved = anchor.current;
+    if (!virtual || !viewport || !saved) return;
+    const start = saved.start - saved.start % columns;
+    const index = blocks.findIndex(block => block.section.key === saved.key && block.kind === saved.kind && block.start === start);
+    if (index < 0) { anchor.current = null; return; }
+    const item = virtual.measurementsCache[index];
+    if (!item) return;
+    virtual.scrollToOffset(item.start + Math.min(saved.offset, item.size - 1));
+    saved.top = viewport.scrollTop;
+  }, [columns, rowHeight]);
+  return virtualRef;
+}
+
 /** Flatten sections before windowing so an expanded album never mounts all its images. */
 export function SectionBrowseList({ sections, scope, order }: { sections: BrowseSection[]; scope: "groups" | "duplicates"; order: number[] }) {
-  const { ref, columns: measured } = useGridColumns(120, 12);
-  const columns = measured || 1;
+  const cardSize = useWorkspace(state => state.galleryCardSize);
+  const { ref, columns, cardWidth } = useGridColumns(cardSize, GALLERY_GAP);
+  const rowHeight = cardWidth + GALLERY_FOOTER_HEIGHT + GALLERY_GAP;
   const blocks = useMemo(() => {
     const result: BrowseBlock[] = [];
     for (const section of sections) {
@@ -64,10 +107,16 @@ export function SectionBrowseList({ sections, scope, order }: { sections: Browse
     return result;
   }, [sections, columns]);
   const stickyRows = useMemo(() => blocks.flatMap((block, index) => block.kind === "header" ? [index] : []), [blocks]);
+  const virtualRef = useSectionAnchor(blocks, columns, rowHeight);
   return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片">
-    <VirtualRows count={blocks.length} layoutKey={columns} stickyRows={stickyRows} itemKey={index => {
+    <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} itemKey={index => {
       const block = blocks[index]; return `${block.section.key}:${block.kind}:${block.start}`;
-    }} estimateSize={index => blocks[index].kind === "images" ? 179 : blocks[index].kind === "header" ? 48 : 60} render={index => {
+    }} estimateSize={index => {
+      const { kind, section } = blocks[index];
+      if (kind === "images") return rowHeight;
+      if (kind === "header") return 48;
+      return section.data?.rows.length && section.data.rows.length >= section.data.totalCount ? 20 : 60;
+    }} render={index => {
       const { section, kind } = blocks[index];
       if (kind === "header") return <SectionHeader label={section.label!} count={section.count} suffix={section.suffix} expanded={section.expanded} onToggle={section.onToggle!} items={section.items} />;
       if (kind === "footer") return <MembersFooter data={section.data} onLoad={section.onLoad} />;
@@ -76,7 +125,7 @@ export function SectionBrowseList({ sections, scope, order }: { sections: Browse
       const { section, kind, start } = blocks[index];
       if (kind !== "images") return undefined;
       return section.data!.rows.slice(start, start + columns).map((row, column) => ({
-        key: `${section.key}:${row.id}`, style: { left: column * 132, width: 120, paddingTop: 8 },
+        key: `${section.key}:${row.id}`, style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
         content: <GroupSectionCard row={row} order={order} scope={scope} />,
       }));
     }} />
@@ -112,7 +161,7 @@ export const GroupSectionCard = memo(function GroupSectionCard({ row, order, sco
       if (event.ctrlKey || event.metaKey || event.shiftKey) toggleOrderedRow(row.id, order, scope, event.shiftKey);
       else useRows.setState({ activeRow: row });
     }}>
-      <div className="r-section-thumb">{hasImage ? <Thumbnail rowId={row.id} alt={label} /> : <span className="r-section-no-image"><ImageOff size={22} /><small>无图片</small></span>}{(badge || Boolean(vibeRefs) || row.originalMissing) && <span className="r-section-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge r-section-model ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeRefs) && <span className="vibe-badge">VIBE ×{vibeRefs}</span>}</span>}</div>
+      <div className="r-section-thumb">{hasImage ? <Thumbnail enhanced rowId={row.id} alt={label} /> : <span className="r-section-no-image"><ImageOff size={22} /><small>无图片</small></span>}{(badge || Boolean(vibeRefs) || row.originalMissing) && <span className="r-section-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge r-section-model ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeRefs) && <span className="vibe-badge">VIBE ×{vibeRefs}</span>}</span>}</div>
       <span className="r-section-label">{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}{label}</span>{resolution && <span className="r-section-resolution">{resolution}</span>}
     </button>
   </div></RowContextMenu>;
