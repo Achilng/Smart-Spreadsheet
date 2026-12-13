@@ -14,6 +14,7 @@ async function start(): Promise<void> {
   import.meta.hot?.dispose(stopMonitoring);
   const { ArtistHighlightEvents } = await import("./ui/ArtistText");
   const App = windowType === "compare" ? (await import("./views/compare/CompareWindow")).CompareWindow
+    : windowType === "multi" ? (await import("./views/multi/MultiWindow")).MultiWindow
     : windowType === "toolbox" ? (await import("./views/tools/ToolboxWindow")).ToolboxWindow
     : windowType === "agent" ? (await import("./views/agent/AgentWindow")).AgentWindow
     : (await import("./App")).App;

@@ -17,6 +17,10 @@
 }
 .r-topbar-start { display: flex; align-items: center; gap: 14px; min-width: 0; height: 100%; }
 .r-topbar-end { display: flex; justify-content: flex-end; align-self: stretch; min-width: 0; }
+.r-topbar-end .r-open-multi { align-self: center; flex: none; margin-right: 10px; }
+@media (max-width: 1060px) {
+  .r-topbar:has(.r-open-multi) { grid-template-columns: max-content minmax(140px, 1fr) auto; }
+}
 .r-brand { display: flex; align-items: baseline; gap: 8px; flex: none; font-size: var(--font-md); font-weight: 600; white-space: nowrap; }
 .r-brand small { color: var(--text-3); font-size: var(--font-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .r-history { display: flex; flex: none; gap: 2px; }

@@ -178,7 +178,7 @@ export function installIpcMock(): void {
   const windowLabel = params.get("window") ?? "main";
   const albumScroll = params.has("albumScroll");
   const largeSections = params.has("largeSections");
-  const libraryRows = Array.from({ length: largeSections ? 70_000 : albumScroll ? 12_000 : params.has("large") ? 70_000 : 64 }, (_, index) => rowDto({
+  const libraryRows = Array.from({ length: windowLabel === "multi" && params.has("large") ? 103_256 : largeSections ? 70_000 : albumScroll ? 12_000 : params.has("large") ? 70_000 : 64 }, (_, index) => rowDto({
     id: index + 1,
     imagePath: `D:\\mock\\${index % 7 === 0 ? "清晨的山谷与远处的群山_长文件名显示检查_" : "风景_"}${String(index + 1).padStart(3, "0")}.png`,
     artists: largeSections ? `artist:album-${String(Math.floor(index / 2) + 1).padStart(5, "0")}` : albumScroll ? `artist:album-${String(Math.floor(index / 300) + 1).padStart(2, "0")}` : index % 2 === 0 ? "artist:alpha" : "artist:beta",
@@ -189,6 +189,13 @@ export function installIpcMock(): void {
     tags: index % 4 === 0 ? ["收藏", "风景", "柔和光线"] : index % 3 === 0 ? [] : ["风景"],
     vibeReferenceCount: index % 4 === 0 ? 2 : 0,
   }));
+  if (windowLabel === "multi") libraryRows.forEach((row, index) => {
+    row.generationSampler = ["k_euler", "k_euler_ancestral", "k_dpmpp_2m", "ddim"][Math.floor(index / 2) % 4];
+    row.generationScale = String(4 + Math.floor(index / 8) % 5);
+    row.generationCfgRescale = String(Math.floor(index / 40) % 2 * .2);
+    if (params.has("large")) row.characterPrompt = `blue, subject ${Math.floor(index / 40)}`;
+    if (index % 7 === 0) row.negativePrompt = "worst quality, blurry";
+  });
   function compareSampleRow(requested: number) {
     const sample: MockRow = requested === 2
       ? { id: requested, positivePrompt: null, generationModel: null }
@@ -507,6 +514,19 @@ export function installIpcMock(): void {
         }
       }
       switch (command) {
+        case "multi_snapshot": {
+          const texts = new Map<string, number>();
+          const key = (word: string | null) => {
+            if (word === null) return -1;
+            if (!texts.has(word)) texts.set(word, texts.size);
+            return texts.get(word);
+          };
+          const rows = libraryRows.map(row => [row.id, key(row.positivePrompt), key(row.characterPrompt), key(row.negativePrompt),
+            key(row.artists), key(row.generationSampler), Number(row.generationScale), Number(row.generationCfgRescale), key(row.artists)]);
+          return { rows, texts: [...texts.keys()], presets: negativePresets };
+        }
+        case "multi_cancel": return null;
+        case "open_multi_window": return window.open("?mock=1&window=multi") && null;
         case "agent_state": return { libraryId: "mock", conversations: [], running: [], preferences: { channelId: "", model: "", effort: "medium", channelModels: {} }, channels: [] };
         case "agent_messages": case "agent_operations": case "agent_models": return [];
         case "agent_change_page": return { total: 0, changes: [] };
@@ -973,9 +993,13 @@ export function installIpcMock(): void {
           window.__mockEmit?.(String(payload.event), structuredClone(payload.payload));
           return null;
         // Cross-window/native window chrome have no host window in browser QA.
+        case "plugin:event|emit_to":
+          if (payload.event === "multi://request-source") window.__mockEmit?.("multi://source", {
+            requestId: payload.payload, selected: false, selection: { kind: "explicit", rowIds: [] },
+          });
+          return null;
         case "open_toolbox_window":
         case "plugin:resources|close":
-        case "plugin:event|emit_to":
         case "plugin:window|minimize":
         case "plugin:window|maximize":
         case "plugin:window|unmaximize":

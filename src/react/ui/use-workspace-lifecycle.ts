@@ -3,6 +3,7 @@ import { snapshotQueryFilters } from "../../lib/utils/library-query";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getAppSnapshot } from "../../lib/api";
 import type { MainStateChange } from "../../lib/windows/library-events";
+import type { MultiSource } from "../../lib/windows/multi";
 import { installCloseGuards, registerCloseGuard } from "../../lib/stores/close-guard";
 import { installNavigation, navigateHistory } from "../state/navigation";
 import { clearHistory, undoLastAction, redoLastAction } from "../state/history";
@@ -22,11 +23,33 @@ import { listenDragDrop } from "../state/drop-import";
 import { cancelPendingFileDrag } from "../state/file-drag";
 import { requestDelete } from "../state/row-actions";
 import { revealRow } from "../state/reveal-row";
-import { syncGroups } from "../state/groups";
+import { syncGroups, useGroups } from "../state/groups";
 import { syncDuplicates } from "../state/duplicates";
 import { installAgentBridge } from "./agent-bridge";
 import { takeComboExportRequest } from "../state/combo-export-request";
 
+
+function groupScope() {
+  const groups = useGroups.getState();
+  return groups.layout === "shelf" ? groups.expanded[0] : undefined;
+}
+
+function multiSource(): MultiSource {
+  if (selectedCount(useSelection.getState())) return { selected: true, selection: selectionDto() };
+  const filters = snapshotQueryFilters(useRows.getState().query);
+  const view = useWorkspace.getState().viewMode;
+  const group = view === "group" ? groupScope() : undefined;
+  let label: string | undefined;
+  if (group !== undefined) {
+    filters.filters.push(group === "ungrouped" ? { type: "group", operator: "isEmpty", groupId: null } : { type: "group", operator: "is", groupId: Number(group) });
+    label = "当前分组里筛选出的图片";
+  } else if (view === "group" && useGroups.getState().search) {
+    label = "主窗口筛选结果（不按分组名称缩小范围）";
+  } else if (view === "duplicates") {
+    label = "主窗口筛选结果（不限于重复图片）";
+  }
+  return { selected: false, selection: { kind: "filtered", ...filters, excludedRowIds: [] }, label };
+}
 
 export function useWorkspaceLifecycle(): void {
   useEffect(() => {
@@ -37,8 +60,26 @@ export function useWorkspaceLifecycle(): void {
     const stopNavigation = installNavigation();
     const stopGuard = registerCloseGuard(() => [useTasks.getState().busy ? `${useTasks.getState().label}正在进行中` : "", useMaintenance.getState().label ? "历史资料索引尚未完成，下次启动可继续" : "", hasFieldDrafts() ? "有未保存的图片编辑草稿" : ""].filter(Boolean).join("；") || null);
     const shareSelection = () => { void emitTo("toolbox", "main://selection-changed", { selection: selectionDto(), count: selectedCount(useSelection.getState()), filteredSelection: { kind: "filtered", ...snapshotQueryFilters(useRows.getState().query), excludedRowIds: [] } }).catch(() => {}); };
-    cleanups.push(useSelection.subscribe((next, previous) => { if (next.version !== previous.version) shareSelection(); }));
-    cleanups.push(useRows.subscribe((next, previous) => { if (next.query !== previous.query) shareSelection(); }));
+    const multiChanged = () => { void emitTo("multi", "multi://changed").catch(() => {}); };
+    cleanups.push(useSelection.subscribe((next, previous) => {
+      if (next.version !== previous.version) {
+        shareSelection();
+        if (selectedCount(next) || selectedCount(previous)) multiChanged();
+      }
+    }));
+    cleanups.push(useRows.subscribe((next, previous) => {
+      if (next.query !== previous.query) {
+        shareSelection();
+        if (next.query.sort === previous.query.sort) multiChanged();
+      }
+    }));
+    cleanups.push(useGroups.subscribe((next, previous) => {
+      if (useWorkspace.getState().viewMode !== "group" || selectedCount(useSelection.getState())) return;
+      if ((previous.layout === "shelf" ? previous.expanded[0] : undefined) !== groupScope() || next.search !== previous.search) multiChanged();
+    }));
+    retain(listen<string>("multi://request-source", ({ payload: requestId }) => {
+      if (!disposed) void emitTo("multi", "multi://source", { requestId, ...multiSource() }).catch(() => {});
+    }));
     retain(listen("toolbox://request-selection", shareSelection));
     retain(listen("toolbox://request-combo-source", () => { void emitTo("toolbox", "main://combo-source", takeComboExportRequest()).catch(() => {}); }));
     retain(listen<{ rowId: number }>("toolbox://open-row", event => { void revealRow(event.payload.rowId).catch(error => notify(`无法定位图片：${errorText(error)}`, "error")); }));

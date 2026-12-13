@@ -2,6 +2,7 @@ import { useState, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
 import { selectedRowIds, type RowRecord, type RowSelection } from "../../lib/api";
 import { openCompareWindow } from "../../lib/windows/compare";
+import { openMultiWindow } from "../../lib/windows/multi";
 import { errorText, formatCount } from "../../lib/utils/format";
 import { copyRowFilePath, copyRowPrompt, exportOriginalImage, filterByArtists, requestDelete, requestGroupAssign, requestPromptEdit, requestTagEdit, selectSameArtists, showRowInExplorer } from "../state/row-actions";
 import { isSelected, selectedCount, selectionDto, setExplicitSelection, useSelection } from "../state/selection";
@@ -15,14 +16,20 @@ export function RowContextMenu({ row, children }: { row: RowRecord; children: Re
   const busy = useTasks(state => state.busy);
   const [target, setTarget] = useState<{ selection: RowSelection; count: number }>({ selection: { kind: "explicit", rowIds: [row.id] }, count: 1 });
   const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
-  const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={onSelect}>{label}</ContextMenu.Item>;
+  const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={() => {
+    if (selectedCount(useSelection.getState()) > 0 && !isSelected(row.id)) setExplicitSelection([row.id]);
+    onSelect();
+  }}>{label}</ContextMenu.Item>;
   return <ContextMenu.Root onOpenChange={open => {
     if (!open) return;
-    if (selectedCount(useSelection.getState()) > 0 && !isSelected(row.id)) setExplicitSelection([row.id]);
     const count = selectedCount(useSelection.getState());
+    if (!count || !isSelected(row.id)) {
+      setTarget({ selection: { kind: "explicit", rowIds: [row.id] }, count: 1 });
+      return;
+    }
     const selection = selectionDto();
     if (count === 2 && selection.kind === "explicit") selection.rowIds = [...useSelection.getState().ids];
-    setTarget(count > 0 ? { selection, count } : { selection: { kind: "explicit", rowIds: [row.id] }, count: 1 });
+    setTarget({ selection, count });
   }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger><ContextMenu.Portal>
     <ContextMenu.Content className="r-menu" collisionPadding={8}>
       {action("复制 Prompt", () => void copyRowPrompt(row), !row.positivePrompt?.trim())}
@@ -39,6 +46,9 @@ export function RowContextMenu({ row, children }: { row: RowRecord; children: Re
           } else await openCompareWindow(row.id);
         } catch (error) { notify(`打开对比窗口失败：${errorText(error)}`, "error"); }
       })}
+      <ContextMenu.Item className="r-menu-item" onSelect={() => void openMultiWindow().catch(error => notify(`无法打开多维对比：${errorText(error)}`, "error"))}>
+        {selectedCount(useSelection.getState()) ? "用选中的图做多维对比" : "用筛选出的全部图片做多维对比"}
+      </ContextMenu.Item>
       {action("只看当前画师串", () => filterByArtists(row.artists ?? ""), !row.artists?.trim())}
       {action("选中相同画师串", () => void selectSameArtists(row.artists ?? ""), !row.artists?.trim())}
       {action(row.artistRepresentative ? "取消画师串代表图" : "设为画师串代表图", () => void markArtistRepresentative(row, !row.artistRepresentative), busy || !row.artists?.trim())}

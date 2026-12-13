@@ -52,6 +52,7 @@ export interface Display {
   open: (ids: number[], index: number) => void;
 }
 export interface GridProps extends Display {
+  stackRevision: number;
   setSize: (value: number) => void;
   matrix: Matrix;
   size: number;

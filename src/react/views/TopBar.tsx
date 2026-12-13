@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Grid2X2 } from "lucide-react";
 import { useWorkspace } from "../state/workspace";
 import { setQuery, useLibrary, useRows } from "../state/library";
-import { formatCount } from "../../lib/utils/format";
+import { errorText, formatCount } from "../../lib/utils/format";
+import { openMultiWindow } from "../../lib/windows/multi";
 import { Button, Hint, SearchField } from "../ui/controls";
 import { WindowControls } from "../ui/WindowControls";
 import { navigateHistory, useNavigation } from "../state/navigation";
-import { useSelection } from "../state/selection";
+import { selectedCount, useSelection } from "../state/selection";
+import { notify } from "../state/notices";
 import { setMaterialSearch, useMaterials } from "../state/materials";
 import { listenLlmProgress, useLlmProgress } from "../state/llm";
 
@@ -19,7 +21,7 @@ export function TopBar() {
   }, []);
   const view = useWorkspace(state => state.viewMode);
   const total = useLibrary(state => state.snapshot?.library?.rowCount ?? 0);
-  useSelection();
+  const selected = useSelection(selectedCount);
   const rowSearch = useRows(state => state.query.search);
   const materialSearch = useMaterials(state => state.search);
   const materialMode = view === "materials";
@@ -59,6 +61,10 @@ export function TopBar() {
       onClear={() => { setInput(""); commit(""); }} />}
     <div className="r-topbar-end" data-tauri-drag-region>{llm && (llm.running || llm.message) && <span className="r-llm-status" role="status" title={llm.message || `正在进行 ${llm.inFlight} 个请求；详细任务在工具箱 → LLM提取`}>
       {llm.running ? `画风提取 ${llm.done} / ${llm.total}${llm.failed ? ` · 失败 ${llm.failed}` : ""}` : "LLM提取需要处理"}
-    </span>}<WindowControls /></div>
+    </span>}
+      {!materialMode && view !== "promptDocs" && <Hint text={selected ? `用勾选的 ${formatCount(selected)} 张图做多维对比` : "没有勾选图片，将用当前筛选出的全部图片做多维对比"}>
+        <Button className="r-open-multi" onClick={() => void openMultiWindow().catch(error => notify(`无法打开多维对比：${errorText(error)}`, "error"))}><Grid2X2 size={15} />多维对比</Button>
+      </Hint>}
+      <WindowControls /></div>
   </header>;
 }
