@@ -1,7 +1,7 @@
 import { ConfirmationDialog } from "../../ui/ConfirmationDialog";
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { Tooltip } from "radix-ui";
-import { Braces, CircleArrowUp, Combine, Database, FileOutput, ListFilter, Redo2, Search, ScanSearch, Settings2, Shuffle, Sparkles, Toolbox, Undo2, Workflow, type LucideIcon } from "lucide-react";
+import { Braces, CircleArrowUp, Combine, Database, FileOutput, ListFilter, Redo2, Search, ScanSearch, Settings2, Shuffle, Undo2, Workflow, type LucideIcon } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { installCloseGuards, registerCloseGuard } from "../../../lib/stores/close-guard";
@@ -32,7 +32,7 @@ const ComboExportTool = lazy(() => import("./ComboExportTool"));
 type ToolId = "automationRules" | "quickEdit" | "styleExtraction" | "artistPrefix" | "artist" | "imageSearch" | "imageExport" | "comboExport" | "jsonDedupe" | "maintenance" | "data" | "update";
 interface Tool { id: ToolId; label: string; description: string; group: string; requiresLibrary: boolean; icon: LucideIcon; component: ComponentType<{ active: boolean; settingsRequest?: number; updateRequest?: number; comboRequest?: number }>; fullBleed?: boolean }
 const tools: Tool[] = [
-  { id: "styleExtraction", label: "LLM提取", description: "本机后台提取画风，管理渠道、任务与自动提取", group: "常用工具", requiresLibrary: false, icon: Sparkles, component: StyleExtractionTool },
+  { id: "styleExtraction", label: "LLM提取", description: "本机后台提取画风，管理渠道、任务与自动提取", group: "常用工具", requiresLibrary: false, icon: Braces, component: StyleExtractionTool },
   { id: "automationRules", label: "自动规则", description: "编写导入后自动检查与整理规则", group: "常用工具", requiresLibrary: false, icon: Workflow, component: AutomationRulesTool, fullBleed: true },
   { id: "quickEdit", label: "快速整理", description: "按提示词组合批量打 Tag 或分组", group: "常用工具", requiresLibrary: true, icon: ListFilter, component: QuickEditTool },
   { id: "artistPrefix", label: "画师前缀修正", description: "根据库内已有 artist: 标注修正裸画师 Tag", group: "常用工具", requiresLibrary: true, icon: ScanSearch, component: ArtistPrefixTool },
@@ -84,7 +84,7 @@ export function ToolboxWindow() {
   return <Tooltip.Provider delayDuration={350}>
     <div className="rt-window">
       <header className="rt-titlebar" data-tauri-drag-region>
-        <div className="rt-brand" data-tauri-drag-region><Toolbox size={20} />工具箱</div>
+        <div className="rt-brand" data-tauri-drag-region>工具箱 <small data-tauri-drag-region>智能表格</small></div>
         <div className="rt-title-actions">
           <Button variant="ghost" disabled={!history.undoCount || history.busy || tasks.busy} title={history.undoLabel ? `撤回：${history.undoLabel}（Ctrl+Z）` : "没有可撤回的操作"} onClick={() => void undoLastAction()}><Undo2 size={15} />撤回</Button>
           <Button variant="ghost" disabled={!history.redoCount || history.busy || tasks.busy} title={history.redoLabel ? `重做：${history.redoLabel}（Ctrl+Y）` : "没有可重做的操作"} onClick={() => void redoLastAction()}><Redo2 size={15} />重做</Button>
@@ -101,7 +101,7 @@ export function ToolboxWindow() {
                 disabled={tool.requiresLibrary && !hasLibrary}
                 title={tool.requiresLibrary && !hasLibrary ? "需要先在主窗口导入资料库" : tool.description}
                 onClick={() => setActive(tool.id)}>
-                <tool.icon />{tool.label}
+                <tool.icon size={17} strokeWidth={1.7} />{tool.label}
               </button>)}
             </section>)}
           </nav>

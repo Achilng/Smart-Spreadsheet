@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { cjk } from "@streamdown/cjk";
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Eraser, FileText, FolderSearch, History, Images, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Paperclip, SquareMousePointer, Sparkles, SquarePen, Tags, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Eraser, FileText, FolderSearch, History, Images, MoreHorizontal, PanelLeft, Paperclip, SquareMousePointer, Sparkles, SquarePen, Tags, X } from "lucide-react";
 import { attachmentAccept, DraftAttachment, encodeAttachment, SentImage, sentAttachments, validateFiles, type SentAttachment } from "./AgentAttachments";
 import { Streamdown, defaultRemarkPlugins, type StreamdownProps } from "streamdown";
 import { GalleryLink, isGalleryLink, remarkGalleryImages } from "./AgentGalleryLinks";
@@ -508,7 +508,7 @@ export function AgentWindow() {
       <aside className="chat-side" aria-label="历史对话" inert={collapsed}>
         <div className="chat-side-head" data-tauri-drag-region>
           <button type="button" className="chat-new-btn" onClick={newChat}><SquarePen className="icon" /><span>新对话</span></button>
-          <button type="button" className="icon-btn" title="收起侧栏" aria-label="收起侧栏" onClick={toggleSidebar}><PanelLeftClose className="icon" /></button>
+          <button type="button" className="icon-btn" title="收起侧栏" aria-label="收起侧栏" onClick={toggleSidebar}><PanelLeft className="icon" /></button>
         </div>
         <div className="chat-side-nav">
           <button type="button" className={`chat-item${page === "operations" ? " active" : ""}`} onClick={() => { setPage("operations"); void reloadOperations(); }}><History className="icon" /><span className="chat-item-title">操作记录</span></button>
@@ -537,7 +537,7 @@ export function AgentWindow() {
         {dragging && <div className="ag-drop-target"><Paperclip className="icon" />松开以添加附件</div>}
         <header className="chat-head" data-tauri-drag-region>
           {collapsed && <>
-            <button type="button" className="icon-btn" title="展开侧栏" aria-label="展开侧栏" onClick={toggleSidebar}><PanelLeftOpen className="icon" /></button>
+            <button type="button" className="icon-btn" title="展开侧栏" aria-label="展开侧栏" onClick={toggleSidebar}><PanelLeft className="icon" /></button>
             <button type="button" className="icon-btn" title="新对话" aria-label="新对话" onClick={newChat}><SquarePen className="icon" /></button>
           </>}
           <h1 className="chat-title" data-tauri-drag-region>{title}</h1>
@@ -552,7 +552,7 @@ export function AgentWindow() {
             : <>
               {current && loaded !== current ? <div className="chat-scroll-box" /> : <ChatScroll key={current ?? "new"}>
                 {!current && <div className="chat-hero">
-                  <span className="chat-hero-mark" aria-hidden="true"><Sparkles className="icon" /></span>
+                  <span className="chat-hero-mark" aria-hidden="true"><Sparkles className="icon lg" /></span>
                   <h2>想怎么整理图片？</h2>
                 </div>}
                 {blocks.map(renderBlock)}

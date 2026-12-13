@@ -1,6 +1,5 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { LucideProvider } from "lucide-react";
 import "./styles.css";
 
 // Initialize IPC before importing window-aware modules. No mock reaches a production build.
@@ -22,7 +21,7 @@ async function start(): Promise<void> {
     : (await import("./App")).App;
   const root = document.getElementById("app");
   if (!root) throw new Error("Missing #app root element");
-  createRoot(root).render(<StrictMode><LucideProvider size={16} strokeWidth={1.8}><ArtistHighlightEvents /><App /></LucideProvider></StrictMode>);
+  createRoot(root).render(<StrictMode><ArtistHighlightEvents /><App /></StrictMode>);
 }
 
 void start();

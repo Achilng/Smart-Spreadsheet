@@ -69,6 +69,7 @@
   border-color: rgb(255 255 255 / 90%);
   border-radius: 6px;
   background: rgb(255 255 255 / 85%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
   opacity: 0;
   transform: scale(.85);
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-base) var(--ease-emphasized), background var(--dur-fast) var(--ease-out);
@@ -89,6 +90,7 @@
   border: none;
   border-radius: 50%;
   background: rgb(255 255 255 / 92%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 16%);
   color: var(--text-3);
   cursor: pointer;
   opacity: 0;
@@ -108,11 +110,12 @@
 .r-card-tags > span {
   display: block;
   max-width: 45%;
-  padding: 1px 7px;
+  padding: 1px 8px;
   overflow: hidden;
-  border-radius: 5px;
-  font-size: 12px;
-  font-weight: 500;
+  border-radius: var(--radius-full);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+  font-size: var(--font-xs);
+  font-weight: 600;
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -120,14 +123,13 @@
 .r-card-tags .r-tag-more { flex: none; background: var(--on-image); color: var(--text-2); }
 
 .r-card-meta { min-width: 0; padding: 8px 2px 0; }
-.r-card-meta > div { overflow: hidden; color: var(--text-2); font-size: var(--font-sm); line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
-.r-card-number { margin-right: 3px; color: var(--text-4); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
+.r-card-meta > div { overflow: hidden; font-size: var(--font-sm); line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
+.r-card-number { color: var(--text-3); }
 .r-card-meta > small { display: flex; align-items: center; gap: 6px; height: 20px; margin-top: 1px; overflow: hidden; color: var(--text-3); font-size: var(--font-xs); line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* The resolution always stays readable; a badge that does not fit wraps onto a hidden second line. */
 .r-card-meta > small > span:first-child { flex: none; }
 .r-card-badges { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; height: 18px; margin-left: auto; overflow: hidden; }
 .r-card-badges > span { flex: none; height: 18px; box-shadow: none; }
-.r-card-badges > :is(.version-badge, .vibe-badge) { padding: 0 5px; border-radius: 4px; font-weight: 500; }
 
 /* ---- Table ---- */
 .r-table {

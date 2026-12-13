@@ -12,7 +12,7 @@ interface WorkspaceState {
 }
 
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
-  viewMode: "gallery", detailOpen: true, galleryCardSize: 168, tableRowHeight: 64,
+  viewMode: "gallery", detailOpen: true, galleryCardSize: 190, tableRowHeight: 64,
   setView: viewMode => set({ viewMode }),
   setDetailOpen: detailOpen => set({ detailOpen }),
   setSize: value => set(get().viewMode === "table" ? { tableRowHeight: value } : { galleryCardSize: value }),
