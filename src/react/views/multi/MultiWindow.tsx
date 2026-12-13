@@ -11,10 +11,11 @@ import { WindowControls } from "../../ui/WindowControls";
 import { Notices } from "../../ui/Notices";
 import { notify } from "../../state/notices";
 import { Arrangement, compact, Help, initialSettings, remember, spread, summary, Switches } from "./Controls";
-import { buildData, buildMatrix, diffLabel } from "./engine";
+import { diffLabel } from "./engine";
+import { useComparison } from "./use-comparison";
 import { Grid } from "./Grid";
 import { Base, Pair, Panel, Star } from "./Viewer";
-import { dimensions, type Dim, type Layout, type PairProps, type Settings, type Snapshot, type View, type ViewerActions } from "./model";
+import { dimensions, type Dataset, type Dim, type Layout, type Matrix, type PairProps, type Settings, type Snapshot, type View, type ViewerActions } from "./model";
 import "./multi.css";
 
 interface Batch extends Snapshot {
@@ -118,9 +119,25 @@ export function MultiWindow() {
 
 function Workspace({ batch }: { batch: Batch }) {
   const [settings, setSettings] = useState(initialSettings);
+  const [cancelled, setCancelled] = useState(false);
+  if (cancelled) return <div className="md-empty">已取消整理。<Button onClick={() => setCancelled(false)}>重新整理</Button></div>;
+  return <Comparison batch={batch} settings={settings} cancel={() => setCancelled(true)}
+    change={patch => setSettings(previous => ({ ...previous, ...patch }))} />;
+}
+
+type SettingsProps = { settings: Settings; change: (patch: Partial<Settings>) => void };
+
+function Comparison({ batch, settings, change, cancel }: SettingsProps & { batch: Batch; cancel: () => void }) {
+  const { current, busy } = useComparison(batch, settings);
+  if (!current) return <div className="md-empty" role="status">正在整理 {formatCount(batch.rows.length)} 张图片…
+    <Button onClick={cancel}>取消</Button>
+  </div>;
+  return <Results settings={settings} calculated={current.settings} change={change} matrix={current.matrix} data={current.data} busy={busy} />;
+}
+
+function Results({ settings, calculated, change: update, matrix, data, busy }: SettingsProps & { calculated: Settings; data: Dataset; matrix: Matrix; busy: boolean }) {
   const { layout, view, artists, diff } = settings;
   const [lastTable, setLastTable] = useState<View>(view === "facets" ? "facets" : "table");
-  const [gridVersion, setGridVersion] = useState(0);
   const [size, setSize] = useState(defaultSize);
   const previousSize = useRef(defaultSize);
   const toggleOverview = () => {
@@ -142,23 +159,21 @@ function Workspace({ batch }: { batch: Batch }) {
   const comparingBase = view === "pair" && base !== null && pair.includes(base) && !pair.includes(null);
   const [replacing, setReplacing] = useState<0 | 1 | null>(null);
   const table = view === "table" || view === "facets";
-  const data = useMemo(() => buildData(batch, artists, batch.presets), [batch, artists]);
-  const matrix = useMemo(() => buildMatrix(data, settings), [data, settings]);
+  const gridVersion = useMemo(() => crypto.randomUUID(), [calculated.layout, calculated.allowed, calculated.hideEmpty, calculated.artists]);
   const label = useCallback((dim: Dim, index: number) => diff ? diffLabel(data, dim, index) : data.choices[dim][index].label, [data, diff]);
   const open = useCallback((ids: number[], index: number) => setPanel({ ids, index }), []);
   const end = useCallback(() => setSelecting(false), []);
   const display = { data, label, open };
-  const hidden = summary(data, settings);
+  const hidden = summary(data, calculated);
   const missing = data.choices.sampler.at(-1);
   const slot = replacing ?? (pair[0] === null || pair[1] !== null ? 0 : 1);
   const waiting = replacing !== null || (pair[0] !== null && pair[1] === null);
   useEffect(() => { remember({ layout, view }); }, [layout, view]);
   const change = (patch: Partial<Settings>) => {
     if (patch.layout || patch.allowed || patch.hideEmpty !== undefined || patch.artists !== undefined) {
-      setGridVersion(version => version + 1);
       end();
     }
-    setSettings(previous => ({ ...previous, ...patch }));
+    update(patch);
   };
   const show = (next: View) => {
     if (next === "table" || next === "facets") setLastTable(next);
@@ -208,7 +223,7 @@ function Workspace({ batch }: { batch: Batch }) {
       <Button size="sm" onClick={() => { if (replacing === null) setPair([null, null]); setReplacing(null); }}>取消选图</Button>
     </div>}
     {table && <>
-      <Switches {...control} />
+      {artists === calculated.artists && <Switches {...control} />}
       {view === "facets" && !layout.facets.length && <div className="md-alert">还没有分面，当前显示一张表
         <Button size="sm" onClick={() => {
           preset({ rows: layout.rows.filter(key => key !== facet), cols: layout.cols.filter(key => key !== facet), switches: layout.switches.filter(key => key !== facet), facets: [facet] });
@@ -221,7 +236,7 @@ function Workspace({ batch }: { batch: Batch }) {
         }} options={[{ value: "stack", label: "叠放" }, { value: "open", label: "展开图片" }]} />
         <label title="取消勾选后，整行会和图片最多的格子一样高"><input type="checkbox" checked={limited} onChange={() => setLimited(!limited)} />限制格子高度</label>
         <Button size="sm" variant="ghost" aria-pressed={selecting} onClick={() => setSelecting(!selecting)}><Expand size={15} />{selecting ? "取消框选" : "框选放大"}</Button>
-        <span className="md-count">{formatCount(matrix.visible)} 张 · {formatCount(matrix.rows.items.length)} 行 × {formatCount(matrix.cols.items.length)} 列{matrix.facets.dims.length ? ` × ${formatCount(matrix.facets.items.length)} 表` : ""}</span>
+        <span className="md-count" aria-busy={busy}>{busy && "正在更新… "}{formatCount(matrix.visible)} 张 · {formatCount(matrix.rows.items.length)} 行 × {formatCount(matrix.cols.items.length)} 列{matrix.facets.dims.length ? ` × ${formatCount(matrix.facets.items.length)} 表` : ""}</span>
         <Size {...{ size, setSize, toggleOverview }} />
       </div>
     </>}

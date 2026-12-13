@@ -229,6 +229,7 @@ export function buildStar(data: Dataset, id: number): Record<Dim, Map<number, nu
 }
 
 const sharedTokens = new WeakMap<Choice[], Map<string, number>>();
+const differences = new WeakMap<Choice, string>();
 const tokenize = (text: string) => text.split(/[,\r\n]/).map(token => token.trim()).filter(Boolean);
 
 function commonTokens(choices: Choice[]) {
@@ -262,10 +263,14 @@ export function diffLabel(data: Dataset, dim: Dim, value: number): string {
   const choices = data.choices[dim];
   const choice = choices[value];
   if ((dim !== "positive" && dim !== "negative") || choice.unknown || !choice.text || choices.length < 2) return choice.label;
+  const cached = differences.get(choice);
+  if (cached !== undefined) return cached;
   const common = new Map(commonTokens(choices));
-  return tokenize(choice.text).filter(word => {
+  const result = tokenize(choice.text).filter(word => {
     const count = common.get(word) ?? 0;
     if (count) common.set(word, count - 1);
     return !count;
   }).join(", ") || choice.label;
+  differences.set(choice, result);
+  return result;
 }

@@ -166,7 +166,7 @@ function Switch({ data, label, settings, matrix, change, dim }: ControlsProps & 
     return () => observer.disconnect();
   }, []);
   const choices = data.choices[dim];
-  const counts = matrix.counts[dim]!;
+  const counts = useMemo(() => matrix.counts[dim] ?? choices.map(item => item.count), [matrix, dim, choices]);
   const current = settings.switches[dim];
   const selected = current === undefined ? undefined : choices[current];
   const total = useMemo(() => counts.reduce((sum, count) => sum + count, 0), [counts]);
