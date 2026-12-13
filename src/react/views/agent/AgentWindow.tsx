@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { cjk } from "@streamdown/cjk";
-import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, FileText, History, Images, MoreHorizontal, PanelLeft, Paperclip, Sparkles, SquarePen, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, Eraser, FileText, FolderSearch, History, Images, MoreHorizontal, PanelLeft, Paperclip, SquareMousePointer, Sparkles, SquarePen, Tags, X } from "lucide-react";
 import { attachmentAccept, DraftAttachment, encodeAttachment, SentImage, sentAttachments, validateFiles, type SentAttachment } from "./AgentAttachments";
 import { Streamdown, defaultRemarkPlugins, type StreamdownProps } from "streamdown";
 import { GalleryLink, isGalleryLink, remarkGalleryImages } from "./AgentGalleryLinks";
@@ -28,15 +28,14 @@ import { ThoughtLine, type ThoughtStep } from "./ThoughtLine";
 import { TOOL_LABELS, describeStepDisplay, formatTime } from "./agent-format";
 import "./agent.css";
 
-// The window carries its own palette; the class also reaches dialogs and menus portalled to <body>.
 document.documentElement.classList.add("agent-doc");
 
 const EFFORT_SHORT: Record<string, string> = { minimal: "最快", low: "低强度", medium: "中强度", high: "高强度", default: "默认强度" };
 const SUGGESTIONS = [
-  { label: "删掉「Text:」后面的内容", text: "把选中图片正向提示词里「Text:」后面的内容删掉" },
-  { label: "给一个画师串的图加 TAG", text: "给某个画师串的所有图加一个 TAG" },
-  { label: "同时选中几个画师串的图", text: "在主窗口同时选中几个画师串的图" },
-  { label: "还有多少图没分组？", text: "图库里有多少张图还没分组？" },
+  { icon: Eraser, label: "清理提示词", text: "把选中图片正向提示词里「Text:」后面的内容删掉" },
+  { icon: Tags, label: "批量加 TAG", text: "给某个画师串的所有图加一个 TAG" },
+  { icon: SquareMousePointer, label: "按画师串选图", text: "在主窗口同时选中几个画师串的图" },
+  { icon: FolderSearch, label: "统计未分组图片", text: "图库里有多少张图还没分组？" },
 ];
 const NO_LIVE: Live = { text: "", reasoning: "", tool: null, retry: null };
 const SIDEBAR_KEY = "agent-sidebar-collapsed";
@@ -528,7 +527,7 @@ export function AgentWindow() {
           </div>)}
           {state && state.conversations.length === 0 && <p className="chat-side-empty">还没有对话</p>}
         </nav>
-        <p className="chat-side-note">改动前会先预演给你看；每次修改都能在「操作记录」里撤销，原图文件不会被改动。</p>
+        <p className="chat-side-note">在「操作记录」中可撤销最近 100 次修改。</p>
       </aside>
 
       <div className={`chat-main${empty ? " is-empty" : ""}`}
@@ -556,7 +555,7 @@ export function AgentWindow() {
                 {!current && <div className="chat-hero">
                   <span className="chat-hero-mark" aria-hidden="true"><Sparkles className="icon lg" /></span>
                   <h2>想怎么整理图片？</h2>
-                  <p>用大白话告诉我就行。改数据之前我会先预演给你看，有不确定的地方会先问你；每次修改都能撤销，原图文件不会被改动。</p>
+                  <p>修改前我会先给你预览，不会改动原图文件。</p>
                 </div>}
                 {blocks.map(renderBlock)}
                 {running && live.text && <div className="msg msg-assistant"><Markdown text={live.text} streaming /></div>}
@@ -588,10 +587,12 @@ export function AgentWindow() {
                       : <button type="submit" className="composer-send" aria-label="发送" title="发送（Enter）" disabled={(!input.trim() && !files.length) || sending}>{sending ? <span className="spinner" aria-hidden="true" /> : <ArrowUp className="icon" />}</button>}
                   </div>
                 </form>
-                {!current && <div className="chat-suggestions" role="group" aria-label="开场示例">
-                  {SUGGESTIONS.map(item => <button key={item.label} type="button" className="suggestion" onClick={() => { setInput(item.text); inputRef.current?.focus(); }}>{item.label}</button>)}
+                {!current && !files.length && <div className="chat-suggestions" role="group" aria-label="开场示例">
+                  {SUGGESTIONS.map(({ icon: Icon, label, text }) => <button key={label} type="button" className="suggestion" title={text} onClick={() => { setInput(text); inputRef.current?.focus(); }}>
+                    <Icon className="icon" aria-hidden="true" />{label}
+                  </button>)}
                 </div>}
-                <p className="chat-hint">Enter 发送 · Shift+Enter 换行 · 每次修改都能在「操作记录」里撤销</p>
+                <p className="chat-hint">Enter 发送 · Shift+Enter 换行</p>
               </div>
             </>}
       </div>
