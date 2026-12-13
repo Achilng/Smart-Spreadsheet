@@ -12,6 +12,11 @@
   --surface-2: #f5f7fa;
   --surface-3: #edf0f4;
   --rail: #f7f8fa;
+  --workspace-canvas: linear-gradient(180deg, #edf3fb 0%, #f8fafd 23%, #fdfdfe 52%, #f8f9fb 100%);
+  --workspace-rail: rgb(48 73 113 / 5%);
+  --hover-wash: rgb(34 57 91 / 6%);
+  --press-wash: rgb(34 57 91 / 10%);
+  --selected-wash: rgb(31 111 209 / 11%);
   --border: #e6e9ee;
   --border-strong: #d5dae1;
   --border-faint: #eef1f4;

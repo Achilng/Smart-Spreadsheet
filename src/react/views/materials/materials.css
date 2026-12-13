@@ -1,6 +1,6 @@
 /* Materials: library grid, filter sidebar, detail panel, editor and gallery picker. */
 
-.rm-workspace { display: flex; flex: 1; min-width: 0; height: 100%; min-height: 0; overflow: hidden; background: var(--bg); color: var(--text); }
+.rm-workspace { display: flex; flex: 1; min-width: 0; height: 100%; min-height: 0; overflow: hidden; color: var(--text); }
 .rm-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .rm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
@@ -13,8 +13,6 @@
   width: var(--filter-panel-w);
   min-height: 0;
   padding: 22px 16px 16px;
-  border-right: 0;
-  background: var(--surface);
 }
 .rm-sidebar-heading { display: flex; align-items: center; justify-content: space-between; font-size: var(--font-sm); }
 .rm-sidebar-heading strong { font-weight: 600; }
@@ -59,13 +57,13 @@
 .rm-lightbox { width: 100%; max-height: 70vh; object-fit: contain; }
 
 /* ---- Detail panel ---- */
-.rm-detail { display: flex; flex: none; flex-direction: column; width: var(--detail-width); min-height: 0; border-left: 0; background: var(--surface); }
+.rm-detail { display: flex; flex: none; flex-direction: column; width: var(--detail-width); min-height: 0; }
 .rm-detail > header { display: flex; align-items: center; justify-content: space-between; min-height: 60px; padding: 16px 10px 8px 18px; color: var(--text-3); font-size: var(--font-sm); }
 .rm-detail > header strong { font-weight: 600; }
 .rm-detail-scroll { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; padding: 0 18px 24px; overflow: auto;  }
 .rm-detail-scroll > h2 { margin: 0; font-size: var(--font-lg); overflow-wrap: anywhere; }
 .rm-detail-scroll > .rm-image { flex: none; height: 240px; border-radius: var(--radius-m); }
-.rm-detail-collapsed { display: flex; justify-content: center; width: 40px; padding-top: 14px; border-left: 0; background: var(--surface); }
+.rm-detail-collapsed { display: flex; justify-content: center; width: 40px; padding-top: 14px; }
 .rm-detail-version-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .rm-detail-version-tabs .r-pill { height: 30px; }
 .rm-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 110px; overflow: auto; }

@@ -67,13 +67,11 @@
   height: 120px;
   border-radius: var(--radius-m);
   background: var(--surface-2);
-  box-shadow: var(--elev-2);
-  transition: transform var(--dur-base) var(--ease-emphasized), box-shadow var(--dur-base) var(--ease-out);
 }
 .r-section-thumb .r-image { width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }
 .r-section-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .r-section-no-image { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; height: 100%; color: var(--text-3); }
-.r-section-card:hover .r-section-thumb { transform: translateY(-2px); box-shadow: var(--elev-3); }
+.r-section-card:hover .r-section-thumb { outline: 2px solid var(--press-wash); outline-offset: 2px; }
 .r-section-card.is-active .r-section-thumb, .r-section-card.is-checked .r-section-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
 .r-section-check {
   position: absolute;

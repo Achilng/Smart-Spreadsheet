@@ -1,5 +1,5 @@
 /* The tag rail stays outside the scroll area; the full preview retains its original height. */
-.rd-tagbar { position: relative; display: flex; flex: none; align-items: center; gap: 4px; min-height: 40px; padding: 2px 18px 8px; background: var(--surface); }
+.rd-tagbar { position: relative; display: flex; flex: none; align-items: center; gap: 4px; min-height: 40px; padding: 2px 18px 8px; }
 .rd-tag-rail { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
 .rd-tag-token { display: inline-block; flex: none; max-width: 112px; padding: 4px 9px; border: 0; border-radius: var(--radius-full); background: var(--surface-3); color: var(--text); font: inherit; font-size: var(--font-xs); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-tag-token:hover { background: var(--border-strong); }
@@ -27,9 +27,10 @@
 .rd-group-trigger { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rd-group-trigger + .btn { flex: none; }
 .rd-contents .rd-note section { padding: 6px 0 12px; }
-.rd-fold { border-top: 1px solid var(--border); }
+.rd-fold { border-top: 1px solid var(--hover-wash); }
 .rd-fold-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 8px 0; border: 0; background: transparent; color: var(--text-2); text-align: left; font: inherit; font-size: var(--font-xs); }
 .rd-fold-toggle strong, .rd-fold-toggle svg { flex: none; }
+.rd-fold-toggle:hover { color: var(--accent-hover); }
 .rd-fold-toggle svg { transform: rotate(-90deg); }
 .rd-fold-toggle[aria-expanded="true"] svg { transform: none; }
 .rd-fold-toggle > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
