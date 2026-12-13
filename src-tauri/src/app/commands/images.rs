@@ -41,6 +41,31 @@ pub(crate) async fn get_row_character_prompts(
 }
 
 #[tauri::command]
+pub(crate) async fn get_multi_thumbnails(
+    ids: Vec<i64>,
+    edge: u32,
+    app: tauri::AppHandle,
+) -> Result<Response, String> {
+    use crate::images::ImageVariant;
+    let variant = match edge {
+        48 => ImageVariant::Overview,
+        96 => ImageVariant::Compact,
+        _ => return Err("不支持的缩略图尺寸".into()),
+    };
+    if ids.is_empty() || ids.len() > 6 || ids.iter().any(|id| *id <= 0) {
+        return Err("无效的缩略图列表".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppRuntime>()
+            .multi_thumbnails(&ids, variant)
+            .map(Response::new)
+            .map_err(error_text)
+    })
+    .await
+    .map_err(error_text)?
+}
+
+#[tauri::command]
 pub(crate) async fn get_row_thumbnail(
     row_id: i64,
     app: tauri::AppHandle,

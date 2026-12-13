@@ -4,6 +4,31 @@ use crate::storage::SimilarImageMatch;
 use std::path::Path;
 
 impl AppRuntime {
+    pub(crate) fn multi_thumbnails(
+        &self,
+        ids: &[i64],
+        variant: ImageVariant,
+    ) -> Result<Vec<u8>, AppRuntimeError> {
+        let (directory, locators) = {
+            let mut state = self.lock_state()?;
+            ensure_startup_valid(&state)?;
+            let directory = state.active.clone().ok_or(AppRuntimeError::NotConfigured)?;
+            let database = state.database()?;
+            let locators = ids.iter().map(|id| database.row_image_locator(*id)).collect::<Vec<_>>();
+            (directory, locators)
+        };
+        let mut batch = Vec::new();
+        for locator in locators {
+            let image = locator.ok().and_then(|row| {
+                crate::images::load_row_image(&directory, &row, variant).ok()
+            });
+            let bytes = image.map(|image| image.png_bytes).unwrap_or_default();
+            batch.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            batch.extend_from_slice(&bytes);
+        }
+        Ok(batch)
+    }
+
     pub(crate) fn row_thumbnail(&self, row_id: i64) -> Result<Vec<u8>, AppRuntimeError> {
         self.row_image(row_id, ImageVariant::Thumbnail)
     }

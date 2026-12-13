@@ -967,6 +967,19 @@ export function installIpcMock(): void {
             totalCount: MODEL_ROWS.length,
             truncated: false,
           };
+        case "get_multi_thumbnails": {
+          const edge = Number(payload.edge);
+          const images = await Promise.all((payload.ids as number[]).map(id => previewPng(id, { width: edge, height: edge })));
+          const batch = new Uint8Array(images.reduce((size, image) => size + 4 + image.byteLength, 0));
+          const view = new DataView(batch.buffer);
+          let offset = 0;
+          for (const image of images) {
+            view.setUint32(offset, image.byteLength, true);
+            batch.set(new Uint8Array(image), offset + 4);
+            offset += image.byteLength + 4;
+          }
+          return batch.buffer;
+        }
         case "get_row_thumbnail":
         case "get_row_gallery_preview":
         case "get_row_preview":

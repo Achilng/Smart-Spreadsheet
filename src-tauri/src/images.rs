@@ -25,6 +25,8 @@ static CACHE_NEW_BYTES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImageVariant {
+    Overview,
+    Compact,
     Thumbnail,
     GalleryPreview,
     Preview,
@@ -34,6 +36,8 @@ pub(crate) enum ImageVariant {
 impl ImageVariant {
     fn max_edge(self) -> Option<u32> {
         match self {
+            Self::Overview => Some(48),
+            Self::Compact => Some(96),
             Self::Thumbnail => Some(THUMBNAIL_MAX_EDGE),
             Self::GalleryPreview => Some(GALLERY_PREVIEW_MAX_EDGE),
             Self::Preview => Some(PREVIEW_MAX_EDGE),
@@ -43,6 +47,8 @@ impl ImageVariant {
 
     fn cache_label(self) -> Option<&'static str> {
         match self {
+            Self::Overview => Some("overview"),
+            Self::Compact => Some("compact"),
             Self::Thumbnail => Some("thumb"),
             Self::GalleryPreview => Some("gallery"),
             Self::Preview => Some("preview"),
@@ -141,29 +147,8 @@ fn load_external(
 ) -> Result<ImagePayload, RowImageError> {
     let metadata = fs::metadata(path)?;
     if let Some(cache_label) = variant.cache_label() {
-        let cache_path = image_cache_path(
-            directory,
-            row_id,
-            cache_label,
-            &(
-                "external",
-                path.to_string_lossy().as_ref(),
-                metadata_signature(&metadata),
-                variant.max_edge(),
-            ),
-        );
-        if let Some(payload) = read_cached_image(&cache_path, ImageOrigin::ExternalPath)? {
-            return Ok(payload);
-        }
-        return decode_and_cache_image(
-            directory,
-            cache_path,
-            path,
-            variant
-                .max_edge()
-                .expect("cached image variants always have a maximum edge"),
-            ImageOrigin::ExternalPath,
-        );
+        return derived_image(directory, row_id, path, ("external", &path.to_string_lossy()), &metadata,
+            cache_label, variant, ImageOrigin::ExternalPath);
     }
 
     load_original(path, ImageOrigin::ExternalPath)
@@ -178,29 +163,8 @@ fn load_stored(
     let path = directory.root().join(relative);
     let metadata = fs::metadata(&path)?;
     if let Some(cache_label) = variant.cache_label() {
-        let cache_path = image_cache_path(
-            directory,
-            row_id,
-            cache_label,
-            &(
-                "stored",
-                relative,
-                metadata_signature(&metadata),
-                variant.max_edge(),
-            ),
-        );
-        if let Some(payload) = read_cached_image(&cache_path, ImageOrigin::StoredCopy)? {
-            return Ok(payload);
-        }
-        return decode_and_cache_image(
-            directory,
-            cache_path,
-            &path,
-            variant
-                .max_edge()
-                .expect("cached image variants always have a maximum edge"),
-            ImageOrigin::StoredCopy,
-        );
+        return derived_image(directory, row_id, &path, ("stored", relative), &metadata,
+            cache_label, variant, ImageOrigin::StoredCopy);
     }
 
     load_original(&path, ImageOrigin::StoredCopy)
@@ -217,9 +181,38 @@ fn load_original(path: &Path, origin: ImageOrigin) -> Result<ImagePayload, RowIm
     })
 }
 
-fn decode_and_cache_image(
+fn derived_image(
     directory: &DataDirectory,
-    cache_path: PathBuf,
+    row_id: i64,
+    path: &Path,
+    source: (&str, &str),
+    metadata: &fs::Metadata,
+    label: &str,
+    variant: ImageVariant,
+    origin: ImageOrigin,
+) -> Result<ImagePayload, RowImageError> {
+    let signature = metadata_signature(metadata);
+    let max_edge = variant.max_edge().expect("derived image size");
+    let cache_path = image_cache_path(directory, row_id, label,
+        &(source.0, source.1, signature, Some(max_edge)));
+    if let Some(payload) = read_cached_image(&cache_path, origin)? {
+        return Ok(payload);
+    }
+    let payload = if max_edge < THUMBNAIL_MAX_EDGE {
+        let thumb = image_cache_path(directory, row_id, "thumb",
+            &(source.0, source.1, signature, Some(THUMBNAIL_MAX_EDGE)));
+        decode_resized(&thumb, max_edge, origin).or_else(|_| decode_resized(path, max_edge, origin))?
+    } else {
+        decode_resized(path, max_edge, origin)?
+    };
+    if write_cache_atomically(&cache_path, &payload.png_bytes)? {
+        let written_bytes = u64::try_from(payload.png_bytes.len()).unwrap_or(u64::MAX);
+        prune_derived_cache_if_needed(directory, &cache_path, written_bytes);
+    }
+    Ok(payload)
+}
+
+fn decode_resized(
     path: &Path,
     max_edge: u32,
     origin: ImageOrigin,
@@ -231,13 +224,7 @@ fn decode_and_cache_image(
     let _permit = DecodePermit::acquire(width, height);
     std::io::Seek::rewind(&mut source)?;
     let image = ImageReader::with_format(source, format).decode()?;
-    let payload = encode_resized(image, max_edge, origin, false)?;
-    drop(_permit);
-    if write_cache_atomically(&cache_path, &payload.png_bytes)? {
-        let written_bytes = u64::try_from(payload.png_bytes.len()).unwrap_or(u64::MAX);
-        prune_derived_cache_if_needed(directory, &cache_path, written_bytes);
-    }
-    Ok(payload)
+    encode_resized(image, max_edge, origin, false)
 }
 
 fn encode_resized(

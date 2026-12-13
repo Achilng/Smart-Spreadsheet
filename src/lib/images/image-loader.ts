@@ -2,7 +2,6 @@ import { usePressure, type Pressure } from "./memory-pressure";
 
 interface CachedImage {
   url: string;
-  lastUsed: number;
   bytes: number;
 }
 
@@ -18,8 +17,10 @@ interface QueuedRequest {
 
 type ImageFetcher = (rowId: number) => Promise<ArrayBuffer>;
 type Budget = readonly [requests: number, entries: number, mebibytes: number];
-type Tier = "thumbnail" | "gallery" | "detail" | "original" | "material";
+type Tier = "overview" | "compact" | "thumbnail" | "gallery" | "detail" | "original" | "material";
 const budgets: Record<Tier, Record<Pressure, Budget>> = {
+  overview: { normal: [24, 2400, 24], saving: [8, 800, 10], critical: [2, 160, 3] },
+  compact: { normal: [16, 800, 24], saving: [6, 300, 10], critical: [2, 80, 3] },
   thumbnail: { normal: [6, 360, 64], saving: [2, 120, 24], critical: [1, 60, 10] },
   gallery: { normal: [2, 96, 96], saving: [1, 24, 24], critical: [1, 8, 8] },
   detail: { normal: [2, 8, 48], saving: [1, 4, 20], critical: [1, 2, 8] },
@@ -48,6 +49,7 @@ export class ImageLoader {
   readonly #queue: QueuedRequest[] = [];
   readonly #fetch: ImageFetcher;
   readonly #pins = new Map<number, number>();
+  readonly #idle = new Set<number>();
   readonly #stopMonitoring: () => void;
   #maxConcurrentRequests = 1;
   #maxCachedUrls = 0;
@@ -55,7 +57,6 @@ export class ImageLoader {
   #cachedBytes = 0;
   readonly #mimeType: string | undefined;
   #activeRequests = 0;
-  #clock = 0;
   #generation = 0;
   #disposed = false;
 
@@ -81,11 +82,15 @@ export class ImageLoader {
   }
 
   pin(rowId: number): () => void {
+    this.#idle.delete(rowId);
     this.#pins.set(rowId, (this.#pins.get(rowId) ?? 0) + 1);
     return () => {
       const remaining = (this.#pins.get(rowId) ?? 1) - 1;
       if (remaining) this.#pins.set(rowId, remaining);
-      else this.#pins.delete(rowId);
+      else {
+        this.#pins.delete(rowId);
+        if (this.#cache.has(rowId)) this.#idle.add(rowId);
+      }
       this.#evict();
     };
   }
@@ -95,7 +100,7 @@ export class ImageLoader {
     if (!cached) {
       return null;
     }
-    cached.lastUsed = ++this.#clock;
+    if (this.#idle.delete(rowId)) this.#idle.add(rowId);
     return cached.url;
   }
 
@@ -106,6 +111,7 @@ export class ImageLoader {
     URL.revokeObjectURL(cached.url);
     this.#cachedBytes -= cached.bytes;
     this.#cache.delete(rowId);
+    this.#idle.delete(rowId);
   }
 
   remove(rowIds: ReadonlySet<number>): void {
@@ -196,10 +202,7 @@ export class ImageLoader {
 
   retain(rowIds: ReadonlySet<number>): void {
     for (const rowId of rowIds) {
-      const cached = this.#cache.get(rowId);
-      if (cached) {
-        cached.lastUsed = ++this.#clock;
-      }
+      this.cached(rowId);
     }
     const retained: QueuedRequest[] = [];
     for (const request of this.#queue.splice(0)) {
@@ -226,6 +229,7 @@ export class ImageLoader {
       URL.revokeObjectURL(image.url);
     }
     this.#cache.clear();
+    this.#idle.clear();
     this.#pending.clear();
   }
 
@@ -240,6 +244,7 @@ export class ImageLoader {
       URL.revokeObjectURL(image.url);
     }
     this.#cache.clear();
+    this.#idle.clear();
     this.#pending.clear();
   }
 
@@ -271,7 +276,8 @@ export class ImageLoader {
         ? new Blob([buffer], { type: this.#mimeType })
         : new Blob([buffer]);
       const url = URL.createObjectURL(blob);
-      this.#cache.set(request.rowId, { url, lastUsed: ++this.#clock, bytes: blob.size });
+      this.#cache.set(request.rowId, { url, bytes: blob.size });
+      if (!this.#pins.has(request.rowId)) this.#idle.add(request.rowId);
       this.#cachedBytes += blob.size;
       this.#evict(request.rowId);
       request.resolve(url);
@@ -287,19 +293,10 @@ export class ImageLoader {
   }
 
   #evict(delivering?: number): void {
-    while (this.#cache.size > this.#maxCachedUrls || this.#cachedBytes > this.#maxBytes) {
-      let oldestRowId: number | null = null;
-      let oldestUse = Number.POSITIVE_INFINITY;
-      for (const [rowId, image] of this.#cache) {
-        if (rowId === delivering || this.#pins.has(rowId)) continue;
-        if (image.lastUsed < oldestUse) {
-          oldestUse = image.lastUsed;
-          oldestRowId = rowId;
-        }
-      }
-      if (oldestRowId === null) {
-        return;
-      }
+    const limit = Math.max(this.#maxCachedUrls, this.#pins.size + Math.floor(this.#maxCachedUrls / 4));
+    while (this.#cache.size > limit || this.#cachedBytes > this.#maxBytes) {
+      const oldestRowId = this.#idle.values().next().value;
+      if (oldestRowId === undefined || oldestRowId === delivering) return;
       const image = this.#cache.get(oldestRowId);
       if (image) this.invalidate(oldestRowId, image.url);
     }

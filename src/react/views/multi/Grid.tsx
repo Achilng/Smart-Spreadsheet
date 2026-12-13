@@ -1,7 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, ZoomIn } from "lucide-react";
 import { Button } from "../../ui/controls";
 import { useImage, thumbnails } from "../../ui/use-image";
+import { compact, overview } from "../../../lib/images/thumbnails";
+import { usePressure } from "../../../lib/images/memory-pressure";
 import { cellKey, dimensions, keys, type Axis, type Dataset, type GridProps } from "./model";
 import "./grid.css";
 
@@ -105,15 +107,44 @@ function metrics({ lines, wide, first }: ReturnType<typeof stackSizes>, size: nu
   return { rows, cols, first, width: cols[wide.length], height: rows[lines.length] };
 }
 
+const ImageTier = createContext(thumbnails);
+const Scrolling = createContext({ current: 0 });
+
+function Preview({ id }: { id: number }) {
+  const image = useImage(overview, id);
+  return image.url ? <img src={image.url} decoding="async" draggable={false} alt="" /> : null;
+}
+
+function Picture({ id, loader }: { id: number; loader: typeof thumbnails }) {
+  const deadline = useContext(Scrolling);
+  const [preview, setPreview] = useState(() => loader !== overview && performance.now() < deadline.current && !loader.cached(id));
+  const image = useImage(loader, preview ? undefined : id);
+  useEffect(() => {
+    if (!preview) return;
+    let timer: number;
+    const check = () => {
+      const delay = deadline.current - performance.now();
+      if (delay > 0) timer = window.setTimeout(check, delay);
+      else setPreview(false);
+    };
+    check();
+    return () => window.clearTimeout(timer);
+  }, [preview, deadline]);
+  const [startedSmall] = useState(preview);
+  if (image.url) return <img src={image.url} decoding="async" draggable={false} alt="" />;
+  if (startedSmall && loader !== overview && !image.error) return <Preview id={id} />;
+  return image.error ? "读取失败" : null;
+}
+
 const Photo = memo(function Photo({ ids, index, data, open }: { ids: number[]; index: number; data: Dataset; open: GridProps["open"] }) {
   const id = ids[index];
-  const image = useImage(thumbnails, id);
+  const loader = useContext(ImageTier);
   const description = useMemo(() => {
     const position = data.index.get(id)!;
     return keys.map(dim => `${dimensions[dim]}：${data.choices[dim][data.values[dim][position]]?.label ?? "未知"}`).join("\n");
   }, [data, id]);
   return <button type="button" className="mdg-photo" title={description} aria-label={`查看大图 #${id}，${description}`} onClick={() => open(ids, index)}>
-    {image.url ? <img src={image.url} decoding="async" draggable={false} alt="" /> : image.error ? "读取失败" : null}
+    <Picture key={id} id={id} loader={loader} />
   </button>;
 });
 
@@ -339,6 +370,17 @@ export const Grid = memo(function Grid(props: GridProps) {
   const [zoom, setZoom] = useState<Focus | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<number, Scroll>());
+  const deadline = useRef(0);
+  const [ratio, setRatio] = useState(window.devicePixelRatio);
+  useEffect(() => {
+    const resize = () => setRatio(window.devicePixelRatio);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const pressure = usePressure();
+  const pixels = size * ratio;
+  const tier = pixels <= 48 || (pressure !== "normal" && size <= 48) ? overview
+    : pixels <= 96 || pressure === "critical" ? compact : thumbnails;
   const selection = selecting && area && area.last.row < matrix.rows.items.length && area.last.col < matrix.cols.items.length ? area : null;
   const state: GridState = useMemo(() => ({ ...props, overrides, toggle, select }), [props, overrides, toggle]);
   const focus = useMemo(() => {
@@ -373,7 +415,8 @@ export const Grid = memo(function Grid(props: GridProps) {
     setSize(Math.min(360, Math.max(size + 32, Math.floor(fit) - 14)));
     onSelectEnd();
   }
-  return <div className="mdg-root" data-small={size < 80} data-tiny={size < 48} ref={container}>
+  return <div className="mdg-root" data-small={size < 80} data-tiny={size < 48} ref={container}
+    onScrollCapture={() => { deadline.current = performance.now() + 120; }}>
     {selecting ? <div className="mdg-tools">
       <span>{selection ? `已框选 ${selection.last.row - selection.first.row + 1} 行 × ${selection.last.col - selection.first.col + 1} 列` : "在表格里按住鼠标左键，拖出想放大的区域"}</span>
       <Button size="sm" variant="primary" disabled={!selection} onClick={enlarge}><ZoomIn size={14} />放大对比</Button>
@@ -382,11 +425,13 @@ export const Grid = memo(function Grid(props: GridProps) {
       <Button size="sm" onClick={() => { setSize(zoom.size); setZoom(null); }}><ArrowLeft size={14} />返回完整表格</Button>
       <span>局部放大 · {layout.rows.length - 1} 行 × {layout.cols.length - 1} 列</span>
     </div>}
+    <Scrolling.Provider value={deadline}><ImageTier.Provider value={tier}>
     {!matrix.rows.items.length || !matrix.cols.items.length ? <div className="mdg-empty">没有可显示的行或列，试试恢复全部取值。</div>
       : !zoom && faceted && matrix.facets.items.length > 1 ? <Facets state={state} layout={layout} positions={positions.current} area={selection} />
       : <>
         {faceted && <FacetTitle state={state} facet={focus?.facet ?? 0} />}
         <Sheet key={zoom ? `local:${focus?.facet}:${focus?.first.row}:${focus?.first.col}` : "all"} state={state} facet={focus?.facet ?? 0} layout={layout} positions={zoom ? localPositions : positions.current} area={selection} />
       </>}
+    </ImageTier.Provider></Scrolling.Provider>
   </div>;
 });

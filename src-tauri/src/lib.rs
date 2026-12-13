@@ -201,6 +201,7 @@ pub fn run() {
             app::commands::quick_edit::prefix_confirmed_artists_in_text,
             app::commands::quick_edit::apply_auto_artist_prefix,
             app::commands::images::get_row_thumbnail,
+            app::commands::images::get_multi_thumbnails,
             app::commands::images::memory_pressure,
             app::commands::images::get_row_gallery_preview,
             app::commands::images::get_row_preview,

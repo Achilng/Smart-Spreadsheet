@@ -17,7 +17,8 @@ export function useImage(loader: ImageLoader, rowId: number | undefined, priorit
     const controller = new AbortController();
     const release = enabled ? loader.pin(rowId) : undefined;
     const cached = loader.cached(rowId);
-    setImage({ loader, id: rowId, version, url: cached, error: false });
+    setImage(previous => previous.loader === loader && previous.id === rowId && previous.version === version && previous.url === cached && !previous.error
+      ? previous : { loader, id: rowId, version, url: cached, error: false });
     if (enabled && !cached) void loader.load(rowId, priority, controller.signal).then(url => {
       if (!disposed) setImage({ loader, id: rowId, version, url, error: false });
     }, error => {
