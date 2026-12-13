@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -247,13 +247,27 @@ function Workspace({ batch }: { batch: Batch }) {
 }
 
 function Size({ size, setSize, toggleOverview }: { size: number; setSize: (value: number) => void; toggleOverview: () => void }) {
+  const [preview, setPreview] = useState<number>();
+  const dragging = useRef(false);
+  const value = preview ?? size;
+  const finish = () => {
+    dragging.current = false;
+    setPreview(undefined);
+    setSize(value);
+  };
   return <div className="md-line md-right">
     <Button size="sm" variant="ghost" aria-pressed={size === overviewSize} onClick={toggleOverview}>
       {size === overviewSize ? "恢复大小" : "看全貌"}
     </Button>
     <div className="md-size"><ZoomIn size={15} />图片大小
-      <Slider aria-label="图片大小" min={overviewSize} max={360} value={[size]} onValueChange={([value]) => setSize(value)} />
-      <span>{size} px</span>
+      <Slider aria-label="图片大小" min={overviewSize} max={360} value={[value]}
+        onPointerDownCapture={() => { dragging.current = true; }} onLostPointerCapture={finish} onPointerCancel={finish}
+        onValueChange={([next]) => {
+        if (!dragging.current) return setSize(next);
+        setPreview(next);
+        startTransition(() => setSize(Math.round(next / 8) * 8));
+      }} />
+      <span>{value} px</span>
     </div>
   </div>;
 }
