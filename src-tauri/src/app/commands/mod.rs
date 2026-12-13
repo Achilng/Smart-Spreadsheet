@@ -5,6 +5,7 @@ pub(crate) mod style_extraction;
 pub(crate) mod llm;
 pub(crate) mod web_tools;
 pub(crate) mod automation;
+pub(crate) mod combo_export;
 pub(crate) mod compare;
 mod dto;
 pub(crate) mod duplicates;

@@ -331,6 +331,7 @@ export function installIpcMock(): void {
       && (!query.filters?.length || query.filters.every(filter => matches(row, filter)))
       && (!query.tags?.length || (query.tagMode === "or" ? query.tags.some(tag => row.tags.includes(tag)) : query.tags.every(tag => row.tags.includes(tag)))));
   };
+  let comboBindings: { kind: "group" | "tag"; groupId?: number | null; tag?: string | null; presetIds: number[] }[] = [];
   const selectedRows = (selection: RowSelection) => selection.kind === "explicit"
     ? libraryRows.filter(row => selection.rowIds.includes(row.id))
     : representativeRows(selection).filter(row => !selection.excludedRowIds.includes(row.id));
@@ -694,6 +695,13 @@ export function installIpcMock(): void {
         case "export_zhihuiji_json": return { path: payload.path, exported: selectedRows(payload.selection as RowSelection).length, duplicatesRemoved: 0, emptyArtistsSkipped: 0 };
         case "export_xlsx": return { path: payload.path, rowCount: selectedRows(payload.selection as RowSelection).length, imagesEmbedded: 0, imageFailures: 0 };
         case "export_prompt_rotation_json": return { path: payload.path, exported: selectedRows(payload.selection as RowSelection).length };
+        case "combo_export_sources": {
+          const rows = selectedRows(payload.selection as RowSelection);
+          return { total: rows.length, limit: 2000, rows: rows.length > 2000 ? [] : rows.map(row => ({ id: row.id, positivePrompt: row.positivePrompt ?? "", artists: row.artists ?? "", groupId: row.groupId ?? null, tags: [...row.tags] })) };
+        }
+        case "get_combo_export_bindings": return comboBindings;
+        case "set_combo_export_bindings": comboBindings = structuredClone(payload.bindings as typeof comboBindings); return comboBindings;
+        case "export_combo_json": return (payload.items as unknown[]).length;
         case "export_image_files": return { directory: payload.parentDir, exported: selectedRows(payload.selection as RowSelection).length, missing: 0, hardlinkFallbacks: 0 };
         case "list_prompt_docs": return docs.map(({ content: _content, assets: _assets, ...summary }) => summary).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         case "create_prompt_doc": {

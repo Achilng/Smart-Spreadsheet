@@ -25,6 +25,7 @@ import { revealRow } from "../state/reveal-row";
 import { syncGroups } from "../state/groups";
 import { syncDuplicates } from "../state/duplicates";
 import { installAgentBridge } from "./agent-bridge";
+import { takeComboExportRequest } from "../state/combo-export-request";
 
 
 export function useWorkspaceLifecycle(): void {
@@ -39,6 +40,7 @@ export function useWorkspaceLifecycle(): void {
     cleanups.push(useSelection.subscribe((next, previous) => { if (next.version !== previous.version) shareSelection(); }));
     cleanups.push(useRows.subscribe((next, previous) => { if (next.query !== previous.query) shareSelection(); }));
     retain(listen("toolbox://request-selection", shareSelection));
+    retain(listen("toolbox://request-combo-source", () => { void emitTo("toolbox", "main://combo-source", takeComboExportRequest()).catch(() => {}); }));
     retain(listen<{ rowId: number }>("toolbox://open-row", event => { void revealRow(event.payload.rowId).catch(error => notify(`无法定位图片：${errorText(error)}`, "error")); }));
     retain(listen<{ sampleId: number; requestId: string }>("compare://pick-target", ({ payload }) => {
       if (disposed) return;

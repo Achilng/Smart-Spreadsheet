@@ -35,6 +35,7 @@ pub(crate) async fn open_toolbox_window(
         None => (None, None),
         Some("llmSettings") => (Some("llmSettings"), Some("toolbox://open-llm-settings")),
         Some("update") => (Some("update"), Some("toolbox://open-update")),
+        Some("comboExport") => (Some("comboExport"), Some("toolbox://open-combo-export")),
         Some(other) => return Err(format!("未知的工具箱页面：{other}")),
     };
     if let Some(toolbox) = app.get_webview_window("toolbox") {

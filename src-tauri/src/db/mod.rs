@@ -10,6 +10,7 @@ pub(crate) mod prompt_matching;
 mod artist_matching;
 pub use artist_matching::ArtistMatchingRefresh;
 mod automation_rules;
+pub mod combo_export;
 mod batches;
 mod compare;
 mod compare_conditions;

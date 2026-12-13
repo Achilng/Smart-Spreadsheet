@@ -46,7 +46,7 @@ function PresetForm({ initial, submitLabel, onSubmit, onCancel }: { initial?: { 
   </form>;
 }
 
-function PresetItem({ preset, onShow }: { preset: NegativePreset; onShow: () => void }) {
+function PresetItem({ preset, onShow }: { preset: NegativePreset; onShow?: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -67,7 +67,7 @@ function PresetItem({ preset, onShow }: { preset: NegativePreset; onShow: () => 
       <small>{preset.rowCount ? `${formatCount(preset.rowCount)} 张图` : "暂无图片"}</small>
       <div className="rn-item-actions">
         <Hint text="复制这段负面"><Button size="icon" variant="ghost" aria-label={`复制 @${preset.name}`} onClick={() => void copy("text", preset.text, ` @${preset.name}`)}>{copied ? <Check size={13} /> : <Copy size={13} />}</Button></Hint>
-        <Hint text="只看用这段负面的图"><Button size="icon" variant="ghost" aria-label={`只看 @${preset.name} 的图`} disabled={!preset.rowCount} onClick={onShow}><Filter size={13} /></Button></Hint>
+        {onShow && <Hint text="只看用这段负面的图"><Button size="icon" variant="ghost" aria-label={`只看 @${preset.name} 的图`} disabled={!preset.rowCount} onClick={onShow}><Filter size={13} /></Button></Hint>}
         <Hint text="改名字或内容"><Button size="icon" variant="ghost" aria-label={`编辑 @${preset.name}`} onClick={() => setEditing(true)}><Pencil size={13} /></Button></Hint>
         <Hint text="删除这个登记"><Button size="icon" variant="ghost" aria-label={`删除 @${preset.name}`} onClick={() => setConfirming(true)}><Trash2 size={13} /></Button></Hint>
       </div>
@@ -78,7 +78,8 @@ function PresetItem({ preset, onShow }: { preset: NegativePreset; onShow: () => 
   </li>;
 }
 
-export function NegativePresetsDialog({ onClose, initialText }: { onClose: () => void; initialText?: string }) {
+/** canFilter=false：在工具箱里打开时没有主窗口的图片列表，不显示「只看这些图」。 */
+export function NegativePresetsDialog({ onClose, initialText, canFilter = true }: { onClose: () => void; initialText?: string; canFilter?: boolean }) {
   const list = useNegativePresets(state => state.list);
   const error = useNegativePresets(state => state.error);
   const [creating, setCreating] = useState(Boolean(initialText));
@@ -90,6 +91,6 @@ export function NegativePresetsDialog({ onClose, initialText }: { onClose: () =>
     {error && <p className="r-field-error" role="alert">{error}</p>}
     {list.length === 0
       ? <p className="r-muted rn-empty">还没有登记过负面。也可以在详情栏「负向提示词」里点「登记这段负面」，直接把当前图片的负面登记下来。</p>
-      : <ul className="rn-list">{list.map(preset => <PresetItem key={preset.id} preset={preset} onShow={() => { showNegativePresetRows(preset); onClose(); }} />)}</ul>}
+      : <ul className="rn-list">{list.map(preset => <PresetItem key={preset.id} preset={preset} onShow={canFilter ? () => { showNegativePresetRows(preset); onClose(); } : undefined} />)}</ul>}
   </Modal>;
 }

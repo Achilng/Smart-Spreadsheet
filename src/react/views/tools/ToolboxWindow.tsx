@@ -1,7 +1,7 @@
 import { ConfirmationDialog } from "../../ui/ConfirmationDialog";
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { Tooltip } from "radix-ui";
-import { Braces, CircleArrowUp, Database, FileOutput, ListFilter, Search, ScanSearch, Settings2, Shuffle, Workflow, type LucideIcon } from "lucide-react";
+import { Braces, CircleArrowUp, Combine, Database, FileOutput, ListFilter, Search, ScanSearch, Settings2, Shuffle, Workflow, type LucideIcon } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { installCloseGuards, registerCloseGuard } from "../../../lib/stores/close-guard";
@@ -28,8 +28,9 @@ import ImageExportTool from "./ImageExportTool";
 import "./toolbox.css";
 const AutomationRulesTool = lazy(() => import("./AutomationRulesTool"));
 const QuickEditTool = lazy(() => import("./QuickEditTool"));
-type ToolId = "automationRules" | "quickEdit" | "styleExtraction" | "artistPrefix" | "artist" | "imageSearch" | "imageExport" | "jsonDedupe" | "maintenance" | "data" | "update";
-interface Tool { id: ToolId; label: string; description: string; group: string; requiresLibrary: boolean; icon: LucideIcon; component: ComponentType<{ active: boolean; settingsRequest?: number; updateRequest?: number }>; fullBleed?: boolean }
+const ComboExportTool = lazy(() => import("./ComboExportTool"));
+type ToolId = "automationRules" | "quickEdit" | "styleExtraction" | "artistPrefix" | "artist" | "imageSearch" | "imageExport" | "comboExport" | "jsonDedupe" | "maintenance" | "data" | "update";
+interface Tool { id: ToolId; label: string; description: string; group: string; requiresLibrary: boolean; icon: LucideIcon; component: ComponentType<{ active: boolean; settingsRequest?: number; updateRequest?: number; comboRequest?: number }>; fullBleed?: boolean }
 const tools: Tool[] = [
   { id: "styleExtraction", label: "LLM提取", description: "本机后台提取画风，管理渠道、任务与自动提取", group: "常用工具", requiresLibrary: false, icon: Braces, component: StyleExtractionTool },
   { id: "automationRules", label: "自动规则", description: "编写导入后自动检查与整理规则", group: "常用工具", requiresLibrary: false, icon: Workflow, component: AutomationRulesTool, fullBleed: true },
@@ -38,6 +39,7 @@ const tools: Tool[] = [
   { id: "artist", label: "随机画师串", description: "从画师池随机生成 NovelAI 提示词", group: "常用工具", requiresLibrary: true, icon: Shuffle, component: ArtistGeneratorView },
   { id: "imageSearch", label: "以图搜图", description: "使用感知哈希查找库内相似图片", group: "常用工具", requiresLibrary: true, icon: Search, component: ImageSearchTool },
   { id: "imageExport", label: "导出工具", description: "导出主窗口选区或本地图片并按需清除元数据", group: "文件处理", requiresLibrary: false, icon: FileOutput, component: ImageExportTool },
+  { id: "comboExport", label: "组合导出 JSON", description: "把选中的图和登记的负面两两搭配，导出智绘姬 JSON", group: "文件处理", requiresLibrary: true, icon: Combine, component: ComboExportTool },
   { id: "jsonDedupe", label: "智绘姬 JSON 去重", description: "检查并清理重复预设", group: "文件处理", requiresLibrary: false, icon: Braces, component: JsonDedupeView },
   { id: "maintenance", label: "资料库维护", description: "感知哈希与失败图片目录", group: "资料库维护", requiresLibrary: true, icon: Settings2, component: LibraryMaintenanceTool },
   { id: "data", label: "数据管理", description: "迁移数据目录或重置资料库", group: "资料库维护", requiresLibrary: true, icon: Database, component: DataManagementTool },
@@ -49,7 +51,8 @@ const isEditing = (target: EventTarget | null) => target instanceof HTMLElement 
 export function ToolboxWindow() {
   const [settingsRequest, setSettingsRequest] = useState(() => new URLSearchParams(location.search).get("target") === "llmSettings" ? 1 : 0);
   const [updateRequest, setUpdateRequest] = useState(() => new URLSearchParams(location.search).get("target") === "update" ? 1 : 0);
-  const [active, setActive] = useState<ToolId>(() => settingsRequest ? "styleExtraction" : updateRequest ? "update" : "automationRules"), [visited, setVisited] = useState<Set<ToolId>>(new Set());
+  const [comboRequest, setComboRequest] = useState(() => new URLSearchParams(location.search).get("target") === "comboExport" ? 1 : 0);
+  const [active, setActive] = useState<ToolId>(() => settingsRequest ? "styleExtraction" : updateRequest ? "update" : comboRequest ? "comboExport" : "automationRules"), [visited, setVisited] = useState<Set<ToolId>>(new Set());
   const library = useLibrary(), tasks = useTasks(), history = useHistory(), deferred = useRef(false), invalidateHistory = useRef(false);
   const hasLibrary = !!library.snapshot?.dataDirectory && !library.snapshot.startupError && (library.snapshot.library?.rowCount ?? 0) > 0;
   const definition = tools.find(tool => tool.id === active)!;
@@ -65,6 +68,7 @@ export function ToolboxWindow() {
     keep(installCloseGuards());
     keep(listen("toolbox://open-llm-settings", () => { setActive("styleExtraction"); setSettingsRequest(value => value + 1); }));
     keep(listen("toolbox://open-update", () => { setActive("update"); setUpdateRequest(value => value + 1); }));
+    keep(listen("toolbox://open-combo-export", () => { setActive("comboExport"); setComboRequest(value => value + 1); }));
     keep(getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) { if (useTasks.getState().busy) deferred.current = true; else void refreshToolboxSnapshot(); } }));
     keep(listen<string>("main://library-changed", event => {
       if (event.payload !== "toolbox") { clearHistory(); invalidateHistory.current = true; }
@@ -77,6 +81,6 @@ export function ToolboxWindow() {
   }, []);
   useEffect(() => { if (!tasks.busy && deferred.current) { deferred.current = false; if (invalidateHistory.current) { clearHistory(); invalidateHistory.current = false; } void refreshToolboxSnapshot(); } }, [tasks.busy]);
   useEffect(() => { if (!library.loaded) return; const next = definition.requiresLibrary && !hasLibrary ? "jsonDedupe" : active; if (next !== active) setActive(next); setVisited(current => current.has(next) ? current : new Set([...current, next])); }, [library.loaded, active, definition.requiresLibrary, hasLibrary]);
-  return <Tooltip.Provider delayDuration={350}><div className="rt-window"><header className="rt-titlebar" data-tauri-drag-region><div className="rt-brand" data-tauri-drag-region>工具箱 <small data-tauri-drag-region>智能表格</small></div><div className="rt-title-actions"><Button variant="ghost" disabled={!history.undoCount || history.busy || tasks.busy} title={history.undoLabel ? `撤回：${history.undoLabel}（Ctrl+Z）` : "没有可撤回的操作"} onClick={() => void undoLastAction()}>↶ 撤回</Button><Button variant="ghost" disabled={!history.redoCount || history.busy || tasks.busy} title={history.redoLabel ? `重做：${history.redoLabel}（Ctrl+Y）` : "没有可重做的操作"} onClick={() => void redoLastAction()}>↷ 重做</Button></div><WindowControls /></header><div className="rt-body"><aside className="rt-nav"><nav aria-label="工具列表">{groups.map(group => <section key={group}><h2>{group}</h2>{tools.filter(tool => tool.group === group).map(tool => <button key={tool.id} className={active === tool.id ? "is-active" : undefined} aria-current={active === tool.id ? "page" : undefined} disabled={tool.requiresLibrary && !hasLibrary} title={tool.requiresLibrary && !hasLibrary ? "需要先在主窗口导入资料库" : tool.description} onClick={() => setActive(tool.id)}><span className="rt-nav-icon"><tool.icon size={15} strokeWidth={1.7} /></span><span><strong>{tool.label}</strong><small>{tool.description}</small></span></button>)}</section>)}</nav></aside><main className="rt-content">{!definition.fullBleed && <header key={active} className="rt-content-header"><h2>{definition.label}</h2><p>{definition.description}</p></header>}<div className="rt-stack">{!library.loaded ? <div className="rt-empty" role="status">正在读取应用状态…</div> : tools.filter(tool => visited.has(tool.id)).map(tool => <section key={tool.id} className={`rt-panel${tool.fullBleed ? " rt-full" : ""}`} hidden={tool.id !== active} aria-label={tool.label}><Suspense fallback={<div className="rt-empty" role="status">正在加载工具…</div>}><tool.component key={library.snapshot?.dataDirectory ?? "unconfigured"} active={tool.id === active} settingsRequest={tool.id === "styleExtraction" ? settingsRequest : undefined} updateRequest={tool.id === "update" ? updateRequest : undefined} /></Suspense></section>)}</div></main></div></div><ConfirmationDialog /><Notices /></Tooltip.Provider>;
+  return <Tooltip.Provider delayDuration={350}><div className="rt-window"><header className="rt-titlebar" data-tauri-drag-region><div className="rt-brand" data-tauri-drag-region>工具箱 <small data-tauri-drag-region>智能表格</small></div><div className="rt-title-actions"><Button variant="ghost" disabled={!history.undoCount || history.busy || tasks.busy} title={history.undoLabel ? `撤回：${history.undoLabel}（Ctrl+Z）` : "没有可撤回的操作"} onClick={() => void undoLastAction()}>↶ 撤回</Button><Button variant="ghost" disabled={!history.redoCount || history.busy || tasks.busy} title={history.redoLabel ? `重做：${history.redoLabel}（Ctrl+Y）` : "没有可重做的操作"} onClick={() => void redoLastAction()}>↷ 重做</Button></div><WindowControls /></header><div className="rt-body"><aside className="rt-nav"><nav aria-label="工具列表">{groups.map(group => <section key={group}><h2>{group}</h2>{tools.filter(tool => tool.group === group).map(tool => <button key={tool.id} className={active === tool.id ? "is-active" : undefined} aria-current={active === tool.id ? "page" : undefined} disabled={tool.requiresLibrary && !hasLibrary} title={tool.requiresLibrary && !hasLibrary ? "需要先在主窗口导入资料库" : tool.description} onClick={() => setActive(tool.id)}><span className="rt-nav-icon"><tool.icon size={15} strokeWidth={1.7} /></span><span><strong>{tool.label}</strong><small>{tool.description}</small></span></button>)}</section>)}</nav></aside><main className="rt-content">{!definition.fullBleed && <header key={active} className="rt-content-header"><h2>{definition.label}</h2><p>{definition.description}</p></header>}<div className="rt-stack">{!library.loaded ? <div className="rt-empty" role="status">正在读取应用状态…</div> : tools.filter(tool => visited.has(tool.id)).map(tool => <section key={tool.id} className={`rt-panel${tool.fullBleed ? " rt-full" : ""}`} hidden={tool.id !== active} aria-label={tool.label}><Suspense fallback={<div className="rt-empty" role="status">正在加载工具…</div>}><tool.component key={library.snapshot?.dataDirectory ?? "unconfigured"} active={tool.id === active} settingsRequest={tool.id === "styleExtraction" ? settingsRequest : undefined} updateRequest={tool.id === "update" ? updateRequest : undefined} comboRequest={tool.id === "comboExport" ? comboRequest : undefined} /></Suspense></section>)}</div></main></div></div><ConfirmationDialog /><Notices /></Tooltip.Provider>;
 }
 export default ToolboxWindow;

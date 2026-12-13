@@ -2,6 +2,7 @@ pub mod rule_files;
 mod content_hash;
 mod image_paths;
 mod delete;
+mod export_combo_json;
 mod export_images;
 mod export_json;
 mod export_prompt_rotation_json;
@@ -28,6 +29,7 @@ use thiserror::Error;
 use crate::db::{Database, DatabaseError};
 
 pub use content_hash::{ContentHashBackfillOutcome, ContentHashProgress};
+pub use export_combo_json::{ComboExportItem, export_combo_zhihuiji_json};
 pub use delete::{RowDeletionError, RowDeletionReport};
 pub use export_images::{
     ImageFileExportMode, ImageFileNaming, ImageFilesExportError, ImageFilesExportOutcome,
