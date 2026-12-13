@@ -28,6 +28,7 @@ mod library_filters;
 pub mod materials;
 mod metadata_fingerprints;
 mod migrations;
+pub(crate) mod multi;
 pub mod negative_presets;
 mod notes;
 mod original_files;

@@ -179,6 +179,26 @@ pub(crate) async fn open_compare_window(
 }
 
 #[tauri::command]
+pub(crate) async fn open_multi_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("multi") {
+        window.show().map_err(error_text)?;
+        window.unminimize().map_err(error_text)?;
+        return window.set_focus().map_err(error_text);
+    }
+    build_hidden_until_ready(
+        WebviewWindowBuilder::new(&app, "multi", WebviewUrl::App("index.html?window=multi".into()))
+            .title("多维对比")
+            .inner_size(1280.0, 820.0)
+            .min_inner_size(960.0, 640.0)
+            .prevent_overflow()
+            .center()
+            .resizable(true)
+            .decorations(false)
+            .skip_taskbar(false),
+    )
+}
+
+#[tauri::command]
 pub(crate) fn focus_main_window(app: tauri::AppHandle) -> Result<(), String> {
     let main = app
         .get_webview_window("main")

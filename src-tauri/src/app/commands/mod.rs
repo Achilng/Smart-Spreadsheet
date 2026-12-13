@@ -17,6 +17,7 @@ pub(crate) mod images;
 pub(crate) mod imports;
 pub(crate) mod library;
 pub(crate) mod maintenance;
+pub(crate) mod multi;
 pub(crate) mod negative_presets;
 pub(crate) mod prompt_docs;
 pub(crate) mod quick_edit;

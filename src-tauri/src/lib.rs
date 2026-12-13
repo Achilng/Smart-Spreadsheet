@@ -15,6 +15,12 @@ pub fn run() {
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(|window, event| {
+            if window.label() == "multi" && matches!(event, tauri::WindowEvent::Destroyed) {
+                use tauri::Manager;
+                window.state::<app::commands::multi::SnapshotRequest>().cancel(None);
+            }
+        })
         .setup(|app| {
             use tauri::Manager;
 
@@ -30,6 +36,7 @@ pub fn run() {
                 None => (locator_path, default_data_dir),
             };
             app.manage(app::AppRuntime::load(locator_path, default_data_dir));
+            app.manage(app::commands::multi::SnapshotRequest::default());
             app.manage(app::llm::Engine::default());
             app.manage(app::agent::Engine::default());
             app::llm::start(app.handle().clone());
@@ -54,6 +61,9 @@ pub fn run() {
             app::commands::style_extraction::apply_style_changes,
             app::commands::windows::open_toolbox_window,
             app::commands::windows::open_compare_window,
+            app::commands::windows::open_multi_window,
+            app::commands::multi::multi_snapshot,
+            app::commands::multi::multi_cancel,
             app::commands::windows::focus_main_window,
             app::commands::agent::open_agent_window,
             app::commands::agent::agent_state,
