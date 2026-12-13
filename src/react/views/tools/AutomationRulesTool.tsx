@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, CheckCircle2, ClipboardCopy, ClipboardPaste, FlaskConical, Import, Plus, Save, Trash2, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, ClipboardCopy, ClipboardPaste, FileOutput, FlaskConical, Import, Plus, Save, Trash2, Zap } from "lucide-react";
 import { formatCount } from "../../../lib/utils/format";
 import { useAutomationRules } from "../../state/tools/automation-rules";
 import { useTasks } from "../../state/tasks";
@@ -19,9 +19,15 @@ export default function AutomationRulesTool() {
   if (c.loading) return <div className="center-state empty-state"><span className="spinner" aria-hidden="true" />正在读取规则…</div>;
   return <div className="automation-rules">
     <div className="rules-layout"><aside className="rules-sidebar"><div className="sidebar-head"><div><strong>规则列表</strong><span>{c.rules.length} 条</span></div><Button variant="primary" size="sm" disabled={busy} onClick={() => c.startNew()}><Plus size={15} />新建</Button></div>
-      <div className="sidebar-transfer"><Button size="sm" disabled={busy} onClick={() => void c.chooseRuleImport()}><Import size={14} />导入 JSON</Button><Menu variant="default" label="导出 JSON" items={exportItems} disabled={busy || !c.rules.length} /><Button size="sm" className="wide-transfer" disabled={busy} onClick={() => c.openRuleTextImport()}><ClipboardPaste size={14} />粘贴 JSON 文本</Button><Button size="sm" className="wide-transfer" disabled={busy || c.copyingPrompt} onClick={() => void c.copyAiRulePrompt()}><ClipboardCopy size={14} />{c.copyingPrompt ? "正在准备…" : "复制 AI 编写提示词"}</Button></div>
+      <div className="sidebar-transfer">
+        <Button size="sm" disabled={busy} onClick={() => void c.chooseRuleImport()}><Import size={14} />导入 JSON</Button>
+        <Menu variant="default" label={<><FileOutput size={14} />导出 JSON</>} items={exportItems} disabled={busy || !c.rules.length} />
+        <Button size="sm" className="wide-transfer" disabled={busy} onClick={() => c.openRuleTextImport()}><ClipboardPaste size={14} />粘贴 JSON 文本</Button>
+        <Button size="sm" className="wide-transfer" disabled={busy || c.copyingPrompt} onClick={() => void c.copyAiRulePrompt()}><ClipboardCopy size={14} />{c.copyingPrompt ? "正在准备…" : "复制 AI 编写提示词"}</Button>
+      </div>
       {c.rules.length === 0 ? <div className="empty-rules empty-state"><Zap size={24} /><strong>还没有规则</strong><p>新建一条规则后，导入图片时就能自动整理。</p></div> : <div className="rule-list">{c.rules.map((rule, index) => <article key={rule.id} className={`${c.selectedId === rule.id ? "is-selected" : ""} ${!rule.enabled ? "is-disabled" : ""}`}><button type="button" className="rule-main" disabled={busy} onClick={() => c.loadRule(rule, true)}><span className="rule-order tabular">{index + 1}</span><span className="rule-copy"><strong title={rule.name}>{rule.name || "未命名规则"}</strong><span className="rule-sub">{c.ruleSubtitle(rule)}</span></span></button><div className="rule-side"><div className="rule-move"><Button size="icon" variant="ghost" aria-label={`上移规则「${rule.name}」`} disabled={busy || index === 0} onClick={() => void c.moveRule(index, -1)}><ArrowUp size={13} /></Button><Button size="icon" variant="ghost" aria-label={`下移规则「${rule.name}」`} disabled={busy || index === c.rules.length - 1} onClick={() => void c.moveRule(index, 1)}><ArrowDown size={13} /></Button></div><Checkbox aria-label={`${rule.enabled ? "停用" : "启用"}规则「${rule.name}」`} checked={rule.enabled} disabled={busy} onCheckedChange={value => void c.toggleRule(rule, value === true)} /></div></article>)}</div>}
     </aside><main className="rule-editor"><header className="editor-head"><div><span className="eyebrow">{c.selectedId === null ? "新规则" : `规则 #${c.selectedId}`}</span><h2 title={c.draft.name}>{c.draft.name.trim() || "未命名规则"}</h2></div><div className="editor-actions">{c.selectedRule && <Button variant="danger" disabled={busy} onClick={() => void c.removeSelectedRule()}><Trash2 size={15} />删除</Button>}<Button variant="primary" disabled={busy || !c.dirty} onClick={() => void c.saveRule()}><Save size={15} />{c.saving ? "保存中…" : "保存规则"}</Button></div></header>
+      <div className="editor-scroll">
       {c.error && <div className="error-banner" role="alert">{c.error}</div>}
       <fieldset className="editor-body" disabled={busy} aria-busy={busy}>
         <section className="editor-section tool-card"><SectionTitle step={1} title="名称与触发时机" description="说明这条规则何时参与自动处理。" /><div className="field-grid"><label className="automation-field"><span>规则名称</span><Input value={c.draft.name} placeholder="例如：识别某个角色" onChange={event => change(() => { c.draft.name = event.target.value; })} /></label><label className="automation-field"><span>说明（可选）</span><Input value={c.draft.description} placeholder="记录这条规则的用途" onChange={event => change(() => { c.draft.description = event.target.value; })} /></label></div><div className="trigger-row"><RuleCheck value={c.draft.enabled} onChange={value => change(() => { c.draft.enabled = value; })}>启用规则</RuleCheck><RuleCheck value={c.draft.runOnImport} onChange={value => change(() => { c.draft.runOnImport = value; })}>新图片导入后自动执行</RuleCheck><RuleCheck value={c.draft.runOnUpdate} onChange={value => change(() => { c.draft.runOnUpdate = value; })}>更新现有图片后自动执行</RuleCheck></div></section>
@@ -34,6 +40,7 @@ export default function AutomationRulesTool() {
           {c.sampleRows.length > 0 && <div className="sample-grid" aria-label="命中示例">{c.sampleRows.map(row => <button type="button" key={row.id} title="在主窗口查看" disabled={c.openingRowId === row.id} onClick={() => void c.openInMain(row.id)}><Thumbnail rowId={row.id} alt={`规则命中图片 ${row.id}`} /><span>#{row.id}</span></button>)}</div>}
         </section>
       </fieldset>
+      </div>
     </main></div>
     <RuleImportDialogs controller={c} />
   </div>;

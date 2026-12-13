@@ -1,16 +1,17 @@
-.ce-page { display:flex; flex-direction:column; gap:14px; min-width:0; }
+.ce-page { display:flex; flex-direction:column; gap:var(--tool-section-gap); min-width:0; }
 .ce-left { justify-content:flex-start; }
 .ce-note { font-size:var(--font-sm); color:var(--text-3)!important; }
 .ce-mode { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:var(--font-sm); color:var(--text-2); }
 
 .ce-presets { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px; }
-.ce-preset { display:flex; align-items:flex-start; gap:9px; min-width:0; padding:9px 11px; border-radius:var(--radius-s); background:var(--surface-2); cursor:pointer; }
-.ce-preset:hover { background:var(--surface-3); }
+.ce-preset { display:flex; align-items:flex-start; gap:9px; min-width:0; padding:9px 11px; border-radius:var(--radius-s); cursor:pointer; }
+.ce-preset:hover { background:var(--hover-wash); }
+.ce-preset:has([aria-checked="true"]) { background:var(--selected-wash); }
 .ce-preset > span { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .ce-preset strong { font-size:var(--font-sm); color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ce-preset small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
-.ce-empty { padding:28px 12px; text-align:center; color:var(--text-3); font-size:var(--font-sm); background:var(--surface-2); border-radius:var(--radius-s); }
+.ce-empty { padding:20px 12px; text-align:center; color:var(--text-3); font-size:var(--font-sm); }
 .ce-table { position:relative; max-height:440px; overflow:auto; border:1px solid var(--border); border-radius:var(--radius-s); background:var(--surface); }
 .ce-grid { display:grid; align-items:stretch; }
 .ce-head { position:sticky; top:0; z-index:2; min-height:40px; background:var(--surface-2); border-bottom:1px solid var(--border); font-size:var(--font-xs); color:var(--text-2); }
@@ -33,18 +34,19 @@
 .ce-cell.is-duplicate { opacity:.55; }
 .ce-cell small { font-size:11px; color:var(--warning); }
 
-.ce-footer { position:sticky; bottom:0; z-index:3; }
+.ce-footer { position:sticky; bottom:0; z-index:3; padding:14px 0; border-top:1px solid var(--border); background:var(--surface-2); }
 .ce-footer b { color:var(--accent); font-variant-numeric:tabular-nums; }
 
 .ce-bindings { display:flex; flex-direction:column; gap:10px; margin:0 0 12px; padding:0; list-style:none; max-height:52vh; overflow:auto; }
-.ce-binding { display:flex; flex-direction:column; gap:9px; padding:11px 12px; border-radius:var(--radius-s); background:var(--surface-2); }
+.ce-binding { display:flex; flex-direction:column; gap:9px; padding:10px 0; }
+.ce-binding + .ce-binding { border-top:1px solid var(--border); }
 .ce-binding-head { display:flex; align-items:center; gap:9px; }
 .ce-binding-index { flex:none; width:22px; height:22px; display:grid; place-items:center; border-radius:50%; background:var(--surface-3); font-size:var(--font-xs); color:var(--text-2); }
 .ce-binding-target { flex:1; min-width:0; }
 .ce-binding-presets { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:var(--font-sm); color:var(--text-2); }
-.ce-chip { padding:3px 10px; border-radius:999px; border:1px solid var(--border-strong); background:var(--surface); font-size:var(--font-xs); color:var(--text-2); cursor:pointer; }
-.ce-chip:hover { border-color:var(--border-hover); }
-.ce-chip[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent-soft-border); color:var(--accent); font-weight:600; }
+.ce-chip { padding:4px 10px; border-radius:var(--radius-s); border:0; background:transparent; font-size:var(--font-xs); color:var(--text-2); cursor:pointer; }
+.ce-chip:hover { background:var(--hover-wash); }
+.ce-chip[aria-pressed="true"] { background:var(--selected-wash); color:var(--accent-hover); font-weight:600; }
 
 .ce-math { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; color:var(--text-2); }
 .ce-math b { font-size:var(--font-lg); color:var(--text); font-variant-numeric:tabular-nums; margin-right:2px; }

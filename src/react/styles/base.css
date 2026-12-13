@@ -203,13 +203,6 @@ select:disabled { opacity: .55; cursor: not-allowed; }
   animation: app-spin .8s linear infinite;
 }
 
-.tool-card {
-  border: 0;
-  border-radius: var(--radius-m);
-  background: var(--surface);
-  box-shadow: var(--elev-1);
-}
-
 .step-badge {
   display: grid;
   place-items: center;
@@ -217,8 +210,8 @@ select:disabled { opacity: .55; cursor: not-allowed; }
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--selected-wash);
+  color: var(--accent-hover);
   font-size: var(--font-sm);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -233,9 +226,8 @@ select:disabled { opacity: .55; cursor: not-allowed; }
   display: grid;
   gap: 3px;
   min-width: 0;
-  padding: 12px;
-  border-radius: var(--radius-s);
-  background: var(--surface-2);
+  padding: 8px 0;
+  text-align: center;
 }
 .metric-grid strong { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .metric-grid span { color: var(--text-3); font-size: var(--font-xs); }
@@ -253,15 +245,14 @@ select:disabled { opacity: .55; cursor: not-allowed; }
   min-width: 0;
   padding: 5px;
   border: 0;
-  box-shadow: var(--elev-2);
   border-radius: calc(var(--radius-xs) + 5px);
-  background: var(--surface);
+  background: transparent;
   color: var(--text-3);
   font-size: var(--font-xs);
   text-align: center;
-  transition: border-color var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out);
 }
-.sample-grid > button:hover:not(:disabled) { border-color: var(--accent); }
+.sample-grid > button:hover:not(:disabled) { background: var(--hover-wash); }
 
 .shimmer {
   background: linear-gradient(100deg, var(--surface-2) 40%, var(--surface-3) 50%, var(--surface-2) 60%);

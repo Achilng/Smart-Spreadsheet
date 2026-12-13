@@ -122,7 +122,12 @@ export default function StyleExtractionTool({ active, settingsRequest = 0 }: { a
   }
   const channelsPicker = <div className="llm-channel-picks">{enabled.map(c => <label key={c.id}><Checkbox checked={channels.includes(c.id)} disabled={busy} onCheckedChange={value => setChannels(current => value ? [...current, c.id] : current.filter(id => id !== c.id))} />{c.name}<small>{c.model} · {c.concurrency} 并发</small></label>)}</div>;
 
-  return <ToolPage><div className="llm-tabs" role="tablist" aria-label="LLM 工作台"><Button role="tab" aria-selected={tab === "tasks"} variant={tab === "tasks" ? "primary" : "ghost"} onClick={() => setTab("tasks")}>提取任务</Button><Button role="tab" aria-selected={tab === "settings"} variant={tab === "settings" ? "primary" : "ghost"} onClick={() => setTab("settings")}><Settings2 size={15} />渠道设置{dirty ? " · 未保存" : ""}</Button><Button role="tab" aria-selected={tab === "exchange"} variant={tab === "exchange" ? "primary" : "ghost"} onClick={() => setTab("exchange")}>JSON 导入 / 导出</Button><Button role="tab" aria-selected={tab === "matching"} variant={tab === "matching" ? "primary" : "ghost"} onClick={() => setTab("matching")}>复用白名单{dirty ? " · 未保存" : ""}</Button></div>
+  return <ToolPage><div className="llm-tabs" role="tablist" aria-label="LLM 工作台">
+    <Button role="tab" aria-selected={tab === "tasks"} onClick={() => setTab("tasks")}>提取任务</Button>
+    <Button role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}><Settings2 size={15} />渠道设置{dirty ? " · 未保存" : ""}</Button>
+    <Button role="tab" aria-selected={tab === "exchange"} onClick={() => setTab("exchange")}>JSON 导入 / 导出</Button>
+    <Button role="tab" aria-selected={tab === "matching"} onClick={() => setTab("matching")}>复用白名单{dirty ? " · 未保存" : ""}</Button>
+  </div>
     <ToolError error={error ?? selectionError} />
     {snapshot && <ToolCard><div className="llm-preferences"><label><Checkbox checked={snapshot.settings.autoImport} disabled={busy} onCheckedChange={value => void perform(() => toggleSetting("autoImport", value === true))} /><span><strong>导入图片时自动提取</strong><small>只处理本次新增图片；忽略白名单后相同的正文共用结果，不重复调用。</small></span></label><label><Checkbox checked={snapshot.settings.autoResume} disabled={busy} onCheckedChange={value => void perform(() => toggleSetting("autoResume", value === true))} /><span><strong>默认继续未完成工作</strong><small>重新打开资料库后继续未完成任务，手动暂停的任务保持暂停。</small></span></label></div></ToolCard>}
     {!snapshot && !error && <ToolCard><p>正在读取 LLM 工作台…</p></ToolCard>}

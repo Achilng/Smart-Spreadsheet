@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, Search, Undo2, Redo2 } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import * as api from "../../../lib/api";
 import { errorText, formatCount } from "../../../lib/utils/format";
 import { notifyMainStateChanged } from "../../../lib/windows/library-events";
 import { openRowInMainWindow } from "../../../lib/windows/toolbox";
-import { recordHistory, redoLastAction, undoLastAction, useHistory } from "../../state/history";
+import { recordHistory, useHistory } from "../../state/history";
 import { notify } from "../../state/notices";
 import { runTask, useTasks } from "../../state/tasks";
 import { Button, Checkbox, Input, Modal, Textarea } from "../../ui/controls";
@@ -199,12 +199,9 @@ export default function QuickEditTool() {
   const visibleTargets = targetIsTag ? tags.filter(tag => tag.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) : groups.filter(group => group.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const summary = preview ? previewSummary(preview) : "";
   return <div className="r-quick-edit">
-    <div className="qe-operation-bar"><div className="qe-switcher" role="group" aria-label="快速整理操作类型">
-      {([["tag", "添加 Tag"], ["group", "批量分组"], ["artist", "提示词操作"]] as const).map(([key, label]) => <Button key={key} disabled={busy} aria-pressed={operation === key} className={operation === key ? "is-active" : ""} onClick={() => { if (key !== operation) { setOperation(key); setCreator(null); setNewName(""); invalidate(); } }}>{label}</Button>)}
-    </div><div className="qe-history">
-      <Button variant="ghost" disabled={!history.undoCount || busy} title={history.undoLabel ? `撤回：${history.undoLabel}` : "没有可撤回的操作"} onClick={() => void undoLastAction()}><Undo2 size={14} />撤回</Button>
-      <Button variant="ghost" disabled={!history.redoCount || busy} title={history.redoLabel ? `重做：${history.redoLabel}` : "没有可重做的操作"} onClick={() => void redoLastAction()}><Redo2 size={14} />重做</Button>
-    </div></div>
+    <div className="qe-switcher" role="group" aria-label="快速整理操作类型">
+      {([["tag", "添加 Tag"], ["group", "批量分组"], ["artist", "提示词操作"]] as const).map(([key, label]) => <Button key={key} disabled={busy} aria-pressed={operation === key} onClick={() => { if (key !== operation) { setOperation(key); setCreator(null); setNewName(""); invalidate(); } }}>{label}</Button>)}
+    </div>
     <div className="qe-layout"><div className="qe-rule-column">
       <section className="qe-card"><Step number={1} title={operation === "artist" ? "输入需要修正的画师名" : "输入提示词组合"} description={operation === "artist" ? "一次处理一个画师名，不需要填写 artist: 前缀。" : "组合中的每一项都必须存在，顺序和位置不限。"} />
         {operation === "artist" ? <Input value={artist} maxLength={240} disabled={busy} placeholder="例如：parsley_f" aria-label="需要添加 artist 前缀的画师名" onChange={event => { setArtist(event.target.value); invalidate(); }} />
@@ -223,7 +220,7 @@ export default function QuickEditTool() {
         {!targetIsTag && <>{groupId !== null && <p className="qe-selected">目标：{groups.find(group => group.id === groupId)?.name}</p>}<label className="qe-scope"><Checkbox checked={onlyUngrouped} disabled={busy} onCheckedChange={checked => { setOnlyUngrouped(checked === true); invalidate(); }} /><span><strong>仅处理未分组的图片</strong><small>已有任意分组的命中图片会跳过，不会从原分组移出。</small></span></label></>}
       </section>}
     </div>
-    <section className="qe-card qe-preview" aria-busy={Boolean(working)}><div className="qe-preview-heading"><div><h3>执行预览</h3><p>先扫描并确认影响范围，再执行修改。</p></div><Button disabled={!canPreview} onClick={() => void runPreview()}>{working === "preview" ? "扫描中…" : "预览匹配结果"}</Button></div>
+    <section className="qe-card qe-preview" aria-busy={Boolean(working)}><div className="qe-preview-heading"><div><h3>执行预览</h3><p>先扫描并确认影响范围，再执行修改。</p></div><Button variant={preview ? "default" : "primary"} disabled={!canPreview} onClick={() => void runPreview()}>{working === "preview" ? "扫描中…" : "预览匹配结果"}</Button></div>
       {loadError && <div className="qe-error" role="alert">{loadError}<Button variant="ghost" disabled={busy || loading} onClick={() => void refreshLists()}>重新读取</Button></div>}
       {error && <p className="qe-error" role="alert">{error}</p>}
       {preview ? <><div className={`qe-metrics ${isArtist(preview) ? "is-artist" : ""}`}><Metric value={preview.scannedRows} label="扫描图片" />{!isArtist(preview) && <Metric value={preview.matchedRows} label="命中组合" />}<Metric value={preview.rowsNeedingChanges} label={isArtist(preview) ? "需要修正" : "需要修改"} highlight />{isArtist(preview) ? <Metric value={preview.promptFieldsNeedingChanges} label="涉及提示词字段" /> : isTag(preview) ? <Metric value={preview.alreadyTaggedRows} label="已有全部 Tag" /> : <Metric value={preview.onlyUngrouped ? preview.skippedGroupedRows : preview.alreadyInGroupRows} label={preview.onlyUngrouped ? "跳过已分组" : "已在目标分组"} />}</div>
