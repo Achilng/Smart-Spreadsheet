@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Columns2, Expand, Grid2X2, Images, LayoutGrid, Orbit, RefreshCw, RotateCcw, Table2, ZoomIn } from "lucide-react";
+import { Columns2, Expand, Grid2X2, Images, LayoutGrid, Orbit, PanelLeft, RefreshCw, RotateCcw, Table2, ZoomIn } from "lucide-react";
 import { getMultiSource, locateMulti } from "../../../lib/windows/multi";
 import { errorText, formatCount } from "../../../lib/utils/format";
-import { Button, Segmented } from "../../ui/controls";
+import { Button, Segmented, Slider } from "../../ui/controls";
 import { useRevealWindow } from "../../ui/reveal-window";
 import { WindowControls } from "../../ui/WindowControls";
 import { Notices } from "../../ui/Notices";
@@ -138,6 +138,8 @@ function Workspace({ batch }: { batch: Batch }) {
   const [base, pin] = useState<number | null>(null);
   const [center, setCenter] = useState<number | null>(null);
   const [pair, setPair] = useState<PairProps["pair"]>([null, null]);
+  const [showPinnedPanel, setShowPinnedPanel] = useState(false);
+  const comparingBase = view === "pair" && base !== null && pair.includes(base) && !pair.includes(null);
   const [replacing, setReplacing] = useState<0 | 1 | null>(null);
   const table = view === "table" || view === "facets";
   const data = useMemo(() => buildData(batch, artists, batch.presets), [batch, artists]);
@@ -197,6 +199,9 @@ function Workspace({ batch }: { batch: Batch }) {
         <Arrangement {...control} />
       </div>}
       {view === "star" && center !== null && <Size {...{ size, setSize, toggleOverview }} />}
+      {comparingBase && <Button className="md-right" size="sm" aria-expanded={showPinnedPanel} onClick={() => setShowPinnedPanel(!showPinnedPanel)}>
+        <PanelLeft size={15} />{showPinnedPanel ? "收起基准图" : "展开基准图"}
+      </Button>}
     </nav>
     {waiting && view !== "pair" && <div className="md-alert">
       {replacing === null ? `已选 A · #${pair[0]}，还缺一张 B` : `正在替换 ${slot ? "B" : "A"}`}
@@ -220,7 +225,7 @@ function Workspace({ batch }: { batch: Batch }) {
         <Size {...{ size, setSize, toggleOverview }} />
       </div>
     </>}
-    <div className="md-stage">
+    <div className="md-stage" data-fold-base={comparingBase && !showPinnedPanel}>
       {base !== null && <Base {...display} {...actions} id={base} />}
       {table && <Grid key={`${view}:${gridVersion}`} {...display} {...{ matrix, size, setSize, expanded, limited, selecting, stackRevision }} onSelectEnd={end} />}
       {view === "star" && <Star {...display} id={center} center={actions.center} back={back} size={size} />}
@@ -246,6 +251,9 @@ function Size({ size, setSize, toggleOverview }: { size: number; setSize: (value
     <Button size="sm" variant="ghost" aria-pressed={size === overviewSize} onClick={toggleOverview}>
       {size === overviewSize ? "恢复大小" : "看全貌"}
     </Button>
-    <label className="md-size"><ZoomIn size={15} />图片大小<input type="range" min={overviewSize} max={360} value={size} onChange={event => setSize(event.target.valueAsNumber)} /></label>
+    <div className="md-size"><ZoomIn size={15} />图片大小
+      <Slider aria-label="图片大小" min={overviewSize} max={360} value={[size]} onValueChange={([value]) => setSize(value)} />
+      <span>{size} px</span>
+    </div>
   </div>;
 }

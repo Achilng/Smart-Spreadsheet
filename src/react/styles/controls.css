@@ -252,9 +252,9 @@
 }
 .r-slider-thumb:hover { transform: scale(1.08); }
 .r-slider-thumb:active { cursor: grabbing; transform: scale(1.12); box-shadow: 0 0 0 4px var(--accent-soft), 0 1px 3px rgb(16 24 40 / 16%); }
-.r-workspace .r-slider-track { background: var(--press-wash); }
-.r-workspace .r-slider-thumb { width: 14px; height: 14px; background: var(--text-3); box-shadow: none; }
-.r-workspace .r-slider-thumb:is(:hover, :active, :focus-visible) { background: var(--accent); box-shadow: var(--focus-ring); }
+:is(.r-workspace, .md-window) .r-slider-track { background: var(--press-wash); }
+:is(.r-workspace, .md-window) .r-slider-thumb { width: 14px; height: 14px; background: var(--text-3); box-shadow: none; }
+:is(.r-workspace, .md-window) .r-slider-thumb:is(:hover, :active, :focus-visible) { background: var(--accent); box-shadow: var(--focus-ring); }
 
 /* ---- Tooltip ---- */
 .r-tooltip {
