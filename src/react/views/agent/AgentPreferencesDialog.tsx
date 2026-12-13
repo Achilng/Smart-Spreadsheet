@@ -96,7 +96,7 @@ function PreferencesForm({ state, catalogs, loadModels, onClose, onSaved }: {
   };
 
   return <Modal open onClose={onClose} busy={saving} title="助手使用的模型" width={530}
-    description="渠道和 Key 来自工具箱「模型设置」。助手需要支持 Responses 接口和工具调用的模型。"
+    description="模型需支持 Responses 接口和工具调用。"
     onEscapeKeyDown={event => {
       if (!expanded || event.isComposing) return;
       event.preventDefault();
@@ -138,14 +138,14 @@ function PreferencesForm({ state, catalogs, loadModels, onClose, onSaved }: {
         {expanded && <ModelPicker channel={channel} model={model} models={catalog?.models ?? NO_MODELS}
           recent={saved.channelModels[channel.id]?.recent ?? NO_MODELS} onChoose={chooseModel} />}
       </div>
-      {!expanded && <p className="ag-hint">如果模型不支持调节思考强度，请选「模型默认」。</p>}
+      {!expanded && <p className="ag-hint">不支持调整思考强度时，选「模型默认」。</p>}
       {!expanded && <div className="field"><span className="field-label">上下文长度</span>
         <div className="ag-context-input">
           <input type="number" className="r-input" inputMode="numeric" min={16} max={10000} step={1} value={contextK} disabled={saving}
             aria-label="上下文长度（千 tokens）" onChange={event => { setContextK(event.target.value); setSaveError(""); }} />
           <span>k tokens</span>
         </div>
-        <p className="ag-hint">对话快到这个长度时，会自动把较早的内容整理成摘要再继续。不清楚模型上限就保持 200k。</p>
+        <p className="ag-hint">接近上限时自动摘要早期对话。</p>
       </div>}
       {saveError && <p className="ag-hint" role="alert">{saveError}</p>}
     </div>}

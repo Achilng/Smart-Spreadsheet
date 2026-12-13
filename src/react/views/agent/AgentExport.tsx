@@ -151,6 +151,5 @@ export function ExportCard({ display, conversationId, exported, busy }: {
         <FolderOutput size={14} />{running ? "导出中…" : done && !failed ? "再导出一份" : "选择位置并导出"}
       </Button>
     </div>
-    {!done && <p className="ag-hint">助手不会自己写文件；点按钮后由你选择保存位置</p>}
   </section>;
 }

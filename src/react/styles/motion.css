@@ -41,7 +41,7 @@
 :is(.r-page-head > *, .r-page-toolbar, .rt-content-header > *, .r-detail-header) {
   animation: r-content-in var(--dur-base) var(--ease-out) backwards;
 }
-:is(.r-page-head > :nth-child(2), .rt-content-header > p) { animation-delay: var(--stagger-step); }
+.r-page-head > :nth-child(2) { animation-delay: var(--stagger-step); }
 .r-page-toolbar { animation-delay: calc(var(--stagger-step) * 2); }
 .qe-preview { --enter-index: 2; }
 .automation-rules .sidebar-transfer, .rc-side .diff-tabs { --enter-index: 1; }

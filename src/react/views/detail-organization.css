@@ -15,7 +15,6 @@
 .rd-picker-list > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: var(--radius-s); background: transparent; color: var(--text); font: inherit; font-size: var(--font-sm); text-align: left; overflow-wrap: anywhere; }
 .rd-picker-list > button:hover:not(:disabled), .rd-picker-tags button:hover:not(:disabled) { background: var(--surface-2); }
 .rd-picker-list svg { flex: none; }
-.rd-picker-help { margin: 10px 0 0; color: var(--text-2); font-size: var(--font-xs); }
 .rd-picker button:disabled { opacity: .5; cursor: default; }
 .rd-representative { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 4px; border: 0; border-radius: var(--radius-full); padding: 5px 8px; background: var(--surface); color: var(--text); box-shadow: var(--elev-1); font: inherit; font-size: var(--font-xs); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .rd-representative[data-active="true"], .rd-preview:hover .rd-representative, .rd-preview:focus-within .rd-representative { opacity: 1; }

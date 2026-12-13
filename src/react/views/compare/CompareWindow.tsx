@@ -143,7 +143,7 @@ export function CompareWindow() {
       <div className="compare-body">
         {state.sampleLoading ? <div className="state-page" role="status"><span className="rc-image-loading" /><h1>正在准备对比</h1><p>读取样本与关联图片…</p></div>
           : state.sampleError ? <div className="state-page"><Images size={32} /><h1>样本加载失败</h1><p role="alert">{state.sampleError}</p><Button onClick={() => void refreshCompare()}>重新加载</Button></div>
-            : !sample ? <div className="state-page"><Images size={36} /><h1>从一张图片开始</h1><p>在主窗口右键图片，选择“对比”，探索画师、提示词与模型之间的关联。</p></div>
+            : !sample ? <div className="state-page"><Images size={36} /><h1>在主窗口右键图片，选择「对比」</h1></div>
               : <>
                 <div className="workspace" hidden={Boolean(state.target)}>
                   <aside className="sidebar" aria-label="对比样本与关系">

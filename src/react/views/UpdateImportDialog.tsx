@@ -16,9 +16,9 @@ export function UpdateImportDialog({ onClose }: { onClose: () => void }) {
       if (typeof path === "string") { onClose(); await runExistingImageUpdate(path); }
     } catch (failure) { setError(errorText(failure)); } finally { setChoosing(false); }
   };
-  return <Modal open onClose={onClose} title="更新现有图片" description="重新读取原图中的 NovelAI 元数据，更新资料库中已有的记录。" width={520} busy={busy || choosing}
+  return <Modal open onClose={onClose} title="更新现有图片" description="从原图重新读取 NovelAI 元数据，不导入新图片。" width={520} busy={busy || choosing}
     footer={<><Button disabled={busy || choosing} onClick={onClose}>取消</Button><Button disabled={busy || choosing} onClick={() => void choose(true)}>选择压缩包</Button><Button variant="primary" disabled={busy || choosing} onClick={() => void choose(false)}>选择文件夹</Button></>}>
-    <div className="r-explanation"><strong>只更新现有图片，不会追加新图片：</strong><ul><li>优先按原路径匹配；原图搬家后，继续按文件内容或完整 NovelAI 元数据匹配。</li><li>匹配到多条记录时不自动覆盖。</li><li>更新提示词、画师串和图片指纹，保留 Tag、分组和行 ID。</li><li>忽略新图片；缺失或读取失败的旧图片保留原数据。</li><li><strong>有图片被更新时，会清空撤销和重做记录。</strong></li></ul></div>
+    <div className="r-explanation"><strong>有图片更新时，将清空撤销和重做记录。</strong><ul><li>先按原路径匹配，再按文件内容或完整元数据匹配。跳过多重匹配、缺失或读取失败的图片。</li><li>更新提示词、画师串和图片指纹，保留 Tag、分组和行 ID。</li></ul></div>
     {error && <p role="alert" className="r-field-error">{error}</p>}
   </Modal>;
 }

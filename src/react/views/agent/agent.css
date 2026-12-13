@@ -90,7 +90,6 @@
   .chat-item-more:hover, .chat-item-more[data-state="open"] { background: var(--chat-active); color: var(--text); }
   .chat-item.has-menu .chat-item-main { padding-right: 4px; }
   .chat-side-empty { padding: 8px 12px; font-size: 13px; color: var(--text-3); }
-  .chat-side-note { flex: none; padding: 12px 22px 18px; font-size: 12px; line-height: 1.65; color: var(--text-3); }
 
   .chat-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   /* The window has no native frame: the head is the drag handle and carries the window buttons. */
@@ -117,7 +116,6 @@
   .chat-hero-mark { display: grid; place-items: center; margin-bottom: 4px; color: var(--accent); }
   .chat-hero-mark .icon { width: 34px; height: 34px; }
   .chat-hero h2 { font-size: 28px; font-weight: 600; letter-spacing: -.01em; line-height: 1.35; }
-  .chat-hero p { max-width: 32em; font-size: 14px; line-height: 1.7; color: var(--text-2); }
 
   .msg { min-width: 0; }
   .msg-user { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(82%, 600px); }

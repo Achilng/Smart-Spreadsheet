@@ -470,7 +470,7 @@
   max-width: 420px;
   color: var(--text-2);
 }
-.r-startup-card h1 { margin: 0 0 12px; color: var(--text); font-size: var(--font-page); }
+.r-startup-card h1 { margin: 0 0 24px; color: var(--text); font-size: var(--font-page); }
 .r-startup-card p { margin: 0 0 24px; font-size: var(--font-md); line-height: 1.8; overflow-wrap: anywhere; text-wrap: balance; }
 .r-startup-card > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .r-startup-card small { display: block; margin-top: 14px; color: var(--text-3); font-size: var(--font-xs); }

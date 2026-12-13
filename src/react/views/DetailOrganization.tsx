@@ -111,7 +111,6 @@ export function DetailTags({ row }: { row: RowRecord }) {
         <p className="rd-picker-label">{query ? "搜索结果" : "可用标签"}</p>
         <div className="rd-picker-list">{suggestions.map(tag => <button key={tag.name} type="button" disabled={busy} onClick={() => add(tag.name)}><span>{tag.name}</span><Plus size={13} /></button>)}{query.trim() && !tags.some(tag => tag.name.toLocaleLowerCase() === query.trim().toLocaleLowerCase()) && <button type="button" disabled={busy} onClick={() => add(query)}>新建“{query.trim()}”</button>}{!suggestions.length && !query && <p className="r-muted">输入名称即可新建标签</p>}</div>
         {busy && <p className="r-muted" role="status">正在保存…</p>}{error && <p className="r-field-error" role="alert">保存失败：{error}</p>}
-        <p className="rd-picker-help">即时保存 · 可使用撤销恢复</p>
       </Popover.Content></Popover.Portal>
     </Popover.Root>
   </div>;

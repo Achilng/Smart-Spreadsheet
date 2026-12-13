@@ -170,32 +170,31 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const emptyLabel = mode === "artists" ? "没有画师串" : "没有正向提示词";
 
   const sourceText = source.kind === "picked"
-    ? `用的是你在主窗口右键时选中的 ${formatCount(source.count)} 张图。`
+    ? `右键选中的 ${formatCount(source.count)} 张图片`
     : !snapshot ? "正在读取主窗口的选择…"
-      : snapshot.count > 0 ? `用的是主窗口勾选的 ${formatCount(snapshot.count)} 张图。`
-        : `主窗口没有勾选图片，用的是当前筛选出来的${sources ? ` ${formatCount(sources.total)} 张` : ""}图。`;
+      : snapshot.count > 0 ? `主窗口已选 ${formatCount(snapshot.count)} 张`
+        : `主窗口筛选结果${sources ? ` · ${formatCount(sources.total)} 张` : ""}`;
 
   return <ToolPage><div className="ce-page">
     <ToolCard>
-      <div className="rt-row"><span className="rt-step">1</span><div><h3>用哪些图</h3><p>{sourceText}想换图的话，回主窗口重新勾选或筛选，这里会自动跟着变。</p></div></div>
+      <div className="rt-row"><span className="rt-step">1</span><div><h3>图片来源</h3><p>{sourceText}</p></div></div>
       <div className="rt-actions ce-left">
         <Button onClick={() => void focusMainWindow().catch(cause => setError(`无法切换到主窗口：${errorText(cause)}`))}>回主窗口挑图</Button>
         {source.kind === "picked" && <Button variant="ghost" onClick={() => setSource({ kind: "main" })}>改用主窗口现在的选择</Button>}
       </div>
       <div className="ce-mode"><span>导出时「正向」写：</span><Segmented label="正向写什么" value={mode} onChange={setMode} options={[{ value: "positive", label: "图片的正向提示词" }, { value: "artists", label: "画师串" }]} /></div>
-      {tooMany ? <p className="rt-warning">这次选到了 {formatCount(sources.total)} 张图，一次最多 {formatCount(sources.limit)} 张。请回主窗口勾选或筛选出少一些的图。</p>
-        : sources && <p className="ce-note">{loading ? "正在读取…" : `能用 ${formatCount(rows.length)} 张`}{skipped ? `，另有 ${formatCount(skipped)} 张${emptyLabel}，已跳过` : ""}。</p>}
+      {tooMany && <p className="rt-warning">已选 {formatCount(sources.total)} 张，单次上限 {formatCount(sources.limit)} 张。</p>}
     </ToolCard>
 
     <ToolCard>
-      <div className="rt-row"><span className="rt-step">2</span><div><h3>选负面</h3><p>勾上的每个负面，都会成为下面表格里的一列。</p></div></div>
+      <div className="rt-row"><span className="rt-step">2</span><h3>选择负面</h3></div>
       <div className="rt-actions ce-left">
         <Button size="sm" disabled={!presets.length} onClick={() => setChosenIds(presets.map(preset => preset.id))}><ListChecks size={14} />全选</Button>
         <Button size="sm" disabled={!columns.length} onClick={() => setChosenIds([])}><ListX size={14} />全不选</Button>
         <Button size="sm" variant="ghost" onClick={() => setManagerOpen(true)}><Settings2 size={14} />登记 / 管理负面…</Button>
       </div>
       {!presetsLoaded ? <p className="ce-note">正在读取登记的负面…</p>
-        : !presets.length ? <p className="ce-note">还没有登记过负面。点「登记 / 管理负面」，给常用的一整段负面起个名字，就能在这里用了。</p>
+        : !presets.length ? <p className="ce-note">请先登记负面。</p>
           : <div className="ce-presets">{presets.map(preset => <label key={preset.id} className="ce-preset" title={preset.text}>
             <Checkbox checked={chosenIds.includes(preset.id)} onCheckedChange={value => togglePreset(preset.id, value === true)} />
             <span><strong>@{preset.name}</strong><small>{preset.text}</small></span>
@@ -203,7 +202,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
     </ToolCard>
 
     <ToolCard>
-      <div className="rt-row"><span className="rt-step">3</span><div><h3>搭配</h3><p>表格里每一行是一张图，每一列是一个负面，<b>打了勾的格子就会导出</b>。新加进来的图和负面默认全部打勾，不想要的点一下取消。点列标题可以整列勾选，点图片左边的勾可以整行勾选。</p></div></div>
+      <div className="rt-row"><span className="rt-step">3</span><div><h3>搭配</h3><p>仅导出勾选项。新增行列默认全选。</p></div></div>
       <div className="rt-actions ce-left">
         <Button size="sm" disabled={!rows.length || !columns.length} onClick={() => setAll(true)}>全部打勾</Button>
         <Button size="sm" disabled={!rows.length || !columns.length} onClick={() => setAll(false)}>全部取消</Button>
@@ -246,15 +245,14 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
     <ToolError error={error ?? selectionError} />
     <footer className="rt-row rt-card ce-footer">
       <div>
-        {!rows.length || !columns.length ? <p>选好图和负面后，这里会算出一共要导出多少条。</p>
-          : <p className="ce-math" aria-label="导出条数计算">
+        {rows.length > 0 && columns.length > 0 && <p className="ce-math" aria-label="导出条数计算">
             <span><b>{formatCount(rows.length)}</b> 张图</span><i>×</i><span><b>{formatCount(columns.length)}</b> 个负面</span><i>=</i><span><b>{formatCount(totalCells)}</b> 种搭配</span>
             {uncheckedCells > 0 && <><i>−</i><span className="is-minus"><b>{formatCount(uncheckedCells)}</b> 格没打勾</span></>}
             {duplicates > 0 && <><i>−</i><span className="is-minus"><b>{formatCount(duplicates)}</b> 格重复</span></>}
             <i>=</i><span className="is-result">导出 <b>{formatCount(plan.items.length)}</b> 条</span>
           </p>}
         <small>
-          {[plan.items.length && plan.emptyRows ? `${formatCount(plan.emptyRows)} 张图一个负面都没勾，不会出现在文件里` : "", skipped ? `另有 ${formatCount(skipped)} 张${emptyLabel}，没算进来` : "", plan.items.length > COMBO_WARN_COUNT ? `超过 ${COMBO_WARN_COUNT} 条，导出前会再确认一次` : ""].filter(Boolean).join("；") || "名字是「#图片编号_序号」，例如 #12345_1、#12345_2；格式与智绘姬 JSON 相同。"}
+          {[plan.items.length && plan.emptyRows ? `${formatCount(plan.emptyRows)} 张未勾选负面，不导出` : "", skipped ? `已跳过 ${formatCount(skipped)} 张${emptyLabel}` : "", plan.items.length > COMBO_WARN_COUNT ? `超过 ${COMBO_WARN_COUNT} 条，导出前需确认` : ""].filter(Boolean).join("；")}
         </small>
       </div>
       <Button variant="primary" disabled={!plan.items.length || exporting || busy} onClick={() => void runExport()}>{exporting ? "正在导出…" : "导出 JSON…"}</Button>

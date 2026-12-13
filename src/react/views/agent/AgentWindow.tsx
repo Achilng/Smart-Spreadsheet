@@ -527,7 +527,6 @@ export function AgentWindow() {
           </div>)}
           {state && state.conversations.length === 0 && <p className="chat-side-empty">还没有对话</p>}
         </nav>
-        <p className="chat-side-note">在「操作记录」中可撤销最近 100 次修改。</p>
       </aside>
 
       <div className={`chat-main${empty ? " is-empty" : ""}`}
@@ -547,7 +546,7 @@ export function AgentWindow() {
 
         {loadError ? <div className="chat-fail"><h2>整理助手暂时不可用</h2><p>{loadError}</p><Button onClick={() => void reloadState()}>重试</Button></div>
           : page === "operations" ? <div className="chat-scroll"><div className="chat-thread is-list">
-            <p className="chat-lede">保留最近 100 次修改。关掉窗口或重启后也能撤销；撤销时，之后又被改过的图片会保留现状。</p>
+            <p className="chat-lede">保留最近 100 次修改。撤销时跳过后来改过的图片。</p>
             {operations.length === 0 ? <p className="ag-empty">还没有执行过修改。</p> : operations.map(operation => <OperationCard key={operation.id} operation={operation} onChanged={() => void reloadOperations()} />)}
           </div></div>
             : <>
@@ -555,7 +554,6 @@ export function AgentWindow() {
                 {!current && <div className="chat-hero">
                   <span className="chat-hero-mark" aria-hidden="true"><Sparkles className="icon lg" /></span>
                   <h2>想怎么整理图片？</h2>
-                  <p>修改前我会先给你预览，不会改动原图文件。</p>
                 </div>}
                 {blocks.map(renderBlock)}
                 {running && live.text && <div className="msg msg-assistant"><Markdown text={live.text} streaming /></div>}
@@ -563,7 +561,7 @@ export function AgentWindow() {
               <div className="chat-dock">
                 <form className="chat-composer" onSubmit={event => { event.preventDefault(); void send(); }} onClick={event => { if (!(event.target instanceof Element && event.target.closest("button"))) inputRef.current?.focus(); }}>
                   <input ref={fileInput} type="file" hidden multiple accept={attachmentAccept} onChange={event => { if (event.currentTarget.files) addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
-                  {files.length > 0 && <><div className="ag-file-list">{files.map((file, i) => <DraftAttachment key={`${file.name}-${file.lastModified}-${file.size}-${i}`} file={file} disabled={sending} onRemove={() => setFiles(old => old.filter((_, at) => at !== i))} />)}</div><small className="ag-file-note">原图保存在本地。查生成信息不发送画面；需要看图时发送预览或局部。PDF 和文本会发送给模型。</small></>}
+                  {files.length > 0 && <><div className="ag-file-list">{files.map((file, i) => <DraftAttachment key={`${file.name}-${file.lastModified}-${file.size}-${i}`} file={file} disabled={sending} onRemove={() => setFiles(old => old.filter((_, at) => at !== i))} />)}</div><small className="ag-file-note">模型会收到 PDF 和文本，仅在看图时收到预览或局部图。</small></>}
                   <textarea ref={inputRef} readOnly={sending} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); addFiles(event.clipboardData.files); } }} rows={1} value={input} autoFocus aria-label="给整理助手发消息" placeholder={running ? "助手正在处理…" : "描述你想怎么整理图片"}
                     onChange={event => setInput(event.target.value)}
                     onKeyDown={event => {

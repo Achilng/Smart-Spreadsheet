@@ -81,7 +81,7 @@ function ChoiceList({ data, dim, label, counts, current, choose, allowed, apply 
       <span className="md-right">已选 {formatCount(checked.size)} / {formatCount(choices.length)}</span>
     </div> : <Button size="sm" variant="ghost" aria-pressed={current === undefined} onClick={() => choose?.()}>不区分（{formatCount(counts!.reduce((sum, count) => sum + count, 0))} 张）</Button>}
     <div ref={list} className="md-options" onScroll={event => setTop(event.currentTarget.scrollTop)}>
-      {!matches.length && <p>没找到，换个词试试。</p>}
+      {!matches.length && <p>无匹配结果</p>}
       <div style={{ height: matches.length * 46 }}>
         {matches.slice(start, start + 12).map((index, offset) => {
           const item = choices[index];
@@ -130,7 +130,7 @@ export function Arrangement(props: ControlsProps) {
     <Popover.Trigger asChild><Button size="sm" className="is-toggle"><Settings2 size={15} />调整行列</Button></Popover.Trigger>
     <Popover.Portal><Popover.Content align="end" sideOffset={10} collisionPadding={10} className="md-popup md-arrange">
       <div className="md-line"><h3>维度摆放</h3><Popover.Close asChild><Button className="md-right" size="icon" variant="ghost" aria-label="关闭"><X size={16} /></Button></Popover.Close></div>
-      <p>点右边的菜单换位置。同行或同列时，排在前面的放在最外层。</p>
+      <p>同行或同列时，首项在最外层。</p>
       {positions.map(place => <section key={place}>
         <strong>{places[place]} · {descriptions[place]}</strong>
         {!layout[place].length && <span>未放入</span>}

@@ -132,7 +132,7 @@ export function Base({ id, data, pin, open }: BaseProps) {
         <Button variant="ghost" size="icon" aria-label="取消基准图" title="取消基准图" onClick={() => pin(null)}><PinOff size={16} /></Button>
       </header>
       <button className="mdv-original" title="打开基准图" onClick={() => open([id], 0)}><Photo id={id} /></button>
-      <p className="mdv-note">点开另一张图，就能与它对比或替换基准图。</p>
+      <p className="mdv-note">选另一张图对比或替换基准图。</p>
       <Details key={id} id={id} data={data} row={row} />
     </aside>
     <div className="mdv-grip" role="separator" aria-label="调整基准图宽度" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maximum} aria-valuenow={actual} tabIndex={0} title="左右拖动，调整宽度"
@@ -232,7 +232,7 @@ export function Star(props: StarProps) {
   return <section className="mdv-star">
     <header className="mdv-star-head">
       <button className="mdv-star-center" onClick={() => open(group, group.indexOf(id))} title={`查看中心图\n${summary(data, id)}`}><Photo id={id} /><strong>中心图 #{id}</strong></button>
-      <p>每行只改一个参数，蓝框是当前值。点图片换中心，点右下角看大图。</p>
+      <p>每行仅变一个参数。点击图片切换中心。</p>
       <Button onClick={back}><ArrowLeft size={15} />返回表格</Button>
     </header>
     <div className="mdv-star-list">{keys.map(dim => <StarLine {...props} key={dim} id={id} dim={dim} stacks={stacks[dim]} />)}</div>

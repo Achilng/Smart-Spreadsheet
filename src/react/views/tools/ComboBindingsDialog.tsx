@@ -38,7 +38,7 @@ export function ComboBindingsDialog({ bindings, presets, onClose, onSaved }: {
 
   async function submit(apply: boolean) {
     for (const [index, draft] of drafts.entries()) {
-      if (!draft.target) { setError(`第 ${index + 1} 条还没选${draft.kind === "group" ? "分组" : " TAG"}。不需要的话可以点右边的垃圾桶删掉。`); return; }
+      if (!draft.target) { setError(`第 ${index + 1} 条未选择${draft.kind === "group" ? "分组" : " TAG"}。`); return; }
       if (!draft.presetIds.some(id => presetIds.has(id))) { setError(`第 ${index + 1} 条还没选要配的负面。`); return; }
     }
     const list: ComboBinding[] = drafts.map(draft => draft.kind === "group"
@@ -51,9 +51,9 @@ export function ComboBindingsDialog({ bindings, presets, onClose, onSaved }: {
   }
 
   return <Modal open width={640} busy={saving} className="ce-bindings-dialog" onClose={onClose} title="按分组 / TAG 绑定负面"
-    description="提前设好：在某个分组里、或者带某个 TAG 的图，自动配上哪些负面。回到面板点「按绑定打勾」就会照着勾。设置会一直保存，下次打开还在。"
+    description="为分组或 TAG 指定负面，点击「按绑定打勾」应用。"
     footer={<><Button disabled={saving} onClick={onClose}>取消</Button><Button disabled={saving} onClick={() => void submit(false)}>只保存</Button><Button variant="primary" disabled={saving} onClick={() => void submit(true)}>保存并按绑定打勾</Button></>}>
-    {!presets.length && <p className="rt-warning">还没有登记过负面，先在面板第 2 步「登记 / 管理负面」里登记几个，再来设置绑定。</p>}
+    {!presets.length && <p className="rt-warning">请先在第 2 步登记负面。</p>}
     <ol className="ce-bindings">
       {drafts.map((draft, index) => <li key={draft.key} className="ce-binding">
         <div className="ce-binding-head">

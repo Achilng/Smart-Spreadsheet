@@ -24,7 +24,7 @@ export function CompareConditionsBar({ options }: { options: CompareOptions }) {
     {options.dedupe && <Popover.Root>
       <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rc-locked-trigger">{lockedSummary(locked, others.length)}<ChevronDown size={13} /></Button></Popover.Trigger>
       <Popover.Portal><Popover.Content className="rc-allowed-popover" align="start" sideOffset={6} collisionPadding={12} aria-label="哪些条件可以和 A 不同">
-        <p>勾选的条件允许和 A 不同；没勾选的必须和 A 一致（两边都没记录也算一致）。</p>
+        <p>未勾选项须与 A 一致，双方缺失也算一致。</p>
         <div className="rc-allowed-list">{others.map(([field, label]) =>
           <label className="ce-field" key={field}><Checkbox checked={options.allowed.includes(field)} onCheckedChange={checked =>
             update({ allowed: checked ? [...options.allowed, field] : options.allowed.filter(value => value !== field) })} />{label}</label>)}

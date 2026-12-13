@@ -107,7 +107,7 @@ export function ToolboxWindow() {
           </nav>
         </aside>
         <main className="rt-content">
-          {!definition.fullBleed && <header key={active} className="rt-content-header"><h2>{definition.label}</h2><p>{definition.description}</p></header>}
+          {!definition.fullBleed && <header key={active} className="rt-content-header"><h2>{definition.label}</h2></header>}
           <div className="rt-stack">
             {!library.loaded ? <div className="rt-empty" role="status">正在读取应用状态…</div> : tools.filter(tool => visited.has(tool.id)).map(tool =>
               <section key={tool.id} className={`rt-panel${tool.fullBleed ? " rt-full" : ""}`} hidden={tool.id !== active} aria-label={tool.label}>

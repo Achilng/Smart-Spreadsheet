@@ -42,7 +42,7 @@ export function DeleteCard({ display, conversationId, result, busy }: {
         <MonitorUp size={14} />{sent ? "再次打开删除确认" : "在主窗口确认删除"}
       </Button>
     </div>}
-    {!result && <p className="ag-hint">点按钮后主窗口会弹出平时的删除确认框，可以选择是否把原图移入回收站。删除后不能在这里撤销</p>}
+    {!result && <p className="ag-hint">在主窗口确认是否将原图移入回收站。删除不可撤销。</p>}
   </section>;
 }
 
@@ -80,6 +80,6 @@ export function ImportCard({ display, conversationId, result, busy }: {
       <Button variant={archive || imported ? "default" : "primary"} size="sm" disabled={disabled} title={title} onClick={() => void choose("folder")}><FolderOpen size={14} />选择文件夹</Button>
       <Button variant={archive && !imported ? "primary" : "default"} size="sm" disabled={disabled} title={title} onClick={() => void choose("archive")}><Archive size={14} />选择压缩包</Button>
     </div>
-    <p className="ag-hint">已在库里的图片会跳过；刚导入的一批可以在主窗口按 Ctrl+Z 撤销</p>
+    <p className="ag-hint">跳过已有图片。可在主窗口按 Ctrl+Z 撤销导入。</p>
   </section>;
 }

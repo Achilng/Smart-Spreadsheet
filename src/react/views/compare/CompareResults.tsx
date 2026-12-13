@@ -15,9 +15,9 @@ import { PaneImage } from "./CompareImages";
 /** Which field each fixed relation leaves free to differ, shown under every card. */
 const RELATION_FIELD: Record<Exclude<CompareSectionKey, "custom">, CompareField> = { artists: "positive", vibeDiffStyle: "positive", styleDiffVibe: "vibe" };
 const RELATION_COPY: Record<Exclude<CompareSectionKey, "custom">, { title: string; description: string }> = {
-  artists: { title: "相同画师串", description: "完整画师串一致，卡片下方是提示词和 A 的差别。" },
-  vibeDiffStyle: { title: "相同 VIBE · 不同提示词", description: "VIBE 引用不变，卡片下方是提示词和 A 的差别。" },
-  styleDiffVibe: { title: "相同提示词 · 不同 VIBE", description: "正向提示词一致（忽略官方质量词），观察 VIBE 引用带来的变化。" },
+  artists: { title: "相同画师串", description: "图下标出与 A 的提示词差异" },
+  vibeDiffStyle: { title: "相同 VIBE · 不同提示词", description: "图下标出与 A 的提示词差异" },
+  styleDiffVibe: { title: "相同提示词 · 不同 VIBE", description: "匹配正向提示词时忽略官方质量词" },
 };
 const MAX_CHIPS = 40;
 
@@ -78,7 +78,7 @@ function GroupDialog({ ids, field, focusId }: { ids: number[]; field: CompareFie
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-stack-id="${ids[0]}"]`)?.focus());
   };
   return <Modal open onClose={close} width={980} className="rc-group-dialog" title={`差别相同的 ${formatCount(ids.length)} 张`}
-    description={`和 A 的${compareFields[field]}差别一样，其它允许不同的条件可能各不相同。点一张和 A 并排对比。`}>
+    description={`与 A 的${compareFields[field]}差异相同。选图并排对比。`}>
     {error ? <p className="group-error" role="alert">{error}<Button size="sm" onClick={() => setAttempt(attempt + 1)}>重试</Button></p>
       : !rows ? <p className="group-loading" role="status"><span className="rc-image-loading" />正在读取这一组…</p>
         : <div className="group-grid" ref={grid}>{rows.map(row => <CompareRowContextMenu row={row} key={row.id}>
@@ -158,12 +158,11 @@ export function ModelSection({ scrollRef, reveal }: { scrollRef: RefObject<HTMLE
       <div className="section-title">
         <div className="section-copy">
           <h1>相同提示词 · 不同模型{!modelsLoading && <span className="section-count">{formatCount(total)} 张</span>}</h1>
-          <p>正向提示词一致，按作画模型分段，往下滚依次查看。</p>
         </div>
         <Button size="sm" onClick={() => setCompareOptions(startingConditions("models"))} title="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>
       </div>
     </header>
-    {models.truncated && <div className="truncate-note">仅比较最新 500 张同画风图片。其他模型的结果也可能在更早的图片中。</div>}
+    {models.truncated && <div className="truncate-note">仅比较最新 500 张同画风图片。</div>}
     {modelsError ? <div className="error" role="alert">{modelsError}<Button onClick={() => void loadCompareModels()}>重新加载</Button></div>
       : modelsLoading ? <Skeleton />
         : total ? <CompareGrid scrollRef={scrollRef} sections={gridSections} reveal={reveal} renderCard={row => <CompareCard row={row} sample={sample!.row} field={null} />} />

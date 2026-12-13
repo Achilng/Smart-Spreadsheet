@@ -335,7 +335,7 @@ function ContentCard({ content, title, warnings, operation, onApply, onChanged }
   const view = useImageViewer();
   const undone = operation?.state === "undone";
   const thing = content.type === "material" ? "素材" : "文档";
-  const badge = !operation ? "预演 · 还没改动" : undone ? "已撤销" : content.action === "create" ? "已新建" : "已修改";
+  const badge = !operation ? "预览" : undone ? "已撤销" : content.action === "create" ? "已新建" : "已修改";
   const apply = async () => {
     if (!onApply) return;
     setApplying(true);
@@ -375,7 +375,7 @@ function ContentCard({ content, title, warnings, operation, onApply, onChanged }
       {operation && !undone && <Button size="sm" disabled={undoing} onClick={() => void undo()}><Undo2 size={14} />{undoing ? "撤销中…" : undoLabel}</Button>}
       {!undone && <Button size="sm" variant="ghost" onClick={() => void reveal()}><MonitorUp size={14} />在主窗口打开</Button>}
     </div>
-    {operation && !undone && <p className="ag-hint">如果之后你又改过这个{thing}，撤销会被拒绝，以免丢掉你的修改</p>}
+    {operation && !undone && <p className="ag-hint">{thing}再次修改后不可撤销本次操作。</p>}
   </section>;
 }
 
@@ -410,16 +410,13 @@ function RowPreviewCard({ report, applied, onApply, onChanged }: {
     catch (error) { notify(`执行失败：${errorText(error)}`, "error"); }
     finally { setApplying(false); }
   };
-  const badge = !applied ? "预演 · 还没改动" : undone ? "已撤销" : "已执行";
+  const badge = !applied ? "预览" : undone ? "已撤销" : "已执行";
   const library = Boolean(report.library);
   const extras = [
-    report.newTags.length > 0 && `${namedList(report.newTags)}是新 TAG，执行时会自动创建`,
-    report.newGroups.length > 0 && `分组${namedList(report.newGroups)}还不存在，执行时会自动创建`,
+    report.newTags.length > 0 && `将新建 TAG ${namedList(report.newTags)}`,
+    report.newGroups.length > 0 && `将新建分组${namedList(report.newGroups)}`,
   ].filter(Boolean) as string[];
-  const lede = library
-    ? !applied ? report.changedRows > 0 ? <>会影响 <b>{formatCount(report.changedRows)}</b> 张图片的分组或 TAG，图片本身不会被删除</> : <>不涉及图片的分组或 TAG</>
-      : undone ? <>这次整理已撤销</> : <>已完成{applied.changedRows > 0 && <>，影响了 <b>{formatCount(applied.changedRows)}</b> 张图片</>}，原图文件没有被改动</>
-    : !applied ? <>将修改 <b>{formatCount(report.changedRows)}</b> 张图片</> : undone ? <>这次修改已撤销</> : <>已修改 <b>{formatCount(applied.changedRows)}</b> 张图片，原图文件没有被改动</>;
+  const affected = applied?.changedRows ?? report.changedRows;
   const canApply = !applied && (report.changedRows > 0 || library);
   return <section className={`ag-card${applied ? " is-applied" : ""}${undone ? " is-undone" : ""}`}>
     <header className="ag-card-head">
@@ -428,10 +425,10 @@ function RowPreviewCard({ report, applied, onApply, onChanged }: {
       <span className={`ag-badge${applied ? (undone ? " is-muted" : " is-ok") : ""}`}>{badge}</span>
       {applied && <span className="ag-time">#{applied.id} · {formatTime(applied.createdAt)}</span>}
     </header>
-    <p className="ag-lede">
-      {lede}
-      {!applied && report.unchangedRows > 0 && <span className="ag-muted">，另有 {formatCount(report.unchangedRows)} 张本来就符合，不用改</span>}
-    </p>
+    {!undone && (!library || affected > 0) && <p className="ag-lede">
+      {applied ? "已修改" : "将修改"} <b>{formatCount(affected)}</b> 张图片{library && "的分组或 TAG"}
+      {!applied && report.unchangedRows > 0 && <span className="ag-muted">，{formatCount(report.unchangedRows)} 张无需修改</span>}
+    </p>}
     <SummaryLines lines={report.summary} />
     {undone && applied?.undoMessage && <p className="ag-op-line is-muted">{applied.undoMessage}</p>}
     {report.warnings.length > 0 && <div className="ag-warnings">{report.warnings.map(text => <p key={text}><AlertTriangle size={14} />{text}</p>)}</div>}
@@ -487,8 +484,7 @@ function RowOperationCard({ operation, onChanged }: { operation: AgentOperation;
     </header>
     {isRule
       ? <p className="ag-op-line">{ruleLine}</p>
-      : library ? <p className="ag-lede">{operation.changedRows > 0 ? <>影响了 <b>{formatCount(operation.changedRows)}</b> 张图片的分组或 TAG，</> : null}原图文件没有被改动</p>
-        : <p className="ag-lede">修改了 <b>{formatCount(operation.changedRows)}</b> 张图片，原图文件没有被改动</p>}
+      : operation.changedRows > 0 && <p className="ag-lede">涉及 <b>{formatCount(operation.changedRows)}</b> 张图片{library && "的分组或 TAG"}</p>}
     {library && <SummaryLines lines={report.summary} />}
     {undone && operation.undoMessage && <p className="ag-op-line is-muted">{operation.undoMessage}</p>}
     {!isRule && <ChangeGroups groups={groups} otherRows={report.otherRows} source={source} compact legacy={!report.changeGroups} />}
