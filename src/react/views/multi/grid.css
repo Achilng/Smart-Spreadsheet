@@ -60,6 +60,19 @@
 .mdg-expand:hover, .mdg-collapse:hover { background: var(--accent); color: white; }
 .mdg-inside { overflow-x: hidden; }
 .mdg-tiles { left: 6px; right: 0; bottom: 0; }
+.mdg-root[data-small="true"] .mdg-cell { padding: 2px; }
+.mdg-root[data-small="true"] .mdg-tiles { left: 2px; }
+.mdg-root[data-small="true"] .mdg-photo { border-radius: 2px; }
+.mdg-root[data-small="true"] .mdg-header { padding-inline: 1px; font-size: 11px; }
+.mdg-root[data-small="true"] .mdg-expand {
+  right: 0; bottom: 0; padding: 0 2px; height: 13px; border-radius: 3px; font-size: 10px;
+}
+.mdg-root[data-small="true"] .mdg-collapse { height: 18px; margin-bottom: 2px; padding: 0 3px; font-size: 11px; }
+.mdg-root[data-tiny="true"] .mdg-cover:not(:hover):not(:focus-within) .mdg-expand {
+  width: 6px; height: 6px; padding: 0; overflow: hidden; font-size: 0;
+  background: var(--accent); box-shadow: 0 0 0 1px var(--surface);
+}
+.mdg-root[data-tiny="true"] .mdg-cover:not(:hover):not(:focus-within) .mdg-expand svg { display: none; }
 .mdg-cells[data-selecting="true"] { cursor: crosshair; touch-action: none; }
 .mdg-cells[data-selecting="true"] .mdg-cell { pointer-events: none; }
 .mdg-selected { pointer-events: none; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }

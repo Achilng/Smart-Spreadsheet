@@ -81,6 +81,16 @@
 .mdv-star-card .mdv-tag { padding: 3px 8px; }
 .mdv-star-card .mdv-tag:hover { background: var(--accent-hover); }
 .mdv-star-photo:hover { outline: 2px solid var(--accent); }
+.mdv-star-line[data-small="true"] { padding-block: 4px; }
+.mdv-star-line[data-small="true"] .mdv-star-nav { gap: 1px; }
+.mdv-star-line[data-small="true"] .mdv-star-card { padding: 0; border-radius: 4px; }
+.mdv-star-line[data-small="true"] .mdv-star-card > span { font-size: 11px; padding: 0; line-height: 18px; }
+.mdv-star-line[data-small="true"] .mdv-star-photo { border-radius: 2px; }
+.mdv-star-line[data-small="true"] .mdv-tag {
+  position: static; justify-content: center; padding: 3px 0; border-radius: 2px;
+  background: transparent; color: var(--text-3);
+}
+.mdv-star-line[data-small="true"] .mdv-tag:hover { background: var(--accent-soft-hover); }
 
 .mdv-pair { container-type: inline-size; }
 .mdv-pair-head { justify-content: flex-start; flex-wrap: wrap; }

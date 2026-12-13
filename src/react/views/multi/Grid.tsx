@@ -16,8 +16,7 @@ type GridState = GridProps & {
   select: (area: Area) => void;
 };
 const headerHeight = 34;
-const stackBar = 30;
-const inset = 6;
+const spacing = (size: number) => size < 80 ? { inset: 2, stackBar: 20 } : { inset: 6, stackBar: 30 };
 const maxLength = 12_000_000;
 const origin = { top: 0, left: 0 };
 const clamp = (value: number, lower: number, upper: number) => Math.max(lower, Math.min(value, upper));
@@ -75,6 +74,7 @@ function matches(axis: Axis, previous: Axis, start: number, end: number) {
 
 function metrics(state: GridState, area: Area | null) {
   const { matrix, size, expanded, limited, overrides } = state;
+  const { inset, stackBar } = spacing(size);
   const first = area?.first ?? { row: 0, col: 0 };
   const last = area?.last ?? { row: matrix.rows.items.length - 1, col: matrix.cols.items.length - 1 };
   const rowCount = last.row - first.row + 1, colCount = last.col - first.col + 1;
@@ -110,6 +110,7 @@ function Photo({ id, data, show }: { id: number; data: Dataset; show: () => void
 
 function Stack({ state, ids, name, top, bottom }: { state: GridState; ids: number[]; name: string; top: number; bottom: number }) {
   const { data, size, open, limited } = state;
+  const { inset, stackBar } = spacing(size);
   const [scroll, setScroll] = useState(0);
   const pitch = size + inset;
   const total = Math.ceil(ids.length / 2) * pitch;
@@ -127,8 +128,8 @@ function Stack({ state, ids, name, top, bottom }: { state: GridState; ids: numbe
     </div>);
   }
   return <>
-    <button type="button" className="mdg-collapse" onClick={() => state.toggle(name)}>
-      {ids.length.toLocaleString()} 张 · 收起 <ChevronUp size={14} />
+    <button type="button" className="mdg-collapse" title={`${ids.length.toLocaleString()} 张 · 收起这一叠`} onClick={() => state.toggle(name)}>
+      {size < 80 ? "收起" : `${ids.length.toLocaleString()} 张 · 收起`} <ChevronUp size={14} />
     </button>
     {limited
       ? <div className="mdg-inside" style={{ height }} onScroll={event => setScroll(event.currentTarget.scrollTop)}>
@@ -174,6 +175,7 @@ type SheetProps = {
 
 function Sheet({ state, layout, facet, positions }: SheetProps) {
   const { matrix, size, area, selecting, select } = state;
+  const { inset } = spacing(size);
   const { rows, cols, first } = layout;
   const viewport = useViewport(positions.get(facet) ?? origin, scroll => positions.set(facet, scroll));
   const { width, height } = viewport;
@@ -215,8 +217,9 @@ function Sheet({ state, layout, facet, positions }: SheetProps) {
           ? <Stack key={`${ids[0]}:${state.limited}`} state={state} ids={ids} name={name} top={clipped} bottom={viewHeight - cellTop} />
           : cellTop + size + inset > 0 && <div className="mdg-cover" style={{ width: size, height: size }}>
             <Photo id={ids[0]} data={state.data} show={() => state.open(ids, 0)} />
-            {ids.length > 1 && <button type="button" title="展开这一叠" className="mdg-expand" onClick={() => state.toggle(name)}>
-              ×{ids.length.toLocaleString()} <ChevronDown size={14} />
+            {ids.length > 1 && <button type="button" title={`展开这一叠 · ${ids.length.toLocaleString()} 张`} className="mdg-expand" onClick={() => state.toggle(name)}>
+              {size < 80 && ids.length.toLocaleString().length * 7 + 10 > size ? <ChevronDown size={12} /> : `×${ids.length.toLocaleString()}`}
+              {size >= 80 && <ChevronDown size={14} />}
             </button>}
           </div>)}
       </div>);
@@ -266,8 +269,8 @@ function FacetTitle({ state, facet }: { state: GridState; facet: number }) {
 function Facets({ state, layout, positions }: Omit<SheetProps, "facet">) {
   const { ref, width, height, top } = useViewport(positions.get(-1) ?? origin, scroll => positions.set(-1, scroll));
   const count = state.matrix.facets.items.length;
-  const columns = Math.max(1, Math.min(count, Math.floor(width / 412)));
-  const pitch = Math.max(290, Math.min(height, layout.height + headerHeight * state.matrix.cols.dims.length + 78));
+  const columns = Math.max(1, Math.min(count, Math.floor(width / (state.size < 80 ? 280 : 412))));
+  const pitch = Math.max(state.size < 80 ? 160 : 290, Math.min(height, layout.height + headerHeight * state.matrix.cols.dims.length + 78));
   const length = Math.ceil(count / columns) * pitch;
   const offset = logicalOffset(top, length, height);
   const first = Math.floor(offset / pitch) * columns, end = Math.min(count, Math.ceil((offset + height) / pitch) * columns);
@@ -331,7 +334,7 @@ export function Grid(props: GridProps) {
     setSize(Math.min(360, Math.max(size + 32, Math.floor(fit) - 14)));
     onSelectEnd();
   }
-  return <div className="mdg-root" ref={container}>
+  return <div className="mdg-root" data-small={size < 80} data-tiny={size < 48} ref={container}>
     {selecting ? <div className="mdg-tools">
       <span>{selection ? `已框选 ${selection.last.row - selection.first.row + 1} 行 × ${selection.last.col - selection.first.col + 1} 列` : "在表格里按住鼠标左键，拖出想放大的区域"}</span>
       <Button size="sm" variant="primary" disabled={!selection} onClick={enlarge}><ZoomIn size={14} />放大对比</Button>

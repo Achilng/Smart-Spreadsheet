@@ -46,6 +46,11 @@
 .md-count { margin-left: auto; color: var(--text-3); font-size: var(--font-xs); white-space: nowrap; }
 .md-size { display: flex; align-items: center; gap: 6px; flex: none; color: var(--text-3); font-size: var(--font-xs); white-space: nowrap; }
 .md-size input { width: 112px; accent-color: var(--accent); }
+.md-tools > .md-line { flex: none; }
+@media (max-width: 1100px) {
+  .md-tools .md-count { overflow: hidden; text-overflow: ellipsis; }
+  .md-tools .md-size input { width: 90px; }
+}
 .md-alert {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px;
   flex: none; padding: 6px 14px; border-block: 1px solid var(--accent-soft-border);

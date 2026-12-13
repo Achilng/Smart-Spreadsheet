@@ -23,6 +23,8 @@ interface Batch extends Snapshot {
   requestId: string;
 }
 interface Progress { requestId: string; done: number; total: number }
+const overviewSize = 24;
+const defaultSize = 204;
 const modes = [
   { value: "table", label: "表格", icon: <Table2 size={16} /> },
   { value: "facets", label: "分面小图", icon: <LayoutGrid size={16} /> },
@@ -119,7 +121,15 @@ function Workspace({ batch }: { batch: Batch }) {
   const { layout, view, artists, diff } = settings;
   const [lastTable, setLastTable] = useState<View>(view === "facets" ? "facets" : "table");
   const [gridVersion, setGridVersion] = useState(0);
-  const [size, setSize] = useState(204);
+  const [size, setSize] = useState(defaultSize);
+  const previousSize = useRef(defaultSize);
+  const toggleOverview = () => {
+    if (size === overviewSize) setSize(previousSize.current);
+    else {
+      previousSize.current = size;
+      setSize(overviewSize);
+    }
+  };
   const [expanded, setExpanded] = useState(false);
   const [stackRevision, resetStacks] = useState(0);
   const [limited, setLimited] = useState(true);
@@ -186,7 +196,7 @@ function Workspace({ batch }: { batch: Batch }) {
         <Button size="sm" variant="ghost" aria-pressed={active === JSON.stringify(spread)} onClick={() => preset(spread)} title="把所有参数放到表头">全部铺开</Button>
         <Arrangement {...control} />
       </div>}
-      {view === "star" && center !== null && <Size {...{ size, setSize }} />}
+      {view === "star" && center !== null && <Size {...{ size, setSize, toggleOverview }} />}
     </nav>
     {waiting && view !== "pair" && <div className="md-alert">
       {replacing === null ? `已选 A · #${pair[0]}，还缺一张 B` : `正在替换 ${slot ? "B" : "A"}`}
@@ -207,7 +217,7 @@ function Workspace({ batch }: { batch: Batch }) {
         <label title="取消勾选后，整行会和图片最多的格子一样高"><input type="checkbox" checked={limited} onChange={() => setLimited(!limited)} />限制格子高度</label>
         <Button size="sm" variant="ghost" aria-pressed={selecting} onClick={() => setSelecting(!selecting)}><Expand size={15} />{selecting ? "取消框选" : "框选放大"}</Button>
         <span className="md-count">{formatCount(matrix.visible)} 张 · {formatCount(matrix.rows.items.length)} 行 × {formatCount(matrix.cols.items.length)} 列{matrix.facets.dims.length ? ` × ${formatCount(matrix.facets.items.length)} 表` : ""}</span>
-        <Size {...{ size, setSize }} />
+        <Size {...{ size, setSize, toggleOverview }} />
       </div>
     </>}
     <div className="md-stage">
@@ -223,13 +233,19 @@ function Workspace({ batch }: { batch: Batch }) {
         <span title={hidden}>{hidden}</span><Button size="sm" onClick={restore}><RotateCcw size={14} />显示全部</Button>
       </> : <span>{selecting ? "按住鼠标左键拖过想看的格子，再点「放大对比」。" : expanded
         ? limited ? "在格子里滚动看更多图片，点「叠放」收起全部。" : "已解除高度限制，勾选「限制格子高度」可恢复。"
-        : "点图片看大图、固定基准图或挑两张对比。点角上的 × 数字展开这一叠。"}</span>}
+        : size < 48 ? "蓝点表示这里有多张图。鼠标移上去，点右下角展开。"
+        : "点图片看大图、固定基准图或挑两张对比。点右下角展开这一叠。"}</span>}
     </div>}
     {missing?.unknown && <div className="md-foot">有 {formatCount(missing.count)} 张图没有采样器信息，可以先在主窗口运行「导入 → 更新现有图片」补齐。</div>}
     {panel && <Panel {...display} {...actions} {...panel} close={() => setPanel(undefined)} />}
   </>;
 }
 
-function Size({ size, setSize }: { size: number; setSize: (value: number) => void }) {
-  return <label className="md-size md-right"><ZoomIn size={15} />图片大小<input type="range" min={80} max={360} value={size} onChange={event => setSize(event.target.valueAsNumber)} /></label>;
+function Size({ size, setSize, toggleOverview }: { size: number; setSize: (value: number) => void; toggleOverview: () => void }) {
+  return <div className="md-line md-right">
+    <Button size="sm" variant="ghost" aria-pressed={size === overviewSize} onClick={toggleOverview}>
+      {size === overviewSize ? "恢复大小" : "看全貌"}
+    </Button>
+    <label className="md-size"><ZoomIn size={15} />图片大小<input type="range" min={overviewSize} max={360} value={size} onChange={event => setSize(event.target.valueAsNumber)} /></label>
+  </div>;
 }

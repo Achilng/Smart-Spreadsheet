@@ -166,7 +166,9 @@ function StarLine({ data, id, center, dim, size, stacks, label, open }: StarProp
   }, []);
   const choices = data.choices[dim];
   const selected = data.values[dim][data.index.get(id)!];
-  const width = Math.max(108, size) + 10;
+  const small = size < 108;
+  const gap = small ? 4 : 10;
+  const width = size + gap;
   const visible = useVirtualizer({
     horizontal: true, count: choices.length, getScrollElement: () => strip.current,
     estimateSize: () => width, overscan: 1,
@@ -189,7 +191,7 @@ function StarLine({ data, id, center, dim, size, stacks, label, open }: StarProp
     const target = ordered[direction === 1 ? start : start - 1];
     visible.scrollToIndex(target ?? selected, { align: "center" });
   }
-  return <section className="mdv-star-line" aria-label={dimensions[dim]}>
+  return <section className="mdv-star-line" data-small={small} aria-label={dimensions[dim]}>
     <div className="mdv-star-nav">
       <strong>{dimensions[dim]}</strong>
       <span>{ordered.length} / {choices.length} 种有图</span>
@@ -199,20 +201,20 @@ function StarLine({ data, id, center, dim, size, stacks, label, open }: StarProp
       </div>
     </div>
     <div className="mdv-star-strip" ref={strip} tabIndex={0}>
-      <div style={{ width: visible.getTotalSize(), height: width + 25, position: "relative" }}>
+      <div style={{ width: visible.getTotalSize(), height: width + (small ? 38 : 25), position: "relative" }}>
         {visible.getVirtualItems().map(item => {
           const value = item.index;
           const stack = stacks.get(value);
           const current = value === selected;
           const image = current ? id : stack?.[0];
-          return <div className="mdv-star-card" data-current={current} key={value} style={{ left: item.start, width: width - 10 }}>
+          return <div className="mdv-star-card" data-current={current} key={value} style={{ left: item.start, width: size }}>
             <span title={choices[value].text}>{label(dim, value)}</span>
             {image !== undefined && stack && <>
               <button className="mdv-star-photo" title={`${current ? "点开中心图" : `改用图片 #${image} 做中心`}\n${summary(data, image)}`} onClick={() => current ? open(stack, stack.indexOf(id)) : center(image)}>
                 {onScreen && <Photo id={image} small />}
               </button>
-              <button className="mdv-tag" title="打开大图，逐张查看" onClick={() => open(stack, current ? stack.indexOf(id) : 0)}>
-                <Maximize2 size={12} />{stack.length > 1 ? `×${stack.length}` : "大图"}
+              <button className="mdv-tag" title={`打开大图，逐张查看 · ${stack.length} 张`} onClick={() => open(stack, current ? stack.indexOf(id) : 0)}>
+                <Maximize2 size={12} />{!small && (stack.length > 1 ? `×${stack.length}` : "大图")}
               </button>
             </>}
           </div>;
