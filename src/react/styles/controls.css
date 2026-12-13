@@ -20,6 +20,17 @@
     color var(--dur-fast) var(--ease-out);
 }
 .btn > svg { flex: none; }
+.lucide { flex: none; }
+:where(.btn, .r-segmented > button, .icon-button) > .lucide {
+  width: var(--icon-action);
+  height: var(--icon-action);
+}
+:where(.btn-sm, .r-section-heading .btn, .r-filter-chip .btn, .r-search-field .btn) > .lucide,
+.r-caret, .r-menu-check .lucide {
+  width: var(--icon-small);
+  height: var(--icon-small);
+  stroke-width: 2;
+}
 .btn:hover:not(:disabled) { background: var(--hover-wash); }
 .btn:active:not(:disabled) { background: var(--press-wash); }
 .btn:disabled { opacity: .45; cursor: default; }

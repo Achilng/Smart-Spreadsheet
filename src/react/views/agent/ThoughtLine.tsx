@@ -1,7 +1,7 @@
 // React port of H3 Studio's Thought Line, itself adapted from React Bits.
 // Copyright (c) 2026 David Haz â€” MIT + Commons Clause; see ./react-bits-LICENSE.md.
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Sparkles, X } from "lucide-react";
 
 export interface ThoughtStep { key: string; state: "done" | "active" | "failed" | "note"; content: ReactNode }
 
@@ -35,7 +35,7 @@ export function ThoughtLine({ working, startedAt, endedAt, steps, doneLabel = "å
   const expanded = open && steps.length > 0;
   return <div className="thought-line" data-working={working ? "" : undefined} data-open={expanded ? "" : undefined}>
     <button type="button" className="thought-line__head" aria-expanded={steps.length ? open : undefined} aria-disabled={!steps.length} onClick={() => { if (steps.length) setOpen(!open); }}>
-      <span className="thought-line__glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"><path d="M10 3 12.3 9.7 19 12l-6.7 2.3L10 21l-2.3-6.7L1 12l6.7-2.3Z M20 2l.8 2.2L23 5l-2.2.8L20 8l-.8-2.2L17 5l2.2-.8Z" /></svg></span>
+      <span className="thought-line__glyph" aria-hidden="true"><Sparkles /></span>
       <span className="thought-line__label"><span key={label} className="thought-line__breath">{label}</span></span>
       {elapsed !== null && (working || elapsed >= 100) && <span className="thought-line__timer" aria-hidden="true">{clock(elapsed)}</span>}
       {steps.length > 0 && <ChevronDown className="thought-line__chevron icon sm" aria-hidden="true" />}
@@ -45,8 +45,8 @@ export function ThoughtLine({ working, startedAt, endedAt, steps, doneLabel = "å
       <div className="thought-line__fold"><div className="thought-line__steps">
         {steps.map(step => <div key={step.key} className="thought-line__step" data-state={step.state}>
           <span className="thought-line__mark" aria-hidden="true">
-            {step.state === "done" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m3 8 3 3 7-7" /></svg>
-              : step.state === "failed" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+            {step.state === "done" ? <Check strokeWidth={2.4} />
+              : step.state === "failed" ? <X strokeWidth={2.4} />
                 : step.state === "active" ? <span className="thought-line__pulse" />
                   : <span className="thought-line__dot" />}
           </span>

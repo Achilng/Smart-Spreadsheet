@@ -89,9 +89,13 @@
   --stagger-limit: 140ms;
   --control-h: 32px;
   --control-h-sm: 28px;
+  --icon-small: 14px;
+  --icon-action: 16px;
+  --icon-tool: 18px;
+  --icon-nav: 20px;
 
   /* ---- Type: 13 helper, 14 controls, 15 body, 17 panel title, 20 dialog, 24 page ---- */
-  --font: "Microsoft YaHei", sans-serif;
+  --font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --font-mono: var(--font);
   --font-xs: 13px;
   --font-sm: 14px;
@@ -116,7 +120,7 @@
 
   /* ---- Layout ---- */
   --topbar-h: 52px;
-  --rail-width: 76px;
+  --rail-width: clamp(162px, 13vw, 208px);
   --detail-width: 340px;
 
   /* ---- Motion: short, calm, ease-out; nothing bounces ---- */
@@ -153,10 +157,6 @@
 
 @media (max-width: 1080px) {
   :root { --detail-width: 280px; }
-}
-
-@media (max-width: 900px) {
-  :root { --rail-width: 64px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -114,7 +114,7 @@ export function ImageFilterToggle({ filtersOpen, onFilters }: FilterToggleProps)
   const filtered = useRows(state => hasActiveFilters(state.query));
   return <Button variant="ghost" className="is-toggle r-image-filter" aria-expanded={filtersOpen}
     data-filtered={filtered} aria-description={filtered ? "已启用筛选" : undefined} onClick={onFilters}>
-    <SlidersHorizontal size={15} />图片筛选
+    <SlidersHorizontal />筛选
   </Button>;
 }
 
@@ -131,7 +131,7 @@ export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const { frame, header } = useCanvasHeaderMotion(view);
   const isTable = view === "table";
   if (view !== "gallery" && !isTable) return null;
-  return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张符合条件</span></h1><div className="r-page-actions">
+  return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张</span></h1><div className="r-page-actions">
     <CanvasSizeControl isTable={isTable} />
     <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
     <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
