@@ -2,6 +2,8 @@ mod app;
 pub mod automation;
 mod images;
 mod memory;
+#[cfg(all(windows, not(debug_assertions)))]
+mod windows_icon;
 
 pub mod db;
 pub mod fsx;
@@ -10,7 +12,7 @@ pub mod storage;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_process::init())
@@ -239,6 +241,18 @@ pub fn run() {
             app::commands::images::get_row_vibe_status,
             app::commands::images::get_row_character_prompts,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Smart Spreadsheet");
+        .build(tauri::generate_context!())
+        .expect("error while building Smart Spreadsheet");
+
+    // Tauri 进入 run 后会先创建窗口，再调用 setup。提前通知任务栏使用新图标。
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        use tauri::Manager;
+        if let (Ok(dir), Some(name)) = (app.path().app_local_data_dir(), &app.config().product_name)
+            && let Err(error) = windows_icon::refresh_if_changed(&dir, name)
+        {
+            eprintln!("Windows 图标刷新失败，下次启动时重试：{error}");
+        }
+    }
+    app.run(|_, _| {});
 }
