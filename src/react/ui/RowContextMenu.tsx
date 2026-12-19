@@ -12,14 +12,10 @@ import { markArtistRepresentative } from "../state/artist-representatives";
 import { openComboExport } from "../state/combo-export-request";
 import { GlidePill } from "./controls";
 
+type MenuTarget = { selection: RowSelection; count: number };
+
 export function RowContextMenu({ row, children }: { row: RowRecord; children: ReactElement }) {
-  const busy = useTasks(state => state.busy);
-  const [target, setTarget] = useState<{ selection: RowSelection; count: number }>({ selection: { kind: "explicit", rowIds: [row.id] }, count: 1 });
-  const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
-  const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={() => {
-    if (selectedCount(useSelection.getState()) > 0 && !isSelected(row.id)) setExplicitSelection([row.id]);
-    onSelect();
-  }}>{label}</ContextMenu.Item>;
+  const [target, setTarget] = useState<MenuTarget | null>(null);
   return <ContextMenu.Root onOpenChange={open => {
     if (!open) return;
     const count = selectedCount(useSelection.getState());
@@ -30,7 +26,20 @@ export function RowContextMenu({ row, children }: { row: RowRecord; children: Re
     const selection = selectionDto();
     if (count === 2 && selection.kind === "explicit") selection.rowIds = [...useSelection.getState().ids];
     setTarget({ selection, count });
-  }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger><ContextMenu.Portal>
+  }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+    {target && <RowMenuContent row={row} target={target} />}
+  </ContextMenu.Root>;
+}
+
+// Virtualized cards can mount in large batches. Build actions only on first use.
+function RowMenuContent({ row, target }: { row: RowRecord; target: MenuTarget }) {
+  const busy = useTasks(state => state.busy);
+  const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
+  const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={() => {
+    if (selectedCount(useSelection.getState()) > 0 && !isSelected(row.id)) setExplicitSelection([row.id]);
+    onSelect();
+  }}>{label}</ContextMenu.Item>;
+  return <ContextMenu.Portal>
     <ContextMenu.Content className="r-menu" collisionPadding={8}>
       {action("复制 Prompt", () => void copyRowPrompt(row), !row.positivePrompt?.trim())}
       {action("导出原图", () => void exportOriginalImage(row), !hasImage || busy)}
@@ -61,5 +70,5 @@ export function RowContextMenu({ row, children }: { row: RowRecord; children: Re
       {action(target.count > 1 ? `删除已选 ${formatCount(target.count)} 行` : "删除", () => void requestDelete(target.selection, target.count), busy, true)}
       <GlidePill />
     </ContextMenu.Content>
-  </ContextMenu.Portal></ContextMenu.Root>;
+  </ContextMenu.Portal>;
 }

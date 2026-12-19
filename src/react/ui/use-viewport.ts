@@ -1,17 +1,33 @@
-import { useLayoutEffect, useRef, useState, type UIEvent } from "react";
-import { rememberVisibleRange, savedScrollPosition, saveScrollPosition } from "../../lib/stores/view-state";
-import { useRows } from "../state/library";
-import { galleryCellPosition, galleryLayout, GALLERY_PADDING_TOP } from "../../lib/images/gallery-layout";
+import { useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { rememberVisibleRange, savedGalleryAnchor, savedScrollPosition, saveScrollPosition } from "../../lib/stores/view-state";
+import { PAGE_SIZE, useRows } from "../state/library";
+import { justifiedLayout } from "../../lib/images/justified-layout";
+import type { RowRecord } from "../../lib/api";
 
 interface GalleryAnchor {
+  key: string;
   index: number;
   offset: number;
   top: number;
+  atEnd: boolean;
   resetToken: number;
 }
 
+// Slide-out panels resize the flex canvas every frame. Lay out the gallery
+// once against their destination widths and let the panels expose the cells.
+function galleryWidth(node: HTMLElement, panels: HTMLElement[]) {
+  let width = node.clientWidth;
+  for (const panel of panels) {
+    const transition = panel.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === "width");
+    if (!(transition?.effect instanceof KeyframeEffect)) continue;
+    const end = transition.effect.getKeyframes().at(-1)?.width;
+    if (typeof end === "string" && end.endsWith("px")) width += panel.offsetWidth - Math.round(parseFloat(end));
+  }
+  return Math.max(1, width);
+}
+
 /** A fixed virtual spacer is committed before position is restored in layout effect. */
-export function useViewport(key: string, gallery?: { cardSize: number; total: number; pending?: boolean }) {
+export function useViewport(key: string, gallery?: { cardSize: number; total: number; pages?: ReadonlyMap<number, RowRecord[]>; pending?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
   const resetToken = useRows(state => state.resetToken);
   const [size, setSize] = useState(() => ({ width: 0, height: 0, top: savedScrollPosition(key), resetToken }));
@@ -20,29 +36,32 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   const restoring = useRef(false);
   const anchor = useRef<GalleryAnchor | null>(null);
   const ready = size.height > 0;
-  const layout = gallery && size.width > 0 ? galleryLayout(size.width, gallery.cardSize, gallery.total) : null;
-  const previous = anchor.current;
-  // Project the same picture into the new grid before rendering virtual cells.
-  // Keep its identity across every frame, even when it is no longer the first
-  // column: recapturing the first column on each resize causes cumulative drift.
-  // A new result set takes precedence: render its saved position and pages
-  // together, then capture a fresh anchor after the spacer has been committed.
-  const top = !loading && size.resetToken !== resetToken ? savedScrollPosition(key)
-    : layout && gallery && gallery.total > 0 && previous?.resetToken === resetToken
-      ? Math.max(0, Math.min(layout.spacerHeight - size.height,
-        galleryCellPosition(Math.min(previous.index, gallery.total - 1), layout).y + Math.min(previous.offset, layout.cellHeight - 1)))
-      : size.top;
+  const { cardSize, total = 0, pages } = gallery ?? {};
+  const layout = useMemo(() => cardSize && size.width > 0
+    ? justifiedLayout(size.width, cardSize, total, pages, PAGE_SIZE) : null,
+    [size.width, cardSize, total, pages]);
+  // Preserve the exact image across resize frames and page eviction, even
+  // when it is no longer the first column in the new layout.
+  const current = anchor.current?.resetToken === resetToken && anchor.current.key === key ? anchor.current : null;
+  const previous = current ?? savedGalleryAnchor(key);
+  const target = layout && total && previous ? layout.cell(Math.min(previous.index, total - 1)) : null;
+  const top = !loading && target && previous && layout
+    ? Math.max(0, current?.atEnd ? layout.spacerHeight - size.height
+      : Math.min(layout.spacerHeight - size.height, target.y + Math.min(previous.offset, target.height - 1)))
+    : !loading && (size.resetToken !== resetToken || (gallery && !current)) ? savedScrollPosition(key) : size.top;
   const captureAnchor = (position: number) => {
-    if (!layout || !gallery?.total || loading) { anchor.current = null; return; }
-    const index = Math.min(gallery.total - 1, Math.max(0, Math.floor((position - GALLERY_PADDING_TOP) / layout.cellHeight)) * layout.columns);
-    anchor.current = { index, offset: position - galleryCellPosition(index, layout).y, top: position, resetToken };
+    if (!layout || !total || loading) { anchor.current = null; return; }
+    const index = layout.firstAt(Math.min(position, layout.spacerHeight - 1));
+    const atEnd = position > 0 && position + size.height >= layout.spacerHeight - 1;
+    anchor.current = { key, index, atEnd, offset: position - layout.cell(index).y, top: position, resetToken };
   };
   useLayoutEffect(() => {
     const node = viewport.current;
     if (!node) return;
+    const panels = Array.from(node.closest(".r-workspace-body")?.querySelectorAll<HTMLElement>(":scope > .r-library-filter-panel, :scope > .r-detail") ?? []);
     const measure = () => {
       // Table columns resize in CSS; width changes do not affect its virtual rows.
-      const width = key !== "table" ? node.clientWidth : 0, height = node.clientHeight;
+      const width = key !== "table" ? galleryWidth(node, panels) : 0, height = node.clientHeight;
       setSize(previous => previous.width === width && previous.height === height ? previous : { ...previous, width, height });
     };
     const observer = new ResizeObserver(measure);
@@ -51,33 +70,37 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   }, [key]);
   useLayoutEffect(() => {
     const node = viewport.current;
-    if (!node || loading || !ready) return;
+    if (!node || loading || !ready || layout) return;
     restoring.current = true;
     const top = savedScrollPosition(key);
     node.scrollTop = top;
     setSize(previous => previous.top === node.scrollTop && previous.resetToken === resetToken ? previous : { ...previous, top: node.scrollTop, resetToken });
     restoring.current = false;
-  }, [key, resetToken, loading, ready]);
+  }, [key, resetToken, loading, ready, layout]);
   useLayoutEffect(() => {
     const node = viewport.current;
     if (!node || !layout || !ready || loading) return;
+    // A resize often leaves the anchor in place. Avoid forcing layout by
+    // writing and immediately reading scrollTop on every such frame.
+    if (current && total && !current.atEnd && current.top === top) return;
     node.scrollTop = top;
     const applied = node.scrollTop;
-    if (!anchor.current || anchor.current.resetToken !== resetToken) captureAnchor(applied);
-    else anchor.current.top = applied;
-    setSize(previous => previous.top === applied ? previous : { ...previous, top: applied });
+    if (!current || current.atEnd || !total) captureAnchor(applied);
+    else current.top = applied;
+    setSize(previous => previous.top === applied && previous.resetToken === resetToken ? previous : { ...previous, top: applied, resetToken });
     saveScrollPosition(key, applied);
-  }, [key, top, layout?.columns, layout?.cellHeight, layout?.spacerHeight, ready, size.height, resetToken, loading]);
+  }, [key, top, layout, ready, size.height, resetToken, loading]);
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     const top = event.currentTarget.scrollTop;
     // Ignore our own scroll events; only a new browsing position changes the
     // anchor. User scrolling during a resize immediately takes precedence.
     if (!restoring.current && !loading && (!anchor.current || Math.abs(anchor.current.top - top) > 1)) captureAnchor(top);
-    setSize(previous => ({ ...previous, top }));
+    setSize(previous => previous.top === top ? previous : { ...previous, top });
     if (!restoring.current && !loading) saveScrollPosition(key, top);
   };
   const rememberRange = (first: number, last: number) => {
-    if (!loading) rememberVisibleRange(key, first, last);
+    const saved = anchor.current;
+    if (!loading) rememberVisibleRange(key, first, last, saved ? { index: saved.index, offset: saved.offset } : undefined);
   };
-  return { viewport, size: { ...size, top }, onScroll, rememberRange };
+  return { viewport, layout, size: { ...size, top }, onScroll, rememberRange };
 }

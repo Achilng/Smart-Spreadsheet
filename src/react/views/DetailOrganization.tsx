@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { tagColorFor } from "../../lib/utils/tag-colors";
 import { Popover } from "radix-ui";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { create } from "zustand";
@@ -47,7 +48,7 @@ export function DetailOrganization({ row }: { row: RowRecord }) {
   };
   return <><div className="rd-organize">
     <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) { setQuery(""); void loadGroups(); } }}>
-      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-group-trigger" title={row.groupName || "未分组"}>分组：{row.groupName || "未分组"}<ChevronDown size={12} /></Button></Popover.Trigger>
+      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-group-trigger" title={row.groupName || "未分组"}><span>分组</span><span>{row.groupName || "未分组"}</span><ChevronDown size={12} /></Button></Popover.Trigger>
       <Popover.Portal><Popover.Content className="rd-picker" align="start" sideOffset={6} collisionPadding={12} aria-label="选择分组">
         <Input aria-label="搜索分组" placeholder="搜索分组…" value={query} onChange={event => setQuery(event.target.value)} />
         <div className="rd-picker-list"><button type="button" disabled={busy} onClick={() => void assign(null)}>未分组{!row.groupId && " · 当前"}</button>{groups.filter(group => group.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(group => <button type="button" key={group.id} disabled={busy} onClick={() => void assign(group)}>{group.name}{row.groupId === group.id && " · 当前"}</button>)}</div>
@@ -75,7 +76,8 @@ export function DetailTags({ row }: { row: RowRecord }) {
     const resize = () => {
       if (!measure.current || !rail.current) return;
       const widths = Array.from(measure.current.children).map(child => child.getBoundingClientRect().width);
-      const available = rail.current.clientWidth;
+      const addWidth = rail.current.querySelector(".rd-tag-add")?.getBoundingClientRect().width ?? 0;
+      const available = rail.current.clientWidth - addWidth;
       const total = widths.reduce((sum, width) => sum + width + 6, 0);
       let used = 0, count = 0;
       for (const width of widths) { if (used + width + 6 > available - (total > available ? 48 : 0)) break; used += width + 6; count++; }
@@ -100,10 +102,19 @@ export function DetailTags({ row }: { row: RowRecord }) {
   };
   const add = (name: string) => { const value = name.trim(); if (value && !row.tags.includes(value)) void save([...row.tags, value]); };
   const suggestions = tags.filter(tag => !row.tags.includes(tag.name) && tag.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const tagStyle = (tag: string) => ({ "--tag-color": tagColorFor(tag, tags).background } as CSSProperties);
   return <div className="rd-tagbar">
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <div className="rd-tag-rail" ref={rail}>{row.tags.slice(0, visible).map(tag => <button type="button" className="rd-tag-token" key={tag} title={tag} aria-label={`编辑标签：${tag}`} onClick={() => setOpen(true)}>{tag}</button>)}{visible < row.tags.length && <button className="rd-tag-token" type="button" aria-label={`查看全部 ${row.tags.length} 个标签`} onClick={() => setOpen(true)}>+{row.tags.length - visible}</button>}</div>
-      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-tag-add"><Plus size={13} />{row.tags.length ? "标签" : "添加标签"}</Button></Popover.Trigger>
+      <div className="rd-tag-rail" ref={rail}>
+        {row.tags.slice(0, visible).map(tag => <button type="button" className="rd-tag-token" data-colored key={tag}
+          style={tagStyle(tag)} title={tag} aria-label={`编辑标签：${tag}`} onClick={() => setOpen(true)}>{tag}</button>)}
+        {visible < row.tags.length && <button className="rd-tag-token" type="button" aria-label={`查看全部 ${row.tags.length} 个标签`} onClick={() => setOpen(true)}>+{row.tags.length - visible}</button>}
+        <Popover.Trigger asChild>
+          <Button size="sm" variant="ghost" className="rd-tag-add" aria-label="添加标签" title="添加标签">
+            <Plus size={14} />{!row.tags.length && "添加标签"}
+          </Button>
+        </Popover.Trigger>
+      </div>
       <div ref={measure} className="rd-tag-measure" aria-hidden="true">{row.tags.map(tag => <span className="rd-tag-token" key={tag}>{tag}</span>)}</div>
       <Popover.Portal><Popover.Content className="rd-picker" align="end" sideOffset={6} collisionPadding={12} aria-label="编辑图片标签" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
         <input ref={input} className="r-input" aria-label="搜索或新建标签" placeholder="搜索或新建标签…" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(query); } }} />

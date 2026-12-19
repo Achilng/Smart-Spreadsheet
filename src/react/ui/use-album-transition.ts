@@ -37,6 +37,8 @@ function capture(viewport: HTMLElement) {
       position: "absolute", left: (box.left - bounds.left) + "px", top: (box.top - bounds.top) + "px",
       width: box.width + "px", height: box.height + "px",
     });
+    // The snapshot is outside the grid cell that supplies the thumbnail height.
+    if (tile.classList.contains("r-card")) copy.style.setProperty("--image-height", box.height + "px");
     // The pointer can be halfway through opening the fan. Preserve that exact pose.
     const sheets = copy.querySelectorAll<HTMLElement>(".r-album-sheet");
     tile.querySelectorAll<HTMLElement>(".r-album-sheet").forEach((sheet, index) => {

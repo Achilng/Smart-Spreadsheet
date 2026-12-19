@@ -84,7 +84,7 @@
 /* ---- Page header shared by every view ---- */
 .r-canvas-header { flex: none; }
 .r-canvas-header > .r-page-head { position: relative; }
-.r-page-head {
+.r-page-head, .r-detail-header {
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -265,10 +265,9 @@
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .r-detail-strip:hover { background: var(--hover-wash); color: var(--text); }
-.r-detail-header { display: flex; align-items: flex-start; justify-content: space-between; flex: none; gap: 8px; min-height: 60px; padding: 16px 10px 8px 18px; }
-.r-detail-header > div { min-width: 0; }
-.r-detail-header h3 { overflow: hidden; font-size: var(--font-lg); font-weight: 600; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
-.r-detail-header small { display: block; overflow: hidden; color: var(--text-3); font-size: var(--font-xs); text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.r-detail-header { flex-wrap: nowrap; justify-content: space-between; gap: 8px; padding-inline: 18px 10px; }
+.r-detail-header h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-page); line-height: 1.35; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.r-detail-header .btn { color: var(--text-3); }
 .r-detail-empty {
   display: flex;
   flex: 1;
@@ -283,7 +282,7 @@
 }
 .r-detail-empty > svg { color: var(--border-hover); }
 .r-detail-empty strong { color: var(--text-2); font-size: var(--font-md); font-weight: 600; }
-.r-detail-scroll { flex: 1; min-height: 0; padding: 4px 18px 24px; overflow-y: auto;  }
+.r-detail-scroll { flex: 1; min-height: 0; padding: 4px 8px 24px 18px; overflow-y: auto; scrollbar-gutter: stable; }
 .r-detail-scroll section { padding: 16px 0; border-bottom: 0; }
 .r-detail-scroll section:last-child { border-bottom: none; }
 .r-detail-scroll h4 { color: var(--text-2); font-size: var(--font-sm); font-weight: 600; }

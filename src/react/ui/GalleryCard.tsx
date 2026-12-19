@@ -1,10 +1,8 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
-import { motion } from "motion/react";
 import { Star } from "lucide-react";
 import { setFavorite, type RowRecord } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
-import { rowFileName, rowResolution } from "../../lib/utils/row-display";
 import { modelVersionBadge } from "../../lib/utils/model-version";
 import { tagColorFor } from "../../lib/utils/tag-colors";
 import { vibeStatuses } from "../../lib/images/vibe-statuses";
@@ -19,9 +17,27 @@ import { Checkbox } from "./controls";
 
 const savingFavorites = new Set<string>();
 
-function FavoriteButton({ row }: { row: RowRecord }) {
+// PulseHeart's star-only gesture. Play it on a successful click, never on
+// mount when scrolling previously saved favorites back into view.
+function pulseStar(button: HTMLButtonElement) {
+  const icon = button.querySelector("svg");
+  if (!icon || !button.isConnected || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const duration = 560;
+  const { color, fill } = getComputedStyle(icon);
+  const pulse = (scale: number) => [
+    { transform: "scale(1)", easing: "cubic-bezier(.33, 1, .67, 1)" },
+    { transform: `scale(${scale})`, offset: .4, easing: "cubic-bezier(.33, 1.57, .67, 1)" },
+    { transform: "scale(1)" },
+  ];
+  // Change the fill at the smallest point in the pulse.
+  icon.animate([{ color, fill }, { color, fill }], duration * .4);
+  icon.animate(pulse(.3), duration);
+  button.animate(pulse(.97), duration);
+}
+
+export function FavoriteButton({ row }: { row: RowRecord }) {
   const [saving, setSaving] = useState(false);
-  const toggleFavorite = async () => {
+  const toggleFavorite = async (pointer?: HTMLButtonElement) => {
     const directory = useLibrary.getState().snapshot?.dataDirectory;
     const key = `${directory}:${row.id}`;
     if (savingFavorites.has(key)) return;
@@ -31,6 +47,7 @@ function FavoriteButton({ row }: { row: RowRecord }) {
       const favorite = !row.favorite;
       if (await setFavorite(row.id, favorite) === 0) throw new Error("图片已不存在");
       if (useLibrary.getState().snapshot?.dataDirectory !== directory) return;
+      if (pointer) pulseStar(pointer);
       patchRowFields(row.id, { favorite }, { resetScroll: false });
       notifyToolboxLibraryChanged("main");
     } catch (error) {
@@ -40,14 +57,14 @@ function FavoriteButton({ row }: { row: RowRecord }) {
       setSaving(false);
     }
   };
-  return <button type="button" className="r-card-favorite" aria-label={`${row.favorite ? "取消收藏" : "收藏"}图片 #${row.id}`} title={row.favorite ? "取消收藏" : "收藏"} aria-pressed={row.favorite} disabled={saving} onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void toggleFavorite(); }}>
-    <Star size={20} strokeWidth={1.8} fill={row.favorite ? "currentColor" : "none"} aria-hidden="true" />
+  return <button type="button" className="r-card-favorite" aria-label={`${row.favorite ? "取消收藏" : "收藏"}图片 #${row.id}`} title={row.favorite ? "取消收藏" : "收藏"} aria-pressed={row.favorite} disabled={saving} onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void toggleFavorite(event.detail ? event.currentTarget : undefined); }}>
+    <Star size={16} strokeWidth={1.65} fill={row.favorite ? "currentColor" : "none"} aria-hidden="true" />
   </button>;
 }
 
 /** One interactive card for both the continuous grid and collapsible sections. */
-export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage = false, section, layoutKey, width }: {
-  row: RowRecord; index: number; pickingImage?: boolean; section?: SectionSelection; layoutKey: string; width: number;
+export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage = false, section }: {
+  row: RowRecord; index: number; pickingImage?: boolean; section?: SectionSelection;
 }) {
   const tags = useLibrary(state => state.tags);
   const checked = useSelection(state => !pickingImage && isSelected(row.id, state));
@@ -68,11 +85,8 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
     : useSelection.getState().anchor !== null;
   const dragged = useRef(false);
   const badge = modelVersionBadge(row.generationModel);
-  const fileName = rowFileName(row);
-  const imageNumber = `#${row.id}`;
-  const fileLabel = fileName ? ` ${fileName}` : "";
-  return <div role="listitem" className="r-card" data-active={active} data-checked={checked} data-selecting={selecting}
-    style={{ "--image-height": width + "px" } as CSSProperties}>
+  const tagCount = row.tags.length + Number(!!row.originalMissing) + Number(!!row.artistRepresentative) + Number(!!vibeCount);
+  return <div role="listitem" className="r-card" data-active={active} data-checked={checked} data-selecting={selecting}>
     <RowContextMenu row={row}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
       <FavoriteButton row={row} />
@@ -82,18 +96,22 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
         else useRows.setState({ activeRow: row });
       }}>
         <Thumbnail enhanced hasImage={hasImage} rowId={row.id} alt={`图片 #${row.id} 缩略图`} />
-        {row.tags.length > 0 && <span className="r-card-tags" title={row.tags.join("、")}>{row.tags.slice(0, 2).map(tag => {
-          const tone = tagColorFor(tag, tags); return <span key={tag} style={{ background: tone.background, color: tone.text }}>{tag}</span>;
-        })}{row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}</span>}
+        <span className="r-card-meta">
+          <span className="r-card-number">#{row.id}</span>
+          {tagCount > 0 && <span className="r-card-tags">
+            {row.originalMissing && <OriginalMissingBadge />}
+            {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
+            {!!vibeCount && <span className="vibe-badge">VIBE ×{vibeCount}</span>}
+            {row.tags.slice(0, 2).map(tag => (
+              <span key={tag} className="r-card-tag" style={{ "--tag-color": tagColorFor(tag, tags).background } as CSSProperties}>{tag}</span>
+            ))}
+            {row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}
+            {tagCount > 1 && <span className="r-tag-more r-tag-rest">+{tagCount - 1}</span>}
+            {tagCount > 1 && <span className="r-tag-more r-tag-total">+{tagCount}</span>}
+          </span>}
+          {badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}
+        </span>
       </button>
-      <motion.div layout="position" layoutDependency={layoutKey} className="r-card-meta">
-        <div title={imageNumber + fileLabel}><span className="r-card-number">{imageNumber}</span>{fileLabel}</div>
-        <small>
-          <span>{rowResolution(row)}</span>
-          {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
-          {(badge || !!vibeCount || row.originalMissing) && <span className="r-card-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{!!vibeCount && <span className="vibe-badge" title={`包含 ${vibeCount} 个 VIBE 引用`}>VIBE ×{vibeCount}</span>}</span>}
-        </small>
-      </motion.div>
     </div></RowContextMenu>
   </div>;
 });
