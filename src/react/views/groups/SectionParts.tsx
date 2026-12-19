@@ -5,7 +5,7 @@ import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, MoreHorizontal } from "lucide-react";
 import { GalleryCard } from "../../ui/GalleryCard";
-import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
+import { GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
 import { PAGE_SIZE, setQuery, useRows } from "../../state/library";
 import { useWorkspace } from "../../state/workspace";
@@ -100,7 +100,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
   const { selection, offsets } = useMemo(() => sectionOrder(scope, sections), [scope, sections]);
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const { ref, columns, cardWidth } = useGridColumns(cardSize, GALLERY_GAP);
-  const rowHeight = cardWidth + GALLERY_FOOTER_HEIGHT + GALLERY_GAP;
+  const rowHeight = cardWidth + GALLERY_GAP;
   const blocks = useMemo(() => {
     const result: BrowseBlock[] = [];
     for (const section of sections) {
@@ -139,7 +139,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
           key: section.key + ":" + (row?.id ?? "pending-" + index),
           style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
           content: row
-            ? <GalleryCard row={row} index={offset + index} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />
+            ? <GalleryCard row={row} index={offset + index} section={selection} height={cardWidth} />
             : <PendingCard section={section} page={page} />,
         };
       });

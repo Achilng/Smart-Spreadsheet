@@ -1,10 +1,8 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
-import { motion } from "motion/react";
 import { Star } from "lucide-react";
 import { setFavorite, type RowRecord } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
-import { rowFileName, rowResolution } from "../../lib/utils/row-display";
 import { modelVersionBadge } from "../../lib/utils/model-version";
 import { tagColorFor } from "../../lib/utils/tag-colors";
 import { vibeStatuses } from "../../lib/images/vibe-statuses";
@@ -46,8 +44,8 @@ function FavoriteButton({ row }: { row: RowRecord }) {
 }
 
 /** One interactive card for both the continuous grid and collapsible sections. */
-export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage = false, section, layoutKey, width }: {
-  row: RowRecord; index: number; pickingImage?: boolean; section?: SectionSelection; layoutKey: string; width: number;
+export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage = false, section, height }: {
+  row: RowRecord; index: number; pickingImage?: boolean; section?: SectionSelection; height: number;
 }) {
   const tags = useLibrary(state => state.tags);
   const checked = useSelection(state => !pickingImage && isSelected(row.id, state));
@@ -68,11 +66,8 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
     : useSelection.getState().anchor !== null;
   const dragged = useRef(false);
   const badge = modelVersionBadge(row.generationModel);
-  const fileName = rowFileName(row);
-  const imageNumber = `#${row.id}`;
-  const fileLabel = fileName ? ` ${fileName}` : "";
   return <div role="listitem" className="r-card" data-active={active} data-checked={checked} data-selecting={selecting}
-    style={{ "--image-height": width + "px" } as CSSProperties}>
+    style={{ "--image-height": height + "px" } as CSSProperties}>
     <RowContextMenu row={row}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
       <FavoriteButton row={row} />
@@ -82,18 +77,21 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
         else useRows.setState({ activeRow: row });
       }}>
         <Thumbnail enhanced hasImage={hasImage} rowId={row.id} alt={`图片 #${row.id} 缩略图`} />
-        {row.tags.length > 0 && <span className="r-card-tags" title={row.tags.join("、")}>{row.tags.slice(0, 2).map(tag => {
-          const tone = tagColorFor(tag, tags); return <span key={tag} style={{ background: tone.background, color: tone.text }}>{tag}</span>;
-        })}{row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}</span>}
-      </button>
-      <motion.div layout="position" layoutDependency={layoutKey} className="r-card-meta">
-        <div title={imageNumber + fileLabel}><span className="r-card-number">{imageNumber}</span>{fileLabel}</div>
-        <small>
-          <span>{rowResolution(row)}</span>
+        <span className="r-card-meta">
+          <span className="r-card-number">#{row.id}</span>
+          {badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}
+        </span>
+        {(row.originalMissing || row.artistRepresentative || !!vibeCount || row.tags.length > 0) && <span className="r-card-tags">
+          {row.originalMissing && <OriginalMissingBadge />}
           {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
-          {(badge || !!vibeCount || row.originalMissing) && <span className="r-card-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{!!vibeCount && <span className="vibe-badge" title={`包含 ${vibeCount} 个 VIBE 引用`}>VIBE ×{vibeCount}</span>}</span>}
-        </small>
-      </motion.div>
+          {!!vibeCount && <span className="vibe-badge">VIBE ×{vibeCount}</span>}
+          {row.tags.slice(0, 2).map(tag => {
+            const tone = tagColorFor(tag, tags);
+            return <span key={tag} style={{ background: tone.background, color: tone.text }}>{tag}</span>;
+          })}
+          {row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}
+        </span>}
+      </button>
     </div></RowContextMenu>
   </div>;
 });

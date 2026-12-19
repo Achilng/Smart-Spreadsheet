@@ -1,4 +1,4 @@
-/* Gallery cards and the table view. Card footer height must match GALLERY_FOOTER_HEIGHT. */
+/* Gallery cards and the table view. */
 
 .r-gallery {
   flex: 1;
@@ -26,7 +26,7 @@
   padding: 0;
   overflow: hidden;
   border: none;
-  border-radius: var(--radius-m);
+  border-radius: 6px;
   background: var(--surface-2);
 }
 /* Top scrim keeps hover controls readable on light images. */
@@ -43,13 +43,13 @@
 .r-card:hover .r-thumb::after, .r-card:focus-within .r-thumb::after, .r-card[data-selecting="true"] .r-thumb::after { opacity: 1; }
 .r-card[data-active="true"] .r-thumb, .r-card[data-checked="true"] .r-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.r-representative-label { color: var(--accent); font-size: var(--font-xs); }
+.r-representative-label { background: var(--on-image); color: var(--accent); font-size: var(--font-xs); }
 
 .r-image { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; overflow: hidden; }
 .r-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .r-image .r-image-preview { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .r-image .r-image-preview[data-ready="true"] { opacity: 1; }
-.r-thumb .r-image img { object-fit: cover; }
+.r-section-list .r-thumb .r-image img { object-fit: cover; }
 .r-image-placeholder {
   display: block;
   width: 100%;
@@ -107,14 +107,40 @@
 .r-card-favorite:disabled { cursor: wait; }
 @media (hover: none) { .r-card-favorite { opacity: 1; pointer-events: auto; transform: none; } }
 
-.r-card-tags { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; pointer-events: none; }
+.r-card-meta, .r-card-tags {
+  position: absolute;
+  inset: auto 7px 7px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap-reverse;
+  gap: 4px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.r-card-number {
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: white;
+  background: rgb(12 17 27 / 60%);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.r-card-meta .version-badge { margin-left: auto; }
+.r-card-tags {
+  bottom: 31px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
 .r-card-tags > span {
   display: block;
-  max-width: 45%;
-  padding: 1px 8px;
+  padding: 1px 6px;
   overflow: hidden;
   border-radius: var(--radius-full);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
   font-size: var(--font-xs);
   font-weight: 600;
   line-height: 18px;
@@ -122,15 +148,30 @@
   white-space: nowrap;
 }
 .r-card-tags .r-tag-more { flex: none; background: var(--on-image); color: var(--text-2); }
-
-.r-card-meta { min-width: 0; padding: 8px 2px 0; }
-.r-card-meta > div { overflow: hidden; font-size: var(--font-sm); line-height: 21px; text-overflow: ellipsis; white-space: nowrap; }
-.r-card-number { color: var(--text-3); }
-.r-card-meta > small { display: flex; align-items: center; gap: 6px; height: 20px; margin-top: 1px; overflow: hidden; color: var(--text-3); font-size: var(--font-xs); line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* The resolution always stays readable; a badge that does not fit wraps onto a hidden second line. */
-.r-card-meta > small > span:first-child { flex: none; }
-.r-card-badges { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; height: 18px; margin-left: auto; overflow: hidden; }
-.r-card-badges > span { flex: none; height: 18px; box-shadow: none; }
+.r-thumb::before, .r-card-tags, .r-card-meta .version-badge {
+  opacity: 0;
+  transition: opacity 140ms ease-out;
+}
+.r-thumb::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: min(70px, 70%);
+  background: linear-gradient(transparent, rgb(10 15 25 / 35%));
+  pointer-events: none;
+  z-index: 1;
+}
+.r-card-meta, .r-card-tags { z-index: 1; }
+.r-card:is(:hover, :focus-within) :is(.r-card-tags, .r-card-meta .version-badge) { opacity: 1; }
+.r-card:is(:hover, :focus-within) .r-thumb::before { opacity: 1; }
+.r-card { container-type: inline-size; }
+@container (width < 135px) {
+  .r-card-tags { display: none; }
+  .r-card-meta { inset: auto 4px 4px; }
+  .r-card-number, .r-card-meta .version-badge { font-size: 11px; padding-inline: 4px; }
+  .r-card-checkbox { top: 6px; left: 5px; }
+  .r-card-favorite { width: 24px; height: 24px; top: 4px; right: 4px; }
+}
 
 /* ---- Table ---- */
 .r-table {
