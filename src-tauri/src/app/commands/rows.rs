@@ -29,6 +29,24 @@ pub(crate) fn get_rows_by_ids(
 }
 
 #[tauri::command]
+pub(crate) async fn bookmark_position(
+    query: RowQuery,
+    sort: SortMode,
+    mode: crate::db::DedupeMode,
+    album_key: Option<String>,
+    ids: Vec<i64>,
+    app: tauri::AppHandle,
+) -> Result<Option<(i64, u64)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppRuntime>()
+            .bookmark_position(&query, sort, mode, album_key.as_deref(), &ids)
+            .map_err(error_text)
+    })
+    .await
+    .map_err(|error| format!("书签定位中止: {error}"))?
+}
+
+#[tauri::command]
 pub(crate) fn get_row_index(
     row_id: i64,
     sort: Option<SortMode>,

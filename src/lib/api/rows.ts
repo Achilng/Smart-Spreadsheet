@@ -187,6 +187,10 @@ export function getRowsByIds(rowIds: number[]): Promise<RowRecord[]> {
   return invoke<RowRecord[]>("get_rows_by_ids", { rowIds });
 }
 
+export function bookmarkPosition(query: RowQuery, mode: DedupeMode, albumKey: string | null, ids: number[]) {
+  return invoke<[id: number, index: number] | null>("bookmark_position", { query, sort: query.sort, mode, albumKey, ids });
+}
+
 export function getRowIndex(rowId: number, sort: SortMode = "timeAsc"): Promise<number> {
   return invoke<number>("get_row_index", { rowId, sort });
 }

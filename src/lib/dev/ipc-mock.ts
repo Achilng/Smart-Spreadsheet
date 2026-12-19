@@ -589,6 +589,25 @@ export function installIpcMock(): void {
         case "set_auto_artist_prefix_on_import":
           snapshot.autoArtistPrefixOnImport = Boolean(payload.enabled);
           return { ...snapshot };
+        case "bookmark_position": {
+          const query = payload.query as RowQuery;
+          const rows = payload.albumKey === null ? representativeRows(query)
+            : payload.mode === "none" ? filteredRows(query).filter(row => String(row.groupId ?? "ungrouped") === payload.albumKey)
+            : clustersFor(query, payload.mode).get(String(payload.albumKey)) ?? [];
+          const ordered = sortMemberRows(rows, payload.sort);
+          for (const id of payload.ids as number[]) {
+            const index = ordered.findIndex(row => row.id === id);
+            if (index >= 0) return [id, index];
+          }
+          return null;
+        }
+        case "delete_rows": {
+          const deleted = new Set(selectedRows(payload.selection as RowSelection));
+          for (let i = libraryRows.length - 1; i >= 0; i--) if (deleted.has(libraryRows[i])) libraryRows.splice(i, 1);
+          if (snapshot.library) snapshot.library.rowCount = libraryRows.length;
+          return { snapshot: structuredClone(snapshot), deletedRows: deleted.size, cleanupFailures: 0,
+            trashedOriginalFiles: 0, originalFileFailures: 0, originalFilesNotFound: 0, archiveRowsSkipped: 0 };
+        }
         case "query_rows": {
           const query = payload.query as RowQuery;
           const rows = sortMemberRows(representativeRows(query), payload.sort);

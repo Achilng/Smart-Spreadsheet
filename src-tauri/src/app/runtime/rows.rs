@@ -22,6 +22,17 @@ impl AppRuntime {
         self.with_database(|db| db.get_rows_by_ids(ids))
     }
 
+    pub(crate) fn bookmark_position(
+        &self,
+        query: &RowQuery,
+        sort: SortMode,
+        mode: crate::db::DedupeMode,
+        album_key: Option<&str>,
+        ids: &[i64],
+    ) -> Result<Option<(i64, u64)>, AppRuntimeError> {
+        self.with_database(|db| db.bookmark_position(query, sort, mode, album_key, ids))
+    }
+
     pub(crate) fn row_index_by_id_sorted(
         &self,
         row_id: i64,
