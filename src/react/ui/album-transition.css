@@ -7,8 +7,14 @@
 :root[data-album-motion]::view-transition-group(*){animation-duration:460ms;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
 :root[data-album-motion]::view-transition-old(root){display:none}
 :root[data-album-motion]::view-transition-new(root){animation:none;mix-blend-mode:normal}
-/* The window bar is identical in both states; keep it above anything flying out of the list. */
-:root[data-album-motion]::view-transition-group(album-window-bar){z-index:40;animation:none}
+/* The top bar normally borrows its background from the workspace. Its isolated
+ * snapshot needs the same opaque backdrop above the unclipped album tiles. */
+:root[data-album-motion]::view-transition-group(album-window-bar){
+  z-index:40;
+  animation:none;
+  background:linear-gradient(var(--workspace-rail) 0 0) left / var(--rail-width) 100% no-repeat,
+    var(--workspace-canvas) top / 100% 100vh no-repeat;
+}
 :root[data-album-motion]::view-transition-old(album-window-bar){display:none}
 :root[data-album-motion]::view-transition-new(album-window-bar){animation:none}
 :root[data-album-motion]::view-transition-image-pair(*){isolation:isolate}
