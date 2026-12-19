@@ -9,6 +9,7 @@ interface GalleryAnchor {
   index: number;
   offset: number;
   top: number;
+  atEnd: boolean;
   resetToken: number;
 }
 
@@ -32,12 +33,14 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   const previous = current ?? savedGalleryAnchor(key);
   const target = layout && total && previous ? layout.cell(Math.min(previous.index, total - 1)) : null;
   const top = !loading && target && previous && layout
-    ? Math.max(0, Math.min(layout.spacerHeight - size.height, target.y + Math.min(previous.offset, target.height - 1)))
+    ? Math.max(0, current?.atEnd ? layout.spacerHeight - size.height
+      : Math.min(layout.spacerHeight - size.height, target.y + Math.min(previous.offset, target.height - 1)))
     : !loading && (size.resetToken !== resetToken || (gallery && !current)) ? savedScrollPosition(key) : size.top;
   const captureAnchor = (position: number) => {
     if (!layout || !total || loading) { anchor.current = null; return; }
-    const index = layout.firstAt(position);
-    anchor.current = { key, index, offset: position - layout.cell(index).y, top: position, resetToken };
+    const index = layout.firstAt(Math.min(position, layout.spacerHeight - 1));
+    const atEnd = position > 0 && position + size.height >= layout.spacerHeight - 1;
+    anchor.current = { key, index, atEnd, offset: position - layout.cell(index).y, top: position, resetToken };
   };
   useLayoutEffect(() => {
     const node = viewport.current;
@@ -65,9 +68,9 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
     if (!node || !layout || !ready || loading) return;
     node.scrollTop = top;
     const applied = node.scrollTop;
-    if (!current || !total) captureAnchor(applied);
+    if (!current || current.atEnd || !total) captureAnchor(applied);
     else current.top = applied;
-    setSize(previous => previous.top === applied ? previous : { ...previous, top: applied });
+    setSize(previous => previous.top === applied && previous.resetToken === resetToken ? previous : { ...previous, top: applied, resetToken });
     saveScrollPosition(key, applied);
   }, [key, top, layout, ready, size.height, resetToken, loading]);
   const onScroll = (event: UIEvent<HTMLDivElement>) => {

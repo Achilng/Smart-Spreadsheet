@@ -162,8 +162,9 @@
   z-index: 1;
 }
 .r-card-meta, .r-card-tags { z-index: 1; }
-.r-card:is(:hover, :focus-within) :is(.r-card-tags, .r-card-meta .version-badge) { opacity: 1; }
-.r-card:is(:hover, :focus-within) .r-thumb::before { opacity: 1; }
+.r-card:is(:hover, :has(:focus-visible)) :is(.r-card-tags, .r-card-meta .version-badge) { opacity: 1; }
+.r-card:is(:hover, :has(:focus-visible)) .r-thumb::before { opacity: 1; }
+.r-card:hover :is(.r-card-tags, .r-card-meta .version-badge), .r-card:hover .r-thumb::before { transition-delay: 90ms; }
 .r-card { container-type: inline-size; }
 @container (width < 135px) {
   .r-card-tags { display: none; }
