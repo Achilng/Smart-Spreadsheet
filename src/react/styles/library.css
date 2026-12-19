@@ -121,8 +121,9 @@
   max-width: 100%;
   padding: 1px 6px;
   border-radius: 5px;
-  color: white;
-  background: rgb(12 17 27 / 60%);
+  color: #273142;
+  background: rgb(255 255 255 / 70%);
+  box-shadow: inset 0 0 0 1px rgb(36 46 64 / 8%);
   font-size: 12px;
   line-height: 18px;
   font-weight: 600;
