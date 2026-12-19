@@ -1,37 +1,17 @@
-/*
- * Album open/close choreography. Only the album surface participates; the rail stays still.
- * Headers, album labels and visible cards have independent, bounded staggered layers.
- * Shared covers still fly for 460ms. No whole-page snapshot fades over those layers.
- */
-:root[data-album-motion]::view-transition{pointer-events:none}
-:root[data-album-motion]::view-transition-group(*){animation-duration:460ms;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
-:root[data-album-motion]::view-transition-old(root){display:none}
-:root[data-album-motion]::view-transition-new(root){animation:none;mix-blend-mode:normal}
-/* The top bar normally borrows its background from the workspace. Its isolated
- * snapshot needs the same opaque backdrop above the unclipped album tiles. */
-:root[data-album-motion]::view-transition-group(album-window-bar){
-  z-index:40;
-  animation:none;
-  background:linear-gradient(var(--workspace-rail) 0 0) left / var(--rail-width) 100% no-repeat,
-    var(--workspace-canvas) top / 100% 100vh no-repeat;
+/* Only the scroll area changes hands. The layer is independent of the old
+ * scroll position and clips the same way as the destination viewport. */
+.r-album-outgoing {
+  position: absolute;
+  z-index: 1;
+  overflow: clip;
+  isolation: isolate;
 }
-:root[data-album-motion]::view-transition-old(album-window-bar){display:none}
-:root[data-album-motion]::view-transition-new(album-window-bar){animation:none}
-:root[data-album-motion]::view-transition-image-pair(*){isolation:isolate}
-/* Paired layers: the new image fades in over the old one, which only leaves once fully covered. */
-:root[data-album-motion]::view-transition-old(*),:root[data-album-motion]::view-transition-new(*){width:100%;height:100%;mix-blend-mode:normal;object-fit:cover;overflow:clip}
-:root[data-album-motion]::view-transition-old(*){animation:album-fade-out 160ms ease-in 200ms both}
-:root[data-album-motion]::view-transition-new(*){animation:album-fade-in 200ms ease-out both}
-
-:root[data-album-motion]::view-transition-group(album-photo-0),:root[data-album-motion]::view-transition-group(album-photo-1),:root[data-album-motion]::view-transition-group(album-photo-2){z-index:8}
-
-.r-group-album .r-album-title{width:fit-content;max-width:calc(100% - 24px);margin-left:auto;margin-right:auto}
-[data-album-motion] .r-album-sheet,[data-album-motion] .r-thumb,[data-album-motion] .r-card-checkbox{transition:none}
-@keyframes album-fade-in{from{opacity:0}to{opacity:1}}
-@keyframes album-fade-out{to{opacity:0}}
-@keyframes album-page-out{to{opacity:0;transform:scale(.985)}}
-@keyframes album-content-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@keyframes album-content-out{to{opacity:0;transform:translateY(-3px)}}
-@keyframes album-tile-unfold{from{opacity:0;transform:translateY(14px) scale(.94)}to{opacity:1;transform:none}}
-@keyframes album-tile-fold{to{opacity:0;transform:translateY(-6px) scale(.94)}}
-@media(prefers-reduced-motion:reduce){:root[data-album-motion]::view-transition-group(*),:root[data-album-motion]::view-transition-old(*),:root[data-album-motion]::view-transition-new(*){animation-duration:1ms!important;animation-delay:0ms!important}}
+.r-album-outgoing, .r-album-outgoing * { pointer-events: none !important; }
+.r-main-area > .r-album-outgoing * { animation: none; transition: none; }
+[data-album-pending] { opacity: 0; }
+.r-group-album .r-album-title {
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin-left: auto;
+  margin-right: auto;
+}

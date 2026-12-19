@@ -1,193 +1,208 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { usePressure } from "../../lib/images/memory-pressure";
 import "./album-transition.css";
 
 type Direction = "enter" | "leave";
+const viewportSelector = ".r-filter-content > :is(.r-gallery, .r-section-list)";
+const ease = "cubic-bezier(.2,.8,.2,1)";
 
-/** Match real image IDs, never fly a cover into an unrelated photo at a restored scroll position. */
+function visible(viewport: HTMLElement, selector: string) {
+  const bounds = viewport.getBoundingClientRect();
+  return [...viewport.querySelectorAll<HTMLElement>(selector)].filter(element => {
+    const rect = element.getBoundingClientRect();
+    return rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right;
+  });
+}
+
+function album(viewport: HTMLElement, key: string) {
+  return [...viewport.querySelectorAll<HTMLElement>("[data-album-key]")].find(item => item.dataset.albumKey === key);
+}
+
+// An inert, clipped copy of just the outgoing visible tiles. It lives for one
+// navigation and never contains a second scroller, React tree or focus target.
+function capture(viewport: HTMLElement) {
+  const bounds = viewport.getBoundingClientRect();
+  const layer = document.createElement("div");
+  layer.className = "r-album-outgoing";
+  layer.inert = true;
+  layer.setAttribute("aria-hidden", "true");
+  for (const tile of visible(viewport, ".r-group-album, .r-card")) {
+    const box = tile.getBoundingClientRect();
+    const copy = tile.cloneNode(true) as HTMLElement;
+    copy.removeAttribute("id");
+    copy.querySelectorAll("[id]").forEach(element => element.removeAttribute("id"));
+    copy.querySelectorAll("img").forEach(img => { img.decoding = "sync"; });
+    Object.assign(copy.style, {
+      position: "absolute", left: (box.left - bounds.left) + "px", top: (box.top - bounds.top) + "px",
+      width: box.width + "px", height: box.height + "px",
+    });
+    // The pointer can be halfway through opening the fan. Preserve that exact pose.
+    const sheets = copy.querySelectorAll<HTMLElement>(".r-album-sheet");
+    tile.querySelectorAll<HTMLElement>(".r-album-sheet").forEach((sheet, index) => {
+      const style = getComputedStyle(sheet);
+      sheets[index].style.transform = style.transform;
+      sheets[index].style.boxShadow = style.boxShadow;
+    });
+    layer.append(copy);
+  }
+  return { layer, bounds };
+}
+
+function photo(element: HTMLElement) {
+  const image = element.querySelector<HTMLElement>("[data-image-row]");
+  const base = image?.querySelector<HTMLImageElement>("img.r-image-base");
+  return base?.complete && base.naturalWidth ? image?.dataset.imageRow : undefined;
+}
+
+// Independently move only covers that match an actual, visible destination.
+// The old and new rectangles can have different aspect ratios and rotation.
+function pose(element: HTMLElement, bounds: DOMRect) {
+  const rect = element.getBoundingClientRect();
+  const transform = new DOMMatrixReadOnly(getComputedStyle(element).transform);
+  const width = element.offsetWidth * Math.hypot(transform.a, transform.b);
+  const height = element.offsetHeight * Math.hypot(transform.c, transform.d);
+  return {
+    x: rect.left - bounds.left + rect.width / 2,
+    y: rect.top - bounds.top + rect.height / 2,
+    angle: Math.atan2(transform.b, transform.a), width, height,
+  };
+}
+
+function flyCovers(layer: HTMLElement, viewport: HTMLElement, direction: Direction, key: string, animations: Animation[]) {
+  const entering = direction === "enter";
+  const shelf = entering ? layer : viewport;
+  const gallery = entering ? viewport : layer;
+  const sheets = album(shelf, key)?.querySelectorAll<HTMLElement>(".r-album-sheet");
+  if (!sheets?.length) return;
+  const thumbs = visible(gallery, ".r-thumb");
+  const bounds = layer.getBoundingClientRect();
+  const pairs = [...sheets].flatMap(sheet => {
+    const id = photo(sheet);
+    const thumb = id && thumbs.find(item => photo(item) === id);
+    if (!thumb) return [];
+    const [source, target] = entering ? [sheet, thumb] : [thumb, sheet];
+    return [{ source, target, from: pose(source, bounds), to: pose(target, bounds), z: getComputedStyle(sheet).zIndex }];
+  });
+  for (const { source, target, from, to, z } of pairs) {
+    const flying = source.cloneNode(true) as HTMLElement;
+    source.style.visibility = "hidden";
+    Object.assign(flying.style, {
+      position: "absolute", top: "0", left: "0", zIndex: z, margin: "0", maxWidth: "none",
+      width: from.width + "px", height: from.height + "px", transformOrigin: "center",
+    });
+    layer.append(flying);
+    // Let the real image take over while the moving copy still covers it.
+    animations.push(target.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 105, delay: 200, fill: "backwards" }));
+    const place = (p: typeof from) => ({
+      transform: "translate(" + p.x + "px," + p.y + "px) translate(-50%,-50%) rotate(" + p.angle + "rad)",
+      width: p.width + "px", height: p.height + "px",
+    });
+    // Keep the fade on its own linear timeline, independent of the fast start
+    // of the movement. The live thumbnail is fully visible before fade-out.
+    animations.push(flying.animate([place(from), place(to)], { duration: 420, easing: ease, fill: "both" }));
+    animations.push(flying.animate([{ opacity: 1 }, { opacity: 0 }], { delay: 305, duration: 115, fill: "forwards" }));
+  }
+}
+
+// Let layout, virtual scrolling and image decoding advance normally while
+// the old tiles remain visible. Slow storage can show the normal loading UI.
+function ready(viewport: HTMLElement, signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    let frame = 0;
+    const finish = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 240);
+    signal.addEventListener("abort", finish, { once: true });
+    const inspect = () => {
+      if (!viewport.isConnected || viewport.querySelector(".r-state-message:not([role=status])")) { finish(); return; }
+      const cards = visible(viewport, ".r-card, .r-group-album");
+      if (!cards.length || visible(viewport, ".r-card-skeleton, .r-album-empty, .r-image-placeholder").length) {
+        frame = requestAnimationFrame(inspect);
+        return;
+      }
+      const images = cards.flatMap(card => [...card.querySelectorAll<HTMLImageElement>(".r-image-base")]);
+      void Promise.allSettled(images.map(image => image.decode())).then(finish);
+    };
+    frame = requestAnimationFrame(inspect);
+  });
+}
+
 export function useAlbumTransition() {
   const root = useRef<HTMLDivElement>(null);
   const active = useRef<(() => void) | null>(null);
-  useEffect(() => () => active.current?.(), []);
+  useLayoutEffect(() => () => active.current?.(), []);
 
   const navigate = useCallback(async (direction: Direction, key: string, update: () => void, prepare?: () => Promise<void>) => {
-    if (active.current) return;
+    active.current?.();
     const node = root.current;
-    if (!node || usePressure.getState() !== "normal" || matchMedia("(prefers-reduced-motion: reduce)").matches) { update(); return; }
-    let cancelled = false, applied = false, transition: ViewTransition | undefined;
-    const names = new Map<HTMLElement, string>();
-    const poses = new Map<HTMLElement, { transform: string; shadow: string }>();
-    const rules = document.createElement("style");
+    const previous = node?.querySelector<HTMLElement>(viewportSelector);
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    if (!node || !previous || reduced.matches || usePressure.getState() !== "normal") { update(); return; }
+
+    const controller = new AbortController();
+    const { signal } = controller;
     const animations: Animation[] = [];
-    const mark = (element: HTMLElement | null | undefined, name: string) => {
-      if (!element) return;
-      if (!names.has(element)) names.set(element, element.style.viewTransitionName);
-      element.style.viewTransitionName = name;
-    };
-    const freeze = (element: HTMLElement) => {
-      if (poses.has(element)) return;
-      const style = getComputedStyle(element);
-      const transform = style.transform, shadow = style.boxShadow;
-      poses.set(element, { transform: element.style.transform, shadow: element.style.boxShadow });
-      element.style.transform = transform;
-      element.style.boxShadow = shadow;
-    };
+    let layer: HTMLElement | undefined;
+    let destination: HTMLElement | null = null;
     const clean = () => {
-      if (cancelled) return;
-      cancelled = true;
-      transition?.skipTransition();
+      if (signal.aborted) return;
+      controller.abort();
       animations.forEach(animation => animation.cancel());
-      names.forEach((name, element) => { element.style.viewTransitionName = name; });
-      poses.forEach((pose, element) => { element.style.transform = pose.transform; element.style.boxShadow = pose.shadow; });
-      rules.remove();
+      layer?.remove();
+      destination?.removeAttribute("data-album-pending");
       delete node.dataset.albumMotion;
-      delete document.documentElement.dataset.albumMotion;
-      delete document.documentElement.dataset.albumPairs;
       active.current = null;
     };
     active.current = clean;
-    const album = () => [...node.querySelectorAll<HTMLElement>("[data-album-key]")].find(element => element.dataset.albumKey === key);
-    const visible = (element: HTMLElement) => {
-      const box = element.getBoundingClientRect(), viewport = node.querySelector(".r-section-list, .r-gallery")?.getBoundingClientRect();
-      return viewport && box.bottom > viewport.top && box.top < viewport.bottom && box.right > viewport.left && box.left < viewport.right;
-    };
-    const sheets = () => [...album()?.querySelectorAll<HTMLElement>(".r-album-sheet") ?? []];
-    const cards = () => [...node.querySelectorAll<HTMLElement>(".r-card")].filter(visible);
-    // Shared covers travel as bare thumbnails; labels have their own staggered layers.
-    const thumb = (card: HTMLElement) => card.querySelector<HTMLElement>(".r-thumb") ?? card;
-    // Snapshots ignore the list's scroll clipping, so a half-scrolled album or card is drawn whole.
-    // Everything above the list (window bar, page header, filter chips) therefore sits on top with
-    // a solid ground and swaps instantly, like a fixed frame the images move underneath.
-    const heads = () => [...node.querySelectorAll<HTMLElement>(":scope > .r-page-head, :scope > .r-page-toolbar, :scope > .r-filter-layout > .r-chips-region")].filter(element => element.offsetHeight > 0);
-    const parts = () => [...node.querySelectorAll<HTMLElement>(".r-group-album, .r-card, .r-section-header, .r-group-status")].filter(visible);
-    const markParts = (side: "old" | "new") => parts().forEach((element, index) => {
-      const name = `album-content-${side}-${index}`;
-      mark(element, name);
-      const delay = Math.min(index * (side === "old" ? 12 : 18), side === "old" ? 60 : 140);
-      rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-${side}(${name}){animation:album-content-${side === "old" ? "out" : "in"} ${side === "old" ? 140 : 220}ms ease-out ${delay}ms both}`);
-    });
-    const swapHeads = (side: "old" | "new") => heads().forEach((element, index) => {
-      const name = `album-chrome-${side}-${index}`;
-      mark(element, name);
-      if (side === "old") rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-old(${name}){display:none}`);
-      else {
-        // Anchor the opaque backdrop to the workspace gradient. Only the controls fade in.
-        const offset = -element.getBoundingClientRect().top;
-        rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-group(${name}){z-index:30;animation:none;background:var(--workspace-canvas) 0 ${offset}px / 100% 100vh no-repeat}`);
-        rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-new(${name}){animation:album-fade-in 160ms ease-out ${index * 35}ms backwards}`);
-      }
-    });
-    const identify = (element: HTMLElement) => element.querySelector<HTMLElement>("[data-image-row]")?.dataset.imageRow;
-    const focusDestination = () => {
-      const target = direction === "enter" ? node.querySelector<HTMLElement>(".r-group-detail-title button") : album()?.querySelector<HTMLElement>(".r-album-trigger");
-      target?.focus({ preventScroll: true });
-    };
-    const apply = () => { if (!cancelled && !applied) { applied = true; flushSync(update); } };
-    // Transition layers stack in DOM order; keep the fanned sheets' own z-order while they fly.
-    const stack = (sheet: HTMLElement, name: string) => {
-      const z = Number.parseInt(getComputedStyle(sheet).zIndex, 10);
-      if (Number.isFinite(z)) rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-group(${name}){z-index:${8 + z}}`);
-    };
     try {
-      // Start the request immediately, but never make navigation wait on slow storage.
       if (prepare) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([prepare(), new Promise<void>(resolve => { timer = setTimeout(resolve, 140); })]).finally(() => clearTimeout(timer));
+        await Promise.race([prepare(), new Promise<void>(resolve => { timer = setTimeout(resolve, 140); })])
+          .finally(() => clearTimeout(timer));
       }
-      if (cancelled || !node.isConnected) return;
-      if (typeof document.startViewTransition !== "function") {
-        node.dataset.albumMotion = direction;
-        const wave = (elements: HTMLElement[], leaving: boolean) => elements.map((element, index) => {
-          const animation = element.animate(leaving
-            ? [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-3px)" }]
-            : [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
-          { duration: leaving ? 100 : 200, delay: Math.min(index * 18, leaving ? 54 : 126), easing: "cubic-bezier(.2,.8,.2,1)", fill: leaving ? "forwards" : "backwards" });
-          animations.push(animation);
-          return animation.finished.catch(() => {});
-        });
-        await Promise.all(wave([...heads(), ...parts()], true));
-        if (cancelled || !node.isConnected) return;
-        animations.forEach(animation => animation.cancel());
-        apply(); focusDestination();
-        await Promise.all(wave([...heads(), ...parts()], false));
-        return;
-      }
-      // Preserve the exact hover pose before disabling secondary CSS transitions.
-      // Otherwise an in-flight fan/tilt can jump before the first snapshot.
-      if (direction === "enter") sheets().forEach(freeze);
-      node.dataset.albumMotion = direction;
-      document.documentElement.dataset.albumMotion = direction;
-      document.head.append(rules);
-      mark(document.querySelector<HTMLElement>(".r-topbar"), "album-window-bar");
-      const origin = direction === "enter" ? sheets() : cards();
-      const ids = origin.map(identify);
-      swapHeads("old");
-      markParts("old");
-      // At most three shared covers; other visible tiles spread out in a short wave.
-      if (direction === "enter") origin.slice(0, 3).forEach((element, index) => { mark(element, `album-photo-${index}`); stack(element, `album-photo-${index}`); });
-      else origin.slice(0, 24).forEach((element, index) => mark(thumb(element), `album-tile-${index}`));
-      transition = document.startViewTransition(async () => {
-        apply();
-        if (cancelled) return;
-        // Rendering is suspended inside the capture callback; waiting for rAF here deadlocks.
-        // A short task delay lets cached cover requests and React effects finish instead.
-        await new Promise<void>(resolve => setTimeout(resolve, 40));
-        if (cancelled || !node.isConnected) return;
-        focusDestination();
-        const destination = direction === "enter" ? cards() : sheets();
-        // Hold the captured pose through handoff; pointer/focus changes must not
-        // move the live cover behind its frozen transition snapshot.
-        if (direction === "leave") destination.forEach(freeze);
-        const images = [...node.querySelectorAll<HTMLImageElement>(".r-section-list img, .r-gallery img")].filter(visible).slice(0, 72);
-        let decodeTimer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([
-          Promise.allSettled(images.map(image => image.decode())),
-          new Promise<void>(resolve => { decodeTimer = setTimeout(resolve, 80); }),
-        ]).finally(() => clearTimeout(decodeTimer));
-        if (cancelled || !node.isConnected) return;
-        swapHeads("new");
-        markParts("new");
-        const pairedOrigins = new Set<number>();
-        const matches = destination.slice(0, direction === "enter" ? 24 : 3).map(element => {
-          const id = identify(element), match = id ? ids.indexOf(id) : -1;
-          const paired = match >= 0 && match < (direction === "enter" ? 3 : 24) && !pairedOrigins.has(match);
-          if (paired) pairedOrigins.add(match);
-          return paired ? match : -1;
-        });
-        // Without a shared cover, overlap individual outgoing and incoming tiles
-        // so the handoff never clears every visible item at once.
-        const bridged = pairedOrigins.size > 0;
-        if (!bridged) document.documentElement.dataset.albumPairs = "none";
-        matches.forEach((match, index) => {
-          const element = destination[index];
-          if (match >= 0) {
-            const name = `album-${direction === "enter" ? "photo" : "tile"}-${match}`;
-            mark(direction === "enter" ? thumb(element) : element, name);
-            if (direction === "leave") stack(element, name);
-          } else {
-            mark(element, `album-arrival-${index}`);
-            // With a bridge, arrivals wait for the outgoing tiles to start clearing.
-            rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-new(album-arrival-${index}){animation:album-tile-unfold 340ms cubic-bezier(.2,.8,.2,1) ${(bridged ? 120 : 40) + Math.min(index * 18, 162)}ms both}`);
-            // Without a bridge the arriving images belong in front of the covers that are leaving.
-            if (!bridged) rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-group(album-arrival-${index}){z-index:20}`);
-          }
-        });
-        // Old layers without a partner must leave on their own instead of waiting to be covered.
-        origin.slice(0, direction === "enter" ? 3 : 24).forEach((_, index) => {
-          if (pairedOrigins.has(index)) return;
-          const name = `album-${direction === "enter" ? "photo" : "tile"}-${index}`;
-          // Unmatched covers leave with their shelf; the back sheets clear first so the fan never looks see-through.
-          rules.sheet?.insertRule(bridged
-            ? `:root[data-album-motion]::view-transition-old(${name}){animation:album-tile-fold 180ms cubic-bezier(.2,0,0,1) ${Math.min(index * 10, 60)}ms both}`
-            : `:root[data-album-motion]::view-transition-old(${name}){animation:album-page-out ${index ? 110 : 160}ms ease-out both}`);
-        });
+      if (signal.aborted || !previous.isConnected) return;
+      const captured = capture(previous);
+      layer = captured.layer;
+      flushSync(update);
+      destination = node.querySelector<HTMLElement>(viewportSelector);
+      const host = node.closest<HTMLElement>(".r-main-area");
+      if (!destination || destination === previous || !host || signal.aborted || !layer.childElementCount) return;
+      // The shelf extends under the space occupied by the detail pane on entry.
+      // Clip vertically to the new viewport, but keep the full horizontal path.
+      const container = host.getBoundingClientRect();
+      const bounds = destination.getBoundingClientRect();
+      Object.assign(layer.style, {
+        left: (bounds.left - container.left) + "px", top: (bounds.top - container.top) + "px",
+        width: Math.max(captured.bounds.width, bounds.width) + "px", height: bounds.height + "px",
       });
-      // A skipped/unsupported snapshot still runs the state update. Never run it twice.
-      void transition.ready.catch(() => {});
-      await transition.finished.catch(() => {});
-    } catch {
-      apply();
+      host.append(layer);
+      node.dataset.albumMotion = direction;
+      destination.setAttribute("data-album-pending", "");
+      for (const type of ["pointerdown", "wheel", "keydown"]) {
+        document.addEventListener(type, clean, { capture: true, passive: true, signal });
+      }
+      window.addEventListener("resize", clean, { signal });
+      reduced.addEventListener("change", clean, { signal });
+      await ready(destination, signal);
+      if (signal.aborted || !destination.isConnected) return;
+      const trigger = direction === "enter" ? node.querySelector<HTMLElement>(".r-group-detail-title button")
+        : album(destination, key)?.querySelector<HTMLElement>(".r-album-trigger");
+      trigger?.focus({ preventScroll: true });
+      const outgoing = [...layer.children];
+      flyCovers(layer, destination, direction, key, animations);
+      for (const tile of outgoing) {
+        animations.push(tile.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.985)" }],
+          { duration: 195, easing: "ease-in", fill: "forwards" }));
+      }
+      animations.push(destination.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: 215, easing: "ease-out" }));
+      destination.removeAttribute("data-album-pending");
+      await Promise.allSettled(animations.map(animation => animation.finished));
     } finally { clean(); }
   }, []);
   return { root, navigate };

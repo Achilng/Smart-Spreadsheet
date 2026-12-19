@@ -101,8 +101,10 @@
 .rd-lightbox-stage { animation-delay: var(--stagger-step); }
 .rd-lightbox-footer { animation-delay: calc(var(--stagger-step) * 2); }
 
-/* An album navigation owns its snapshots; don't stack CSS entry on top of it. */
-[data-album-motion] :is(.r-group-album, .r-card-content, .r-page-head > *, .r-page-toolbar, .r-chips) { animation-duration: .01ms; animation-delay: 0ms; }
+/* A freshly mounted album must be paintable on its very first frame.
+ * Removing a temporary animation override would restart the entrance on cleanup. */
+.r-section-view :is(.r-group-album, .r-page-head > *, .r-page-toolbar),
+.r-group-album-detail .r-card-content { animation: none; }
 
 @keyframes r-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes r-fade-out { to { opacity: 0; } }
