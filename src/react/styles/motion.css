@@ -23,7 +23,7 @@
   &:nth-child(4) { --enter-index: 3; }
 }
 
-:is(.r-card-content, .r-table-row, .r-section-card, .r-group-album, .rm-album-card,
+:is(.r-card-content, .r-table-row, .r-group-album, .rm-album-card,
     .r-detail-scroll > *, .rm-detail-scroll > *, .r-inline-editor > *,
     .r-startup-card > *, .r-state-message > :not(.r-startup-card), .rm-empty > *,
     .rm-look-panel > :not(.rm-look-options), .rm-look-options > *, .rd-tag-suggestions > *,
@@ -102,7 +102,7 @@
 .rd-lightbox-footer { animation-delay: calc(var(--stagger-step) * 2); }
 
 /* An album navigation owns its snapshots; don't stack CSS entry on top of it. */
-[data-album-motion] :is(.r-group-album, .r-section-card, .r-page-head > *, .r-page-toolbar, .r-chips) { animation-duration: .01ms; animation-delay: 0ms; }
+[data-album-motion] :is(.r-group-album, .r-card-content, .r-page-head > *, .r-page-toolbar, .r-chips) { animation-duration: .01ms; animation-delay: 0ms; }
 
 @keyframes r-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes r-fade-out { to { opacity: 0; } }

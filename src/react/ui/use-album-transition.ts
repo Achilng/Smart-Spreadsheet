@@ -53,14 +53,14 @@ export function useAlbumTransition() {
       return viewport && box.bottom > viewport.top && box.top < viewport.bottom && box.right > viewport.left && box.left < viewport.right;
     };
     const sheets = () => [...album()?.querySelectorAll<HTMLElement>(".r-album-sheet") ?? []];
-    const cards = () => [...node.querySelectorAll<HTMLElement>(".r-section-card")].filter(visible);
+    const cards = () => [...node.querySelectorAll<HTMLElement>(".r-card")].filter(visible);
     // Shared covers travel as bare thumbnails; labels have their own staggered layers.
-    const thumb = (card: HTMLElement) => card.querySelector<HTMLElement>(".r-section-thumb") ?? card;
+    const thumb = (card: HTMLElement) => card.querySelector<HTMLElement>(".r-thumb") ?? card;
     // Snapshots ignore the list's scroll clipping, so a half-scrolled album or card is drawn whole.
     // Everything above the list (window bar, page header, filter chips) therefore sits on top with
     // a solid ground and swaps instantly, like a fixed frame the images move underneath.
     const heads = () => [...node.querySelectorAll<HTMLElement>(":scope > .r-page-head, :scope > .r-page-toolbar, :scope > .r-filter-layout > .r-chips-region")].filter(element => element.offsetHeight > 0);
-    const parts = () => [...node.querySelectorAll<HTMLElement>(".r-group-album, .r-section-card, .r-section-header, .r-group-status")].filter(visible);
+    const parts = () => [...node.querySelectorAll<HTMLElement>(".r-group-album, .r-card, .r-section-header, .r-group-status")].filter(visible);
     const markParts = (side: "old" | "new") => parts().forEach((element, index) => {
       const name = `album-content-${side}-${index}`;
       mark(element, name);

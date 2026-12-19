@@ -15,7 +15,8 @@
 .r-gallery-spacer { position: relative; }
 
 /* ---- Card ---- */
-.r-card { position: absolute; display: flex; flex-direction: column; }
+.r-card-skeleton { position: absolute; height: var(--image-height); }
+.r-card { position: relative; display: flex; flex-direction: column; }
 .r-card-content { display: flex; flex-direction: column; min-width: 0; }
 .r-thumb {
   position: relative;

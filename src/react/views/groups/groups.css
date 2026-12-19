@@ -40,63 +40,6 @@
 .r-section-header .r-menu-trigger { flex: none; width: var(--control-h); padding: 0; }
 .r-section-header .r-menu-trigger .r-caret { display: none; }
 
-/* ---- Image grid inside a section or album ---- */
-/* Album grids must not fade in: the album transition snapshots them immediately. */
-.r-section-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  content-visibility: auto;
-}
-.r-section-card-main { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; }
-.r-section-thumb {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1;
-  min-height: 0;
-  flex: none;
-  border-radius: var(--radius-m);
-  background: var(--surface-2);
-}
-.r-section-thumb .r-image { width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }
-.r-section-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.r-section-no-image { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; height: 100%; color: var(--text-3); }
-.r-section-card:hover .r-section-thumb { outline: 2px solid var(--press-wash); outline-offset: 2px; }
-.r-section-card.is-active .r-section-thumb, .r-section-card.is-checked .r-section-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
-.r-section-check {
-  position: absolute;
-  top: 7px;
-  left: 7px;
-  z-index: 1;
-  width: 18px;
-  height: 18px;
-  border-color: rgb(255 255 255 / 90%);
-  background: rgb(255 255 255 / 85%);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
-  opacity: 0;
-  transform: scale(.85);
-  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-base) var(--ease-emphasized);
-}
-.r-section-check[data-state="checked"] { border-color: var(--accent); background: var(--accent); }
-.r-section-card:hover .r-section-check, .r-section-card:focus-within .r-section-check, .r-section-card.is-checked .r-section-check, .r-section-card.has-selection .r-section-check { opacity: 1; transform: scale(1); }
-.r-section-badges { position: absolute; top: 6px; right: 6px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; max-width: calc(100% - 34px); pointer-events: none; }
-.r-section-badges > span { height: 18px; padding: 0 6px; box-shadow: 0 1px 3px rgb(0 0 0 / 14%); }
-.r-section-badges > .vibe-badge { background: var(--on-image); }
-.r-section-label, .r-section-resolution {
-  display: block;
-  align-self: center;
-  max-width: 100%;
-  padding: 6px 3px 0;
-  overflow: hidden;
-  font-size: var(--font-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.r-section-resolution { padding-top: 1px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.r-section-sentinel { width: 100%; height: 1px; }
 .r-section-load { width: 100%; border-style: dashed; }
 
 .r-group-status { box-sizing: border-box; width: 100%; padding: 24px 12px; color: var(--text-3); font-size: var(--font-sm); text-align: center; }
@@ -124,6 +67,7 @@
 .r-virtual-shelf .r-group-album-frame { height: 286px; content-visibility: visible; }
 .r-virtual-shelf .r-group-cover-error { position: absolute; inset: auto 8px 0; background: var(--surface); max-height: 90px; overflow: auto; }
 .r-virtual-shelf .r-group-album { position: relative; }
+.r-virtual-sections .r-card { isolation: isolate; }
 .r-virtual-sections { padding: 0 var(--page-gutter); }
 .r-virtual-sections .r-section-header { margin: 0 -8px; }
 .r-section-footer { padding: 0 0 20px; }
@@ -133,12 +77,6 @@
 .r-group-detail-title { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; margin-left: -6px; }
 .r-group-detail-title h1 { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-group-detail-title .r-page-count { align-self: baseline; margin-top: 10px; }
-/*
- * The album transition names thumbnails inside freshly mounted cards; content-visibility:auto
- * would hide them from the snapshot, and toggling it during the transition crashes Chromium.
- */
-.r-group-album-detail .r-section-card { content-visibility: visible; }
-
 /* ---- Group dialogs ---- */
 .r-group-create { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .r-group-create > .r-input { flex: 1; min-width: 0; }
@@ -154,5 +92,5 @@
 .r-group-manage-row > .btn { flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .r-section-thumb, .r-section-check, .r-section-header > button > svg { transition: none; }
+  .r-section-header > button > svg { transition: none; }
 }

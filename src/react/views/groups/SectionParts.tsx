@@ -1,24 +1,16 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
-import { OriginalMissingBadge } from "../../ui/OriginalMissingBadge";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
-import { ChevronRight, ImageOff, MoreHorizontal } from "lucide-react";
-import type { RowRecord } from "../../../lib/api";
+import { ChevronRight, MoreHorizontal } from "lucide-react";
+import { GalleryCard } from "../../ui/GalleryCard";
 import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
-import { modelVersionBadge } from "../../../lib/utils/model-version";
-import { rowFileName, rowResolution } from "../../../lib/utils/row-display";
-import { vibeStatuses } from "../../../lib/images/vibe-statuses";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
 import { setQuery, useRows } from "../../state/library";
 import { useWorkspace } from "../../state/workspace";
-import { isSelected, selectedCount, toggleOrderedRow, useSelection } from "../../state/selection";
 import type { SectionMembers } from "../../state/groups";
-import { beginFileDrag } from "../../state/file-drag";
-import { Button, Checkbox, Menu, RightClickMenu, type MenuItem } from "../../ui/controls";
-import { Thumbnail } from "../../ui/Thumbnail";
-import { RowContextMenu } from "../../ui/RowContextMenu";
+import { Button, Menu, RightClickMenu, type MenuItem } from "../../ui/controls";
 import { useNavigation } from "../../state/navigation";
 import { VirtualRows } from "../../ui/VirtualRows";
 import { ImageSortMenu } from "../../ui/ImageSortMenu";
@@ -94,6 +86,7 @@ function useSectionAnchor(blocks: BrowseBlock[], columns: number, rowHeight: num
 
 /** Flatten sections before windowing so an expanded album never mounts all its images. */
 export function SectionBrowseList({ sections, scope, order }: { sections: BrowseSection[]; scope: "groups" | "duplicates"; order: number[] }) {
+  const selection = useMemo(() => ({ order, scope }), [order, scope]);
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const { ref, columns, cardWidth } = useGridColumns(cardSize, GALLERY_GAP);
   const rowHeight = cardWidth + GALLERY_FOOTER_HEIGHT + GALLERY_GAP;
@@ -127,7 +120,7 @@ export function SectionBrowseList({ sections, scope, order }: { sections: Browse
       if (kind !== "images") return undefined;
       return section.data!.rows.slice(start, start + columns).map((row, column) => ({
         key: `${section.key}:${row.id}`, style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
-        content: <GroupSectionCard row={row} order={order} scope={scope} />,
+        content: <GalleryCard row={row} index={start + column} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />,
       }));
     }} />
   </div>;
@@ -137,33 +130,3 @@ export function SectionMembersGrid({ data, scope, order, onLoad }: { data?: Sect
   const sections = useMemo(() => [{ key: "album", expanded: true, data, onLoad }], [data, onLoad]);
   return <SectionBrowseList sections={sections} scope={scope} order={order} />;
 }
-export const GroupSectionCard = memo(function GroupSectionCard({ row, order, scope }: { row: RowRecord; order: number[]; scope: "groups" | "duplicates" }) {
-  const selected = useSelection(state => isSelected(row.id, state)), hasSelection = useSelection(state => selectedCount(state) > 0);
-  const active = useRows(state => state.activeRow?.id === row.id), dragged = useRef(false);
-  const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
-  const [vibeRefs, setVibeRefs] = useState<number | null>(row.vibeReferenceCount);
-  useEffect(() => {
-    let disposed = false;
-    setVibeRefs(row.vibeReferenceCount);
-    if (row.vibeReferenceCount === null && (row.imagePath?.trim() || row.storedImagePath?.trim())) {
-      void vibeStatuses.load(row.id).then(count => { if (!disposed) setVibeRefs(count); }, () => {});
-    }
-    return () => { disposed = true; };
-  }, [row.id, row.vibeReferenceCount, row.imagePath, row.storedImagePath]);
-  const label = rowFileName(row) ?? row.artists?.split("\n")[0]?.trim() ?? `#${row.sourceOrdinal}`;
-  const resolution = rowResolution(row), badge = modelVersionBadge(row.generationModel);
-  return <RowContextMenu row={row}><div role="listitem" onContextMenu={() => useRows.setState({ activeRow: row })} className={`r-section-card${active ? " is-active" : ""}${selected ? " is-checked" : ""}${hasSelection ? " has-selection" : ""}`} title={[label, resolution, row.imagePath].filter(Boolean).join("\n")}>
-    <Checkbox className="r-section-check" aria-label={`选择第 ${row.sourceOrdinal} 行`} checked={selected} onClick={event => { event.stopPropagation(); toggleOrderedRow(row.id, order, scope, event.shiftKey); }} />
-    <button className="r-section-card-main" type="button" aria-label={`查看第 ${row.sourceOrdinal} 行详情`} onMouseDown={event => {
-      dragged.current = false;
-      if (hasImage && event.target instanceof Element && event.target.closest(".r-section-thumb")) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; });
-    }} onClick={event => {
-      if (dragged.current) { dragged.current = false; return; }
-      if (event.ctrlKey || event.metaKey || event.shiftKey) toggleOrderedRow(row.id, order, scope, event.shiftKey);
-      else useRows.setState({ activeRow: row });
-    }}>
-      <div className="r-section-thumb">{hasImage ? <Thumbnail enhanced rowId={row.id} alt={label} /> : <span className="r-section-no-image"><ImageOff size={22} /><small>无图片</small></span>}{(badge || Boolean(vibeRefs) || row.originalMissing) && <span className="r-section-badges">{row.originalMissing && <OriginalMissingBadge />}{badge && <span className={`version-badge r-section-model ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}{Boolean(vibeRefs) && <span className="vibe-badge">VIBE ×{vibeRefs}</span>}</span>}</div>
-      <span className="r-section-label">{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}{label}</span>{resolution && <span className="r-section-resolution">{resolution}</span>}
-    </button>
-  </div></RowContextMenu>;
-});
