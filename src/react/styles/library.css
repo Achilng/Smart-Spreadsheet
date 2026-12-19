@@ -134,7 +134,7 @@
    Keep enough white behind the dark digits even over a black image. */
 @supports (backdrop-filter: blur(1px)) {
   .r-card-number {
-    background: rgb(255 255 255 / 54%);
+    background: rgb(255 255 255 / 60%);
     backdrop-filter: blur(12px) saturate(1.4) brightness(1.04);
   }
 }
