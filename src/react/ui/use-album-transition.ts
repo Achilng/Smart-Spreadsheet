@@ -72,8 +72,10 @@ export function useAlbumTransition() {
       mark(element, name);
       if (side === "old") rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-old(${name}){display:none}`);
       else {
-        rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-group(${name}){z-index:30;animation:none;background:var(--bg)}`);
-        rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-new(${name}){animation:album-fade-in 160ms ease-out ${index * 35}ms backwards;background:var(--bg)}`);
+        // Anchor the opaque backdrop to the workspace gradient. Only the controls fade in.
+        const offset = -element.getBoundingClientRect().top;
+        rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-group(${name}){z-index:30;animation:none;background:var(--workspace-canvas) 0 ${offset}px / 100% 100vh no-repeat}`);
+        rules.sheet?.insertRule(`:root[data-album-motion]::view-transition-new(${name}){animation:album-fade-in 160ms ease-out ${index * 35}ms backwards}`);
       }
     });
     const identify = (element: HTMLElement) => element.querySelector<HTMLElement>("[data-image-row]")?.dataset.imageRow;
