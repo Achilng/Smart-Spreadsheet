@@ -139,7 +139,12 @@
 .r-card-model[data-version^="v45"] { --tag-tone: #73adff; }
 .r-card-model[data-version^="v3"] { --tag-tone: #9add86; }
 
-@container (width < 220px) {
+.r-card-tags > .r-card-more { display: none; flex: none; }
+@container (width < 360px) {
+  .r-card-tags > span:not(:first-child, .r-card-more) { display: none; }
+  .r-card-tags > .r-card-more { display: inline; }
+}
+@container (width < 205px) {
   .r-card-tags { display: none; }
   .r-card-content { --inset: 6px; --control: 24px; }
 }

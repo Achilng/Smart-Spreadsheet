@@ -1,0 +1,70 @@
+/* Alternate gallery preview: npm run dev -- --mode photography */
+.r-card .r-card-content { --radius: 8px; --inset: 9px; }
+.r-card .r-thumb { box-shadow: 0 1px 3px rgb(17 29 45 / 9%); }
+.r-card .r-thumb::after {
+  box-shadow: inset 0 0 0 1px rgb(14 25 41 / 9%);
+  background: radial-gradient(ellipse 96px 54px at 12px 100%, #09112594, transparent);
+}
+.r-card .r-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(to top, #080f1faa, #080f1f52 20px, transparent min(64px, 55%)),
+              linear-gradient(to bottom, #080f1f4d, transparent min(48px, 38%));
+  opacity: 0;
+  transition: opacity var(--fade);
+}
+.r-card:is(:hover, :has(:focus-visible)) .r-thumb::before { opacity: 1; transition-delay: 65ms; }
+.r-card .r-card-content :is(.r-card-number, .r-card-model, .r-card-tags, .r-card-favorite, .r-card-checkbox) {
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  padding: 0;
+  border-radius: 0;
+}
+.r-card .r-card-meta {
+  z-index: 1;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  letter-spacing: .035em;
+  text-shadow: 0 1px 3px #0009, 0 0 1px #0007;
+}
+.r-card .r-card-number { gap: 2px; }
+.r-card .r-card-number > span { opacity: .76; font-size: .8em; }
+.r-card .r-card-model { letter-spacing: .07em; font-size: .95em; }
+.r-card .r-card-tags { gap: 8px; }
+.r-card .r-card-tags > span::before, .r-card .r-card-tags > .r-card-tag::before {
+  content: "·";
+  margin-right: 7px;
+  color: #ffffffc9;
+  background: none;
+  box-shadow: none;
+  display: inline;
+  vertical-align: baseline;
+}
+.r-card .r-card-model::before, .r-card .r-card-tags > .r-card-more::before { content: none; }
+.r-card .r-card-content :is(.r-card-checkbox, .r-card-favorite) {
+  top: max(1px, var(--inset) - 4px);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 55%));
+  border-radius: 50%;
+}
+.r-card .r-card-favorite { right: max(1px, var(--inset) - 4px); }
+.r-card .r-card-checkbox { left: max(1px, var(--inset) - 4px); }
+.r-card .r-card-checkbox[data-state="unchecked"]::before { width: 15px; height: 15px; }
+.r-card .r-card-checkbox[data-state="checked"] .r-checkbox-indicator {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  background: white;
+  color: #1d2a40;
+  border-radius: 50%;
+}
+.r-card .r-card-content :is(.r-card-checkbox, .r-card-favorite):hover { background: #ffffff29; }
+@container (width < 140px) {
+  .r-card .r-card-content { --inset: 6px; }
+  .r-card .r-card-meta { font-size: 11px; gap: 4px; }
+}
