@@ -1,3 +1,4 @@
+import { firstPage } from "../../state/section-members";
 import { memo } from "react";
 import type { DedupeCluster } from "../../../lib/api";
 import { clusterLabel, loadClusterCovers, useDuplicates, type DuplicateMode } from "../../state/duplicates";
@@ -16,5 +17,5 @@ export const DuplicateAlbumShelf = memo(function DuplicateAlbumShelf({ clusters,
 function DuplicateAlbum({ cluster, mode, version, onOpen, menu }: { cluster: DedupeCluster; mode: DuplicateMode; version: number; onOpen: () => void; menu: MenuItem[] }) {
   const cached = useDuplicates(state => state.members[cluster.key]);
   const label = clusterLabel(cluster, mode);
-  return <RowAlbumCard albumKey={cluster.key} previewKey={`duplicates:${mode}:${version}:${cluster.key}`} label={label} count={cluster.memberCount} actionLabel={`打开重复项 ${label}`} loadCovers={loadClusterCovers} initialPreview={cached?.rows.length && !cached.stale ? cached : undefined} onOpen={onOpen} menu={menu} />;
+  return <RowAlbumCard albumKey={cluster.key} previewKey={`duplicates:${mode}:${version}:${cluster.key}`} label={label} count={cluster.memberCount} actionLabel={`打开重复项 ${label}`} loadCovers={loadClusterCovers} initialPreview={firstPage(cached)} onOpen={onOpen} menu={menu} />;
 }

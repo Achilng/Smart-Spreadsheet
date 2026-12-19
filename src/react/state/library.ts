@@ -159,7 +159,7 @@ export function setQuery(patch: Partial<Filters>, searchSession?: number): void 
   const tagModeOnly = before.tagMode !== next.tagMode && JSON.stringify({ ...before, tagMode: next.tagMode }) === JSON.stringify(next);
   const dedupeOnly = before.dedupe !== next.dedupe && JSON.stringify({ ...before, dedupe: next.dedupe }) === JSON.stringify(next);
   useRows.setState({ query: next });
-  if (patch.sort && imageView(useWorkspace.getState().viewMode)) {
+  if (patch.sort) {
     try { localStorage.setItem("smart-spreadsheet.image-sort", patch.sort); } catch (error) { notify(`无法记住图片顺序：${errorText(error)}`, "error"); }
   }
   // Refresh display reductions in place. Resetting to the first page remounts

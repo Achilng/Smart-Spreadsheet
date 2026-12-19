@@ -29,7 +29,14 @@ export async function selectAllCurrentView(): Promise<void> {
   const mode = useWorkspace.getState().viewMode;
   if (mode === "materials" || mode === "promptDocs") return;
   if (mode !== "group" && mode !== "duplicates") return selectAllFiltered();
-  const signature = () => JSON.stringify([useWorkspace.getState().viewMode, useLibrary.getState().snapshot?.dataDirectory, useRows.getState().query, useRows.getState().resetToken, useDuplicates.getState().mode, useSelection.getState().version]);
+  // A selection may span many requests. Discard it if the user leaves the
+  // album or changes the set of groups while enumeration is in flight.
+  const signature = () => {
+    const state = mode === "group" ? useGroups.getState() : useDuplicates.getState();
+    return JSON.stringify([useWorkspace.getState().viewMode, useLibrary.getState().snapshot?.dataDirectory,
+      useRows.getState().query, useRows.getState().resetToken, useSelection.getState().version,
+      state.layout, state.layout === "shelf" ? state.expanded[0] : null, "search" in state ? state.search : state.mode]);
+  };
   const before = signature(), ids = new Set<number>();
   const append = async (fetch: (offset: number) => Promise<RowPage>) => {
     for (let offset = 0; ; offset += 500) {
@@ -56,8 +63,8 @@ export async function selectAllCurrentView(): Promise<void> {
     const opened = duplicates.layout === "shelf" ? duplicates.expanded[0] : undefined;
     const clusters = opened !== undefined ? [{ key: opened }] : await listDedupeClusters(...filters);
     for (const cluster of clusters) {
-      const [dedupe, ...rest] = filters;
-      await append(offset => getDedupeClusterMembers(dedupe, cluster.key, ...rest, offset, 500));
+      const [dedupe, query] = filters;
+      await append(offset => getDedupeClusterMembers(dedupe, cluster.key, query, offset, 500, query.sort));
     }
   }
   if (signature() === before) setExplicitSelection([...ids]);

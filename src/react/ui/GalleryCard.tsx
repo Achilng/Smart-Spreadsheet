@@ -11,7 +11,7 @@ import { vibeStatuses } from "../../lib/images/vibe-statuses";
 import { notify } from "../state/notices";
 import { patchRowFields, useLibrary, useRows } from "../state/library";
 import { beginFileDrag } from "../state/file-drag";
-import { isSelected, selectedCount, toggleOrderedRow, toggleRow, useSelection } from "../state/selection";
+import { isSelected, selectedCount, type SectionSelection, toggleRow, useSelection } from "../state/selection";
 import { OriginalMissingBadge } from "./OriginalMissingBadge";
 import { RowContextMenu } from "./RowContextMenu";
 import { Thumbnail } from "./Thumbnail";
@@ -45,11 +45,6 @@ function FavoriteButton({ row }: { row: RowRecord }) {
   </button>;
 }
 
-export interface SectionSelection {
-  scope: "groups" | "duplicates";
-  order: readonly number[];
-}
-
 /** One interactive card for both the continuous grid and collapsible sections. */
 export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage = false, section, layoutKey, width }: {
   row: RowRecord; index: number; pickingImage?: boolean; section?: SectionSelection; layoutKey: string; width: number;
@@ -67,10 +62,7 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
     return () => { disposed = true; };
   }, [row.id, row.vibeReferenceCount, hasImage]);
   const vibeCount = row.vibeReferenceCount ?? fallback;
-  const toggle = (shift: boolean) => {
-    if (section) toggleOrderedRow(row.id, section.order, section.scope, shift);
-    else toggleRow(row.id, index, shift);
-  };
+  const toggle = (shift: boolean) => toggleRow(row.id, index, shift, section);
   const hasAnchor = () => section
     ? useSelection.getState().orderedAnchor?.scope === section.scope
     : useSelection.getState().anchor !== null;

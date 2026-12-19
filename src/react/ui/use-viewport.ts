@@ -11,11 +11,12 @@ interface GalleryAnchor {
 }
 
 /** A fixed virtual spacer is committed before position is restored in layout effect. */
-export function useViewport(key: "gallery" | "table", gallery?: { cardSize: number; total: number }) {
+export function useViewport(key: string, gallery?: { cardSize: number; total: number; pending?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
   const resetToken = useRows(state => state.resetToken);
   const [size, setSize] = useState(() => ({ width: 0, height: 0, top: savedScrollPosition(key), resetToken }));
-  const loading = useRows(state => state.loading || state.refreshing);
+  const refreshing = useRows(state => state.loading || state.refreshing);
+  const loading = refreshing || gallery?.pending;
   const restoring = useRef(false);
   const anchor = useRef<GalleryAnchor | null>(null);
   const ready = size.height > 0;
@@ -41,7 +42,7 @@ export function useViewport(key: "gallery" | "table", gallery?: { cardSize: numb
     if (!node) return;
     const measure = () => {
       // Table columns resize in CSS; width changes do not affect its virtual rows.
-      const width = key === "gallery" ? node.clientWidth : 0, height = node.clientHeight;
+      const width = key !== "table" ? node.clientWidth : 0, height = node.clientHeight;
       setSize(previous => previous.width === width && previous.height === height ? previous : { ...previous, width, height });
     };
     const observer = new ResizeObserver(measure);

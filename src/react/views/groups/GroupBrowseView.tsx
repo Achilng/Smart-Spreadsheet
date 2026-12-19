@@ -8,7 +8,8 @@ import { runTask, useTasks } from "../../state/tasks";
 import { Button, Input, Menu, Modal, SearchField, Segmented, Select, type MenuItem } from "../../ui/controls";
 import { FilterLayout, ImageFilterToggle } from "../CanvasHeader";
 import { DeleteGroupDialog, GroupManageDialog, MergeGroupDialog } from "./GroupManageDialog";
-import { SectionBrowseList, SectionList, SectionMembersGrid, SectionToolbar, type BrowseSection } from "./SectionParts";
+import { AlbumGallery } from "../Gallery";
+import { SectionBrowseList, SectionList, SectionToolbar, type BrowseSection } from "./SectionParts";
 import { GroupAlbumShelf } from "./GroupAlbumShelf";
 import { clearSelection } from "../../state/selection";
 import { useAlbumTransition } from "../../ui/use-album-transition";
@@ -42,18 +43,12 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
     const [rename, remove] = groupActions(group);
     return [rename, { label: "合并到…", disabled: taskBusy || groups.list.length < 2, action: () => setMerging(group) }, { ...remove, separator: true }];
   }, [groupActions, taskBusy, groups.list.length]);
-  // Range selection must include only the groups rendered in this mode.
-  const order = useMemo(() => {
-    const keys = shelf ? (opened ? [opened] : []) : [...sorted.map(group => String(group.id)), ...(showUngrouped ? ["ungrouped"] : [])];
-    const expanded = new Set(groups.expanded);
-    return keys.flatMap(key => expanded.has(key) ? (groups.members[key]?.rows ?? []).map(row => row.id) : []);
-  }, [shelf, opened, sorted, showUngrouped, groups.expanded, groups.members]);
   const sections = useMemo<BrowseSection[]>(() => {
     if (shelf) return [];
     const expanded = new Set(groups.expanded);
     return [...sorted.map(group => ({ key: String(group.id), label: group.name, count: group.memberCount, items: groupActions(group) })), ...(showUngrouped ? [{ key: "ungrouped", label: "未分组", count: groups.ungroupedCount }] : [])].map(section => ({
       ...section, expanded: expanded.has(section.key), data: groups.members[section.key],
-      onToggle: () => toggleGroup(section.key), onLoad: (more?: boolean) => void loadGroupMembers(section.key, more),
+      onToggle: () => toggleGroup(section.key), onLoad: (page: number) => void loadGroupMembers(section.key, page),
     }));
   }, [shelf, sorted, showUngrouped, groups.ungroupedCount, groups.expanded, groups.members, groupActions]);
   async function rename() {
@@ -74,10 +69,12 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
     <FilterLayout>
     {groups.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{groups.error}</p><Button onClick={() => void loadGroups()}>重试</Button></div>}
     {groups.loading && !groups.list.length && <p className="r-group-status" role="status">正在加载分组…</p>}
+    {albumOpen ? <AlbumGallery key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
+      data={groups.members[opened]} scope="groups" onLoad={page => void loadGroupMembers(opened, page)} /> :
     <SectionList key={`${directory}:${positionKey}`} positionKey={positionKey} loading={groups.loading || groups.expanded.some(key => !groups.members[key] || groups.members[key].loading)} version={groups.version}>
       {!albumOpen && !sorted.length && !showUngrouped && !groups.loading && !groups.error && <p className="r-group-status">{hasActiveFilters(query) || search.trim() ? "没有符合筛选条件的分组。" : "暂无图片分组。"}</p>}
-      {shelf ? opened ? <SectionMembersGrid data={groups.members[opened]} scope="groups" order={order} onLoad={more => void loadGroupMembers(opened, more)} /> : <GroupAlbumShelf groups={sorted} ungroupedCount={showUngrouped ? groups.ungroupedCount : 0} version={groups.version} onOpen={openAlbum} menuFor={albumActions} /> : <SectionBrowseList sections={sections} scope="groups" order={order} />}
-    </SectionList>
+      {shelf ? <GroupAlbumShelf groups={sorted} ungroupedCount={showUngrouped ? groups.ungroupedCount : 0} version={groups.version} onOpen={openAlbum} menuFor={albumActions} /> : <SectionBrowseList sections={sections} scope="groups" />}
+    </SectionList>}
     </FilterLayout>
     <GroupManageDialog open={managing} onOpenChange={setManaging} /><DeleteGroupDialog group={deleting} onClose={() => setDeleting(null)} /><MergeGroupDialog group={merging} onClose={() => setMerging(null)} />
     <Modal open={Boolean(renaming)} onClose={() => setRenaming(null)} title="重命名分组" busy={busy} footer={<><Button disabled={busy} onClick={() => setRenaming(null)}>取消</Button><Button variant="primary" disabled={busy || taskBusy || !name.trim()} onClick={() => void rename()}>保存</Button></>}><Input aria-label="分组名称" value={name} disabled={busy} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) void rename(); }} />{error && <p role="alert" className="r-group-error">{error}</p>}</Modal>

@@ -24,37 +24,36 @@ export function setExplicitSelection(ids: readonly number[]): void {
   useSelection.setState(state => ({ ids: new Set(ids), filtered: null, total: 0, anchor: null, orderedAnchor: null, version: state.version + 1 }));
 }
 
-export function toggleOrderedRow(id: number, order: readonly number[], scope: "groups" | "duplicates", shift: boolean): void {
-  const state = useSelection.getState();
-  const ids = new Set(state.ids);
-  const set = (rowId: number, selected: boolean) => { if (selected !== Boolean(state.filtered)) ids.add(rowId); else ids.delete(rowId); };
-  const from = state.orderedAnchor?.scope === scope ? order.indexOf(state.orderedAnchor.id) : -1;
-  const to = order.indexOf(id);
-  if (shift && from >= 0 && to >= 0) for (const rowId of order.slice(Math.min(from, to), Math.max(from, to) + 1)) set(rowId, true);
-  else set(id, !isSelected(id, state));
-  useSelection.setState({ ids, anchor: null, orderedAnchor: { scope, id }, version: state.version + 1 });
-}
-
 export function isSelected(id: number, state = useSelection.getState()): boolean {
   return state.filtered ? !state.ids.has(id) : state.ids.has(id);
 }
 
-export function toggleRow(id: number, index: number, shift: boolean): void {
+export interface SectionSelection {
+  scope: "groups" | "duplicates";
+  indexOf: (id: number) => number;
+  rowIdAt: (index: number) => number | undefined;
+}
+
+export function toggleRow(id: number, index: number, shift: boolean, section?: SectionSelection): void {
   const state = useSelection.getState();
   const ids = new Set(state.ids);
   const set = (rowId: number, selected: boolean) => {
     if (selected !== Boolean(state.filtered)) ids.add(rowId); else ids.delete(rowId);
   };
-  if (shift && state.anchor !== null && state.anchor !== index) {
-    const from = Math.min(state.anchor, index), to = Math.max(state.anchor, index);
+  const anchor = section
+    ? shift && state.orderedAnchor?.scope === section.scope ? section.indexOf(state.orderedAnchor.id) : -1
+    : state.anchor ?? -1;
+  if (shift && anchor >= 0 && anchor !== index) {
+    const from = Math.min(anchor, index), to = Math.max(anchor, index);
+    const lookup = section?.rowIdAt ?? rowIdAt;
     let missing = 0;
     for (let cursor = from; cursor <= to; cursor++) {
-      const rowId = rowIdAt(cursor);
+      const rowId = lookup(cursor);
       if (rowId !== undefined) set(rowId, true); else missing++;
     }
     if (missing) notify(`范围内有 ${missing} 行尚未加载，本次只选中了已加载的 ${to - from + 1 - missing} 行。滚动浏览加载后可再次 Shift 选择补全。`, "error");
   } else set(id, !isSelected(id, state));
-  useSelection.setState({ ids, anchor: index, version: state.version + 1 });
+  useSelection.setState({ ids, anchor: section ? null : index, orderedAnchor: section ? { scope: section.scope, id } : null, version: state.version + 1 });
 }
 
 export function selectionDto(): RowSelection {

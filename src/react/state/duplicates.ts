@@ -8,7 +8,7 @@ import { useWorkspace } from "./workspace";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
 
 export type DuplicateMode = Exclude<DedupeMode, "none">;
-export const useDuplicates = create<{ mode: DuplicateMode; layout: "shelf" | "list"; sortByCount: boolean; clusters: DedupeCluster[]; expanded: string[]; members: Record<string, SectionMembers>; renderLimits: Record<string, number>; loading: boolean; error: string | null; version: number }>(() => ({ mode: "artists", layout: "shelf", sortByCount: true, clusters: [], expanded: [], members: {}, renderLimits: {}, loading: false, error: null, version: 0 }));
+export const useDuplicates = create<{ mode: DuplicateMode; layout: "shelf" | "list"; sortByCount: boolean; clusters: DedupeCluster[]; expanded: string[]; members: Record<string, SectionMembers>; loading: boolean; error: string | null; version: number }>(() => ({ mode: "artists", layout: "shelf", sortByCount: true, clusters: [], expanded: [], members: {}, loading: false, error: null, version: 0 }));
 limitClosedSections(useDuplicates);
 const memberPager = createSectionPager({
   read: key => useDuplicates.getState().members[key],
@@ -34,7 +34,7 @@ export function syncDuplicates(force = false): void {
   if (!memberPager.sync(next, force, changedDirectory || changedMode || !active)) return;
   directory = nextDirectory;
   memberMode = useDuplicates.getState().mode;
-  useDuplicates.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { clusters: [], expanded: [] } : {}) }));
+  useDuplicates.setState(state => ({ version: state.version + 1, ...(changedDirectory ? { clusters: [], expanded: [] } : {}) }));
   if (!active) {
     listGeneration++;
     useDuplicates.setState({ clusters: [], loading: false, error: null });

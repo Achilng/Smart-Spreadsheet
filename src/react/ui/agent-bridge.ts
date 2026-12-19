@@ -57,7 +57,7 @@ function openClusters() {
     return {
       label: label.length > 160 ? `${label.slice(0, 160)}…` : label,
       memberCount: cluster?.memberCount ?? members[key]?.totalCount ?? null,
-      sampleRowId: members[key]?.rows[0]?.id ?? null,
+      sampleRowId: members[key]?.ids.get(0)?.[0] ?? null,
     };
   });
 }

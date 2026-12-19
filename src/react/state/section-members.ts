@@ -2,10 +2,24 @@ import type { RowRecord } from "../../lib/api";
 import type { StoreApi } from "zustand";
 import { usePressure } from "../../lib/images/memory-pressure";
 import { errorText } from "../../lib/utils/format";
+import { trimPageCache } from "../../lib/utils/page-cache";
+import { createRequestQueue } from "../../lib/utils/request-queue";
+import type { SectionSelection } from "./selection";
+import { PAGE_SIZE, MAX_CACHED_ROW_PAGES } from "./library";
 
 export interface SectionMembers {
-  rows: RowRecord[]; totalCount: number; loading: boolean; error: string | null; exhausted?: boolean; stale?: boolean;
-  generation?: number; accessed?: number;
+  pages: ReadonlyMap<number, RowRecord[]>;
+  ids: ReadonlyMap<number, number[]>;
+  totalCount: number;
+  loading: boolean;
+  errors: ReadonlyMap<number, string>;
+  stale?: boolean;
+  accessed?: number;
+}
+
+export function firstPage(data?: SectionMembers) {
+  const rows = data?.pages.get(0);
+  return data && !data.stale && rows?.length ? { rows, totalCount: data.totalCount } : undefined;
 }
 
 export function limitClosedSections<State extends { members: Record<string, SectionMembers>; expanded: string[] }>(store: StoreApi<State>) {
@@ -17,11 +31,12 @@ export function limitClosedSections<State extends { members: Record<string, Sect
     let remaining = { normal: 1200, saving: 400, critical: 0 }[usePressure.getState()];
     let trimmed: Record<string, SectionMembers> | undefined;
     for (const [index, [key, value]] of closed.entries()) {
-      if (value.stale || index >= 8 || value.rows.length > remaining) {
+      const size = value.pages.size * PAGE_SIZE;
+      if (value.stale || index >= 8 || size > remaining) {
         trimmed ??= { ...current.members };
         delete trimmed[key];
       } else {
-        remaining -= value.rows.length;
+        remaining -= size;
       }
     }
     if (trimmed) store.setState({ ...current, members: trimmed });
@@ -32,45 +47,103 @@ export function limitClosedSections<State extends { members: Record<string, Sect
   });
 }
 
-/** Album pagination with in-place refreshes, matching the gallery's retained pages. */
+/** Request just the pages intersecting the grid, even after a jump to a distant position. */
 export function createSectionPager(adapter: {
   read: (key: string) => SectionMembers | undefined;
   write: (key: string, value: SectionMembers) => void;
   clear: (preserve: boolean) => void;
-  fetch: (key: string, offset: number, limit: number) => Promise<{ rows: RowRecord[]; totalCount: number; hasMore?: boolean }>;
+  fetch: (key: string, offset: number, limit: number) => Promise<{ rows: RowRecord[]; totalCount: number }>;
 }) {
   let generation = 0, signature = "";
-  const pending = new Map<string, number>();
+  const pending = new Map<string, Promise<void>>();
+  const enqueue = createRequestQueue();
+
+  function load(key: string, page = 0): Promise<void> {
+    const current = adapter.read(key);
+    const request = generation;
+    const token = JSON.stringify([key, page]);
+    const running = pending.get(token);
+    if (running) return running;
+    if (current && !current.stale && current.pages.has(page)) return Promise.resolve();
+    // Refresh page zero first to establish the new count. Keep the old grid
+    // mounted during the request so edits don't collapse the scroll area.
+    if (page === 0) adapter.write(key, {
+      pages: current?.pages ?? new Map(), ids: new Map(), totalCount: current?.totalCount ?? 0,
+      loading: true, errors: new Map(), stale: true,
+    });
+    const task = enqueue(() => request === generation, () => adapter.fetch(key, page * PAGE_SIZE, PAGE_SIZE))
+      .then(result => {
+        const latest = adapter.read(key);
+        if (!result || request !== generation || !latest || (page && latest.stale)) return;
+        const pages = new Map(page ? latest.pages : undefined);
+        const ids = new Map(page ? latest.ids : undefined);
+        const errors = new Map(latest.errors);
+        errors.delete(page);
+        pages.set(page, result.rows);
+        ids.set(page, result.rows.map(row => row.id));
+        const limit = { normal: MAX_CACHED_ROW_PAGES, saving: 4, critical: 3 }[usePressure.getState()];
+        // Keep the cover and any loaded neighbour straddling the viewport.
+        const keep = new Set([0, page]);
+        for (const neighbour of [page - 1, page + 1]) if (pages.has(neighbour)) keep.add(neighbour);
+        trimPageCache(pages, keep, limit);
+        adapter.write(key, { pages, ids, totalCount: result.totalCount, loading: false, errors, accessed: performance.now() });
+      }).catch(error => {
+        const latest = adapter.read(key);
+        if (request !== generation || !latest) return;
+        adapter.write(key, { ...latest, loading: false, errors: new Map(latest.errors).set(page, errorText(error)) });
+      }).finally(() => { if (request === generation) pending.delete(token); });
+    pending.set(token, task);
+    return task;
+  }
+
   return {
     sync(next: string, force = false, clear = false): boolean {
       if (!force && signature === next) return false;
-      signature = next; generation++; pending.clear();
-      // Filters refresh existing cards in place; a different library must never
-      // display the previous library's images while its requests are pending.
+      signature = next;
+      generation++;
+      pending.clear();
       adapter.clear(!clear);
       return true;
     },
-    async load(key: string, more = false): Promise<void> {
-      const current = adapter.read(key);
-      const fresh = current?.generation === generation;
-      if (pending.get(key) === generation || (!more && fresh && current && !current.error)
-        || (more && fresh && current && (current.exhausted || current.rows.length >= current.totalCount))) return;
-      const request = generation;
-      pending.set(key, request);
-      const previous = current?.rows ?? [];
-      const append = more && fresh;
-      adapter.write(key, { ...current, rows: previous, totalCount: current?.totalCount ?? 0, loading: true, error: null, stale: !fresh });
-      try {
-        const page = await adapter.fetch(key, append ? previous.length : 0, 200);
-        if (request !== generation) return;
-        const rows = append ? [...previous, ...page.rows] : page.rows;
-        adapter.write(key, { rows, totalCount: page.totalCount, loading: false, error: null, generation: request, accessed: performance.now(),
-          exhausted: page.hasMore === false || page.rows.length === 0 || rows.length >= page.totalCount });
-      } catch (error) {
-        if (request === generation) adapter.write(key, {
-          ...current, rows: previous, totalCount: current?.totalCount ?? 0, loading: false, error: errorText(error), stale: !fresh,
-        });
-      } finally { if (pending.get(key) === request) pending.delete(key); }
+    load,
+  };
+}
+
+/** Leave gaps for unseen pages so Shift selection can report missing images. */
+export function sectionOrder(scope: SectionSelection["scope"], sections: { key: string; data?: SectionMembers; expanded: boolean }[]) {
+  const offsets = new Map<string, number>();
+  const ranges: { start: number; end: number; data: SectionMembers }[] = [];
+  let end = 0;
+  for (const { key, data, expanded } of sections) {
+    if (!expanded || !data) continue;
+    const start = end;
+    offsets.set(key, start);
+    end += data.totalCount;
+    ranges.push({ start, end, data });
+  }
+  const selection: SectionSelection = {
+    scope,
+    indexOf(id) {
+      for (const { start, data } of ranges) {
+        for (const [page, ids] of data.ids) {
+          const index = ids.indexOf(id);
+          if (index >= 0) return start + page * PAGE_SIZE + index;
+        }
+      }
+      return -1;
+    },
+    rowIdAt(index) {
+      let low = 0, high = ranges.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (ranges[mid].end <= index) low = mid + 1;
+        else high = mid;
+      }
+      const range = ranges[low];
+      if (!range) return undefined;
+      const local = index - range.start;
+      return range.data.ids.get(Math.floor(local / PAGE_SIZE))?.[local % PAGE_SIZE];
     },
   };
+  return { selection, offsets };
 }

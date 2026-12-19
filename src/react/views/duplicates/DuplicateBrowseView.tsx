@@ -8,7 +8,8 @@ import { clearSelection } from "../../state/selection";
 import { runTask, useTasks } from "../../state/tasks";
 import { Button, Input, Menu, Modal, Segmented, Select, type MenuItem } from "../../ui/controls";
 import { FilterLayout, ImageFilterToggle } from "../CanvasHeader";
-import { SectionBrowseList, SectionList, SectionMembersGrid, SectionToolbar, type BrowseSection } from "../groups/SectionParts";
+import { AlbumGallery } from "../Gallery";
+import { SectionBrowseList, SectionList, SectionToolbar, type BrowseSection } from "../groups/SectionParts";
 import { DuplicateAlbumShelf } from "./DuplicateAlbumShelf";
 import { useAlbumTransition } from "../../ui/use-album-transition";
 import "../groups/groups.css";
@@ -24,25 +25,19 @@ export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: b
   const albumOpen = opened !== undefined;
   const positionKey = JSON.stringify(albumOpen ? ["duplicates", state.mode, "album", opened, query.sort] : ["duplicates", state.mode, state.layout, state.sortByCount, shelf ? null : query.sort]);
   const sorted = useMemo(() => state.sortByCount ? [...state.clusters].sort((a, b) => b.memberCount - a.memberCount) : [...state.clusters].sort((a, b) => clusterLabel(a, state.mode).localeCompare(clusterLabel(b, state.mode))), [state.clusters, state.sortByCount, state.mode]);
-  const order = useMemo(() => {
-    const expanded = new Set(state.expanded);
-    const visible = shelf ? sorted.filter(cluster => cluster.key === opened) : sorted;
-    return visible.flatMap(cluster => expanded.has(cluster.key) ? (state.members[cluster.key]?.rows ?? []).map(row => row.id) : []);
-  }, [shelf, sorted, opened, state.expanded, state.members]);
   function clearActive() { clearSelection(); useRows.setState({ activeRow: null }); }
   const openAlbum = useCallback((key: string) => { void motion.navigate("enter", key, () => { clearSelection(); useRows.setState({ activeRow: null }); useDuplicates.setState({ expanded: [key] }); void loadClusterMembers(key); }, () => loadClusterMembers(key)); }, [motion.navigate]);
   function setLayout(layout: "shelf" | "list") { const update = () => { clearActive(); useDuplicates.setState({ layout, expanded: [] }); }; if (albumOpen && layout === "shelf") void motion.navigate("leave", opened, update); else update(); }
   const clusterActions = useCallback((cluster: DedupeCluster): MenuItem[] => {
     return [{ label: "重命名", disabled: taskBusy, action: () => { setRenaming(cluster); setName(cluster.alias ?? clusterLabel(cluster, state.mode)); setError(null); } }];
   }, [taskBusy, state.mode]);
-  const members = (key: string) => <SectionMembersGrid data={state.members[key]} scope="duplicates" order={order} onLoad={more => void loadClusterMembers(key, more)} />;
   const sections = useMemo<BrowseSection[]>(() => {
     if (shelf) return [];
     const expanded = new Set(state.expanded);
     return sorted.map(cluster => ({ key: cluster.key, label: clusterLabel(cluster, state.mode),
       suffix: cluster.alias && state.mode !== "vibes" ? cluster.key : undefined,
       count: cluster.memberCount, expanded: expanded.has(cluster.key), data: state.members[cluster.key], items: clusterActions(cluster),
-      onToggle: () => toggleCluster(cluster.key), onLoad: (more?: boolean) => void loadClusterMembers(cluster.key, more),
+      onToggle: () => toggleCluster(cluster.key), onLoad: (page: number) => void loadClusterMembers(cluster.key, page),
     }));
   }, [shelf, sorted, state.mode, state.expanded, state.members, clusterActions]);
   async function rename() {
@@ -64,9 +59,11 @@ export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: b
     {state.loading && <p className="r-group-status" role="status">正在加载重复项…</p>}
     {state.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{state.error}</p><Button onClick={() => void loadClusters()}>重试</Button></div>}
     {!state.loading && !state.error && !state.clusters.length && <p className="r-group-status">{state.mode === "vibes" ? "未找到共用同一组 VIBE 引用的图片。" : "未找到重复项（所有条目均唯一）。"}</p>}
+    {albumOpen ? <AlbumGallery key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
+      data={state.members[opened]} scope="duplicates" onLoad={page => void loadClusterMembers(opened, page)} /> :
     <SectionList key={`${directory}:${positionKey}`} positionKey={positionKey} loading={state.loading || state.expanded.some(key => !state.members[key] || state.members[key].loading)} version={state.version}>
-      {shelf ? opened !== undefined ? members(opened) : <DuplicateAlbumShelf clusters={sorted} mode={state.mode} version={state.version} onOpen={openAlbum} menuFor={clusterActions} /> : <SectionBrowseList sections={sections} scope="duplicates" order={order} />}
-    </SectionList>
+      {shelf ? <DuplicateAlbumShelf clusters={sorted} mode={state.mode} version={state.version} onOpen={openAlbum} menuFor={clusterActions} /> : <SectionBrowseList sections={sections} scope="duplicates" />}
+    </SectionList>}
     </FilterLayout>
     <Modal open={Boolean(renaming)} onClose={() => setRenaming(null)} title="重命名重复项" description="自定义名称方便识别；留空可恢复原来的名称。" busy={busy} footer={<><Button disabled={busy} onClick={() => setRenaming(null)}>取消</Button><Button variant="primary" disabled={busy || taskBusy} onClick={() => void rename()}>保存</Button></>}><Input aria-label="重复项名称" value={name} disabled={busy} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) void rename(); }} />{error && <p role="alert" className="r-group-error">{error}</p>}</Modal>
   </div>;

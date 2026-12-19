@@ -1,3 +1,4 @@
+import { firstPage } from "../../state/section-members";
 import { memo } from "react";
 import type { GroupSummary } from "../../../lib/api";
 import { loadGroupCovers, useGroups } from "../../state/groups";
@@ -13,5 +14,5 @@ const GroupAlbum = memo(function GroupAlbum({ group, count, version, onOpen, men
   const id = group?.id;
   const cached = useGroups(state => state.members[String(id ?? "ungrouped")]);
   const label = group?.name ?? "未分组";
-  return <RowAlbumCard albumKey={String(id ?? "ungrouped")} previewKey={`groups:${version}:${id ?? "ungrouped"}`} label={label} count={count} actionLabel={`打开分组 ${label}`} loadCovers={loadGroupCovers} initialPreview={cached?.rows.length && !cached.stale ? cached : undefined} onOpen={() => onOpen(String(id ?? "ungrouped"))} menu={group && menuFor ? menuFor(group) : undefined} />;
+  return <RowAlbumCard albumKey={String(id ?? "ungrouped")} previewKey={`groups:${version}:${id ?? "ungrouped"}`} label={label} count={count} actionLabel={`打开分组 ${label}`} loadCovers={loadGroupCovers} initialPreview={firstPage(cached)} onOpen={() => onOpen(String(id ?? "ungrouped"))} menu={group && menuFor ? menuFor(group) : undefined} />;
 });

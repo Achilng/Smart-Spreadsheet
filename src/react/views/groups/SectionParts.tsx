@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
@@ -7,9 +7,9 @@ import { ChevronRight, MoreHorizontal } from "lucide-react";
 import { GalleryCard } from "../../ui/GalleryCard";
 import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
-import { setQuery, useRows } from "../../state/library";
+import { PAGE_SIZE, setQuery, useRows } from "../../state/library";
 import { useWorkspace } from "../../state/workspace";
-import type { SectionMembers } from "../../state/groups";
+import { sectionOrder, type SectionMembers } from "../../state/section-members";
 import { Button, Menu, RightClickMenu, type MenuItem } from "../../ui/controls";
 import { useNavigation } from "../../state/navigation";
 import { VirtualRows } from "../../ui/VirtualRows";
@@ -39,18 +39,29 @@ export function SectionList({ positionKey, loading, version, children }: { posit
   }, [positionKey, reset, loading, version, navigationRestoring]);
   return <GalleryMotion><motion.div layoutScroll className="r-section-list" ref={ref} tabIndex={0} aria-busy={loading} onScroll={event => { if (!restoring.current && !navigationRestoring && !loading) saveScrollPosition(positionKey, event.currentTarget.scrollTop); }}>{children}</motion.div></GalleryMotion>;
 }
-function MembersFooter({ data, onLoad }: { data?: SectionMembers; onLoad: (more?: boolean) => void }) {
+function MembersFooter({ data, onLoad }: Pick<BrowseSection, "data" | "onLoad">) {
+  const error = data?.errors.get(0);
   return <div className="r-section-footer">
-    {(!data || (data.loading && !data.rows.length)) && <p className="r-group-status" role="status">正在加载…</p>}
-    {data?.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{data.error}</p><Button onClick={() => onLoad(Boolean(data.rows.length))}>重试</Button></div>}
-    {data && !data.loading && !data.error && !data.rows.length && <p className="r-group-status">没有符合条件的图片。</p>}
-    {data && !data.error && !data.exhausted && data.rows.length < data.totalCount && <Button className="r-section-load" disabled={data.loading} onClick={() => onLoad(true)}>{data.loading ? "加载中…" : `加载更多（还有 ${(data.totalCount - data.rows.length).toLocaleString()} 张）`}</Button>}
+    {(!data || (data.loading && !data.pages.size)) && <p className="r-group-status" role="status">正在加载…</p>}
+    {error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{error}</p><Button onClick={() => onLoad(0)}>重试</Button></div>}
+    {data && !data.loading && !error && !data.totalCount && <p className="r-group-status">没有符合条件的图片。</p>}
   </div>;
+}
+
+/** Mounted only in the virtual window. Concurrent cells share one page request. */
+function PendingCard({ section, page }: { section: BrowseSection; page: number }) {
+  const failedPage = section.data?.errors.has(0) ? 0 : page;
+  const error = section.data?.errors.get(failedPage);
+  useEffect(() => {
+    if (!error && !section.data?.stale) section.onLoad(page);
+  }, [section, page, error]);
+  return error ? <Button title={error} onClick={() => section.onLoad(failedPage)}>重试加载</Button>
+    : <div className="r-image-placeholder" aria-label="正在加载图片" />;
 }
 
 export interface BrowseSection {
   key: string; label?: string; count?: number; suffix?: string; expanded: boolean;
-  data?: SectionMembers; items?: MenuItem[]; onToggle?: () => void; onLoad: (more?: boolean) => void;
+  data?: SectionMembers; items?: MenuItem[]; onToggle?: () => void; onLoad: (page: number) => void;
 }
 type BrowseBlock = { section: BrowseSection; kind: "header" | "images" | "footer"; start: number };
 
@@ -85,8 +96,8 @@ function useSectionAnchor(blocks: BrowseBlock[], columns: number, rowHeight: num
 }
 
 /** Flatten sections before windowing so an expanded album never mounts all its images. */
-export function SectionBrowseList({ sections, scope, order }: { sections: BrowseSection[]; scope: "groups" | "duplicates"; order: number[] }) {
-  const selection = useMemo(() => ({ order, scope }), [order, scope]);
+export function SectionBrowseList({ sections, scope }: { sections: BrowseSection[]; scope: "groups" | "duplicates" }) {
+  const { selection, offsets } = useMemo(() => sectionOrder(scope, sections), [scope, sections]);
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const { ref, columns, cardWidth } = useGridColumns(cardSize, GALLERY_GAP);
   const rowHeight = cardWidth + GALLERY_FOOTER_HEIGHT + GALLERY_GAP;
@@ -95,7 +106,7 @@ export function SectionBrowseList({ sections, scope, order }: { sections: Browse
     for (const section of sections) {
       if (section.label !== undefined) result.push({ section, kind: "header", start: 0 });
       if (!section.expanded) continue;
-      for (let start = 0; start < (section.data?.rows.length ?? 0); start += columns) result.push({ section, kind: "images", start });
+      for (let start = 0; start < (section.data?.totalCount ?? 0); start += columns) result.push({ section, kind: "images", start });
       result.push({ section, kind: "footer", start: 0 });
     }
     return result;
@@ -109,7 +120,7 @@ export function SectionBrowseList({ sections, scope, order }: { sections: Browse
       const { kind, section } = blocks[index];
       if (kind === "images") return rowHeight;
       if (kind === "header") return 48;
-      return section.data?.rows.length && section.data.rows.length >= section.data.totalCount ? 20 : 60;
+      return section.data?.totalCount ? 20 : 60;
     }} render={index => {
       const { section, kind } = blocks[index];
       if (kind === "header") return <SectionHeader label={section.label!} count={section.count} suffix={section.suffix} expanded={section.expanded} onToggle={section.onToggle!} items={section.items} />;
@@ -118,15 +129,20 @@ export function SectionBrowseList({ sections, scope, order }: { sections: Browse
     }} renderCells={index => {
       const { section, kind, start } = blocks[index];
       if (kind !== "images") return undefined;
-      return section.data!.rows.slice(start, start + columns).map((row, column) => ({
-        key: `${section.key}:${row.id}`, style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
-        content: <GalleryCard row={row} index={start + column} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />,
-      }));
+      const data = section.data!;
+      const offset = offsets.get(section.key) ?? 0;
+      return Array.from({ length: Math.min(columns, data.totalCount - start) }, (_, column) => {
+        const index = start + column;
+        const page = Math.floor(index / PAGE_SIZE);
+        const row = data.pages.get(page)?.[index % PAGE_SIZE];
+        return {
+          key: section.key + ":" + (row?.id ?? "pending-" + index),
+          style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
+          content: row
+            ? <GalleryCard row={row} index={offset + index} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />
+            : <PendingCard section={section} page={page} />,
+        };
+      });
     }} />
   </div>;
-}
-
-export function SectionMembersGrid({ data, scope, order, onLoad }: { data?: SectionMembers; scope: "groups" | "duplicates"; order: number[]; onLoad: (more?: boolean) => void }) {
-  const sections = useMemo(() => [{ key: "album", expanded: true, data, onLoad }], [data, onLoad]);
-  return <SectionBrowseList sections={sections} scope={scope} order={order} />;
 }

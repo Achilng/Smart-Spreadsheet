@@ -11,9 +11,8 @@ import { loadGroupMembers, syncGroups, useGroups } from "./groups";
 import { loadClusterMembers, syncDuplicates, useDuplicates } from "./duplicates";
 
 const route = () => ({ view: useWorkspace.getState().viewMode, query: structuredClone(useRows.getState().query), groupSort: useGroups.getState().sortByCount, duplicateMode: useDuplicates.getState().mode, duplicateSort: useDuplicates.getState().sortByCount });
-const sections = (state: ReturnType<typeof useGroups.getState> | ReturnType<typeof useDuplicates.getState>) => ({ expanded: [...state.expanded], limits: { ...state.renderLimits }, counts: Object.fromEntries(Object.entries(state.members).map(([key, value]) => [key, value.rows.length])) });
 const position = () => ({ scroll: browsingScrollSnapshot(), activeId: useRows.getState().activeRow?.id ?? null,
-  detailOpen: useWorkspace.getState().detailOpen, cardSize: useWorkspace.getState().galleryCardSize, rowHeight: useWorkspace.getState().tableRowHeight, groups: { ...sections(useGroups.getState()), layout: useGroups.getState().layout, search: useGroups.getState().search }, duplicates: { ...sections(useDuplicates.getState()), layout: useDuplicates.getState().layout } });
+  detailOpen: useWorkspace.getState().detailOpen, cardSize: useWorkspace.getState().galleryCardSize, rowHeight: useWorkspace.getState().tableRowHeight, groups: { expanded: [...useGroups.getState().expanded], layout: useGroups.getState().layout, search: useGroups.getState().search }, duplicates: { expanded: [...useDuplicates.getState().expanded], layout: useDuplicates.getState().layout } });
 type Route = ReturnType<typeof route>;
 const history = createNavigationHistory<Route, ReturnType<typeof position>>();
 export const useNavigation = create<{ back: string; forward: string; restoring: boolean; token: number }>(() => ({ back: "", forward: "", restoring: false, token: 0 }));
@@ -76,25 +75,13 @@ export async function navigateHistory(direction: -1 | 1): Promise<void> {
     if (current !== serial) return;
     await syncGroups(); syncDuplicates();
     if (current !== serial) return;
-    useGroups.setState({ expanded: [...entry.position.groups.expanded], renderLimits: { ...entry.position.groups.limits }, layout: entry.position.groups.layout, search: entry.position.groups.search });
-    useDuplicates.setState({ expanded: [...entry.position.duplicates.expanded], renderLimits: { ...entry.position.duplicates.limits }, layout: entry.position.duplicates.layout });
-    const restoreMembers = async (count: number, get: () => { rows: unknown[]; totalCount: number; loading: boolean; error: string | null } | undefined, load: (more?: boolean) => Promise<void>, subscribe: (listener: () => void) => () => void) => {
-      if (current !== serial) return;
-      await load();
-      if (get()?.loading) await new Promise<void>(resolve => { const stop = subscribe(() => { if (!get()?.loading || current !== serial) { stop(); resolve(); } }); });
-      while (current === serial) {
-        const before = get();
-        if (!before || before.loading || before.error || before.rows.length >= Math.min(count, before.totalCount)) return;
-        await load(true);
-        if (get()?.rows.length === before.rows.length) return;
-      }
-    };
+    useGroups.setState({ expanded: [...entry.position.groups.expanded], layout: entry.position.groups.layout, search: entry.position.groups.search });
+    useDuplicates.setState({ expanded: [...entry.position.duplicates.expanded], layout: entry.position.duplicates.layout });
+    // The viewport will request any additional pages at the restored offset.
     if (entry.route.view === "group") {
-      const { expanded, counts } = entry.position.groups;
-      await Promise.all(expanded.map(key => restoreMembers(counts[key] ?? 0, () => useGroups.getState().members[key], more => loadGroupMembers(key, more), useGroups.subscribe)));
+      await Promise.all(entry.position.groups.expanded.map(key => loadGroupMembers(key)));
     } else if (entry.route.view === "duplicates") {
-      const { expanded, counts } = entry.position.duplicates;
-      await Promise.all(expanded.map(key => restoreMembers(counts[key] ?? 0, () => useDuplicates.getState().members[key], more => loadClusterMembers(key, more), useDuplicates.subscribe)));
+      await Promise.all(entry.position.duplicates.expanded.map(key => loadClusterMembers(key)));
     }
     if (current === serial && !useRows.getState().activeRow) useRows.setState({ activeRow: rows[0] ?? null });
   } catch (error) { if (current === serial) notify(`恢复浏览状态失败：${errorText(error)}`, "error"); }

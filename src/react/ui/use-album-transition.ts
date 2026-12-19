@@ -49,7 +49,7 @@ export function useAlbumTransition() {
     active.current = clean;
     const album = () => [...node.querySelectorAll<HTMLElement>("[data-album-key]")].find(element => element.dataset.albumKey === key);
     const visible = (element: HTMLElement) => {
-      const box = element.getBoundingClientRect(), viewport = node.querySelector(".r-section-list")?.getBoundingClientRect();
+      const box = element.getBoundingClientRect(), viewport = node.querySelector(".r-section-list, .r-gallery")?.getBoundingClientRect();
       return viewport && box.bottom > viewport.top && box.top < viewport.bottom && box.right > viewport.left && box.left < viewport.right;
     };
     const sheets = () => [...album()?.querySelectorAll<HTMLElement>(".r-album-sheet") ?? []];
@@ -137,7 +137,7 @@ export function useAlbumTransition() {
         // Hold the captured pose through handoff; pointer/focus changes must not
         // move the live cover behind its frozen transition snapshot.
         if (direction === "leave") destination.forEach(freeze);
-        const images = [...node.querySelectorAll<HTMLImageElement>(".r-section-list img")].filter(visible).slice(0, 72);
+        const images = [...node.querySelectorAll<HTMLImageElement>(".r-section-list img, .r-gallery img")].filter(visible).slice(0, 72);
         let decodeTimer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           Promise.allSettled(images.map(image => image.decode())),

@@ -13,9 +13,9 @@ interface GroupsState {
   visibleGroups: GroupSummary[];
   ungroupedCount: number;
   list: GroupSummary[]; loading: boolean; error: string | null; sortByCount: boolean; layout: "shelf" | "list"; search: string;
-  expanded: string[]; members: Record<string, SectionMembers>; renderLimits: Record<string, number>; version: number;
+  expanded: string[]; members: Record<string, SectionMembers>; version: number;
 }
-export const useGroups = create<GroupsState>(() => ({ list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, renderLimits: {}, version: 0 }));
+export const useGroups = create<GroupsState>(() => ({ list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, version: 0 }));
 limitClosedSections(useGroups);
 
 function browseQuery() {
@@ -64,7 +64,7 @@ export function syncGroups(force = false): Promise<void> {
   const next = JSON.stringify([nextDirectory, active, rows.resetToken, queryForView("group")]);
   if (!memberPager.sync(next, force, changedDirectory || !active)) return Promise.resolve();
   directory = nextDirectory;
-  useGroups.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { list: [], visibleGroups: [], ungroupedCount: 0, expanded: [], search: "" } : {}) }));
+  useGroups.setState(state => ({ version: state.version + 1, ...(changedDirectory ? { list: [], visibleGroups: [], ungroupedCount: 0, expanded: [], search: "" } : {}) }));
   const loading = loadGroups();
   if (active) for (const key of useGroups.getState().expanded) void loadGroupMembers(key);
   return loading;

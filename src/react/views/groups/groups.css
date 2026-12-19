@@ -40,7 +40,6 @@
 .r-section-header .r-menu-trigger { flex: none; width: var(--control-h); padding: 0; }
 .r-section-header .r-menu-trigger .r-caret { display: none; }
 
-.r-section-load { width: 100%; border-style: dashed; }
 
 .r-group-status { box-sizing: border-box; width: 100%; padding: 24px 12px; color: var(--text-3); font-size: var(--font-sm); text-align: center; }
 .r-group-error { color: var(--danger); font-size: var(--font-sm); overflow-wrap: anywhere; }
