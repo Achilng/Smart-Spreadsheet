@@ -13,8 +13,15 @@
 }
 .r-gallery:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-soft-border); }
 .r-gallery-spacer { position: relative; }
+/* Commit the full scroll range and cell positions together, even with the
+   global reduced-motion transition duration. Only transforms animate. */
+.r-gallery-spacer, .r-gallery-spacer > *, .r-gallery-spacer .r-thumb { transition-property: none; }
 
 /* ---- Card ---- */
+.r-card, .r-card-skeleton {
+  --image-radius: var(--radius-s);
+  --plate-padding: 4px;
+}
 .r-card-skeleton { position: absolute; height: var(--image-height); }
 .r-card { position: relative; display: flex; flex-direction: column; }
 .r-card-content { display: flex; flex-direction: column; min-width: 0; }
@@ -26,24 +33,22 @@
   padding: 0;
   overflow: hidden;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--image-radius);
   background: var(--surface-2);
 }
-/* Top scrim keeps hover controls readable on light images. */
-.r-thumb::after {
+/* A local background for each card leaves the image and hit area unchanged. */
+.r-card::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto;
-  height: 56px;
-  background: linear-gradient(rgb(16 24 40 / 22%), transparent);
-  opacity: 0;
+  inset: calc(-1 * var(--plate-padding));
+  border-radius: calc(var(--image-radius) + var(--plate-padding));
+  background: var(--accent);
   pointer-events: none;
-  transition: opacity var(--dur-base) var(--ease-out);
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out);
 }
-.r-card:hover .r-thumb::after, .r-card:focus-within .r-thumb::after, .r-card[data-selecting="true"] .r-thumb::after { opacity: 1; }
-.r-card[data-active="true"] .r-thumb, .r-card[data-checked="true"] .r-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-.r-representative-label { background: var(--on-image); color: var(--accent); font-size: var(--font-xs); }
+.r-card[data-active="true"]::before { opacity: .32; }
+.r-card[data-checked="true"]::before { opacity: .62; }
 
 .r-image { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; overflow: hidden; }
 .r-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -60,56 +65,90 @@
 }
 .r-image-error { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--font-sm); }
 
-.r-card-checkbox {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 2;
-  width: 20px;
-  height: 20px;
-  border-color: rgb(255 255 255 / 90%);
-  border-radius: 6px;
-  background: rgb(255 255 255 / 85%);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
-  opacity: 0;
-  transform: scale(.85);
-  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-base) var(--ease-emphasized), background var(--dur-fast) var(--ease-out);
+/* Keep the same translucent surface and inset as the persistent number. */
+.r-card { container-type: inline-size; }
+.r-card, .rd-preview-frame {
+  --card-glass: rgb(255 255 255 / 48%);
+  --card-blur: blur(3.5px);
+  --card-ink: #273142;
 }
-.r-card:hover .r-card-checkbox, .r-card:focus-within .r-card-checkbox, .r-card[data-selecting="true"] .r-card-checkbox { opacity: 1; transform: scale(1); }
-.r-card-checkbox[data-state="checked"] { border-color: var(--accent); background: var(--accent); }
-
-.r-card-favorite {
+.r-card-content, .rd-preview-frame { --card-inset: 7px; }
+.r-card-content .r-card-checkbox, .r-card-favorite, .rd-representative {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: var(--card-inset);
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 92%);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 16%);
-  color: var(--text-3);
+  border: 0;
+  border-radius: 5px;
+  background: var(--card-glass);
+  backdrop-filter: var(--card-blur);
+  color: var(--card-ink);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transform: scale(.85);
-  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-base) var(--ease-emphasized), color var(--dur-fast) var(--ease-out);
+  transition: opacity 140ms ease-out, background-color 140ms ease-out;
 }
-.r-card-favorite > svg { transition: transform var(--dur-base) var(--ease-emphasized); }
-.r-card-favorite:hover { color: var(--text); }
-.r-card-favorite:active > svg { transform: scale(.82); }
-.r-card:hover .r-card-favorite, .r-card:focus-within .r-card-favorite, .r-card-favorite[aria-pressed="true"] { opacity: 1; pointer-events: auto; transform: scale(1); }
-.r-card-favorite[aria-pressed="true"] { background: #fff7db; color: #b77900; }
-.r-card-favorite:disabled { cursor: wait; }
-@media (hover: none) { .r-card-favorite { opacity: 1; pointer-events: auto; transform: none; } }
+.r-card-favorite { right: var(--card-inset); }
+:is(.r-card, .rd-preview-frame):is(:hover, :has(:focus-visible)) :is(.r-card-checkbox, .r-card-favorite, .rd-representative),
+.r-card[data-selecting="true"] .r-card-checkbox,
+:is(.r-card-favorite, .rd-representative)[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .r-card-favorite, .rd-representative, .r-card-content .r-card-checkbox { opacity: 1; pointer-events: auto; }
+}
 
-.r-card-meta, .r-card-tags {
+/* Keep a generous hit area around the smaller checkbox. */
+.r-card-favorite::after { content: ""; position: absolute; inset: -3px; }
+.r-card-content .r-card-checkbox {
+  top: calc(var(--card-inset) + 3px);
+  left: calc(var(--card-inset) + 3px);
+  width: 18px;
+  height: 18px;
+  box-shadow: inset 0 0 0 1px rgb(39 49 66 / 35%);
+}
+.r-card-checkbox::before { content: ""; position: absolute; inset: -6px; }
+.r-card-checkbox::after {
+  content: "";
   position: absolute;
-  inset: auto 7px 7px;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  clip-path: circle(0% at center);
+  transition: clip-path 150ms var(--ease-out);
+}
+.r-card-content .r-card-checkbox:is(:hover, :focus-visible) {
+  background-color: rgb(255 255 255 / 75%);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.r-card-content .r-card-checkbox[data-state="checked"] { box-shadow: none; }
+.r-card-checkbox[data-state="checked"]::after { clip-path: circle(72% at center); }
+.r-card-checkbox .r-checkbox-indicator {
+  position: relative;
+  z-index: 1;
+  color: white;
+  animation-delay: 55ms;
+  animation-fill-mode: backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-card-checkbox::after { transition: none; }
+  .r-card-checkbox .r-checkbox-indicator { animation: none; }
+}
+.r-card-favorite { --star: #ff4d6d; touch-action: manipulation; }
+.r-card-favorite[aria-pressed="true"] svg { color: var(--star); }
+.r-card-favorite[aria-pressed="true"] { background: rgb(255 241 245 / 68%); }
+.r-card-favorite[aria-pressed="false"]:hover svg { color: color-mix(in srgb, var(--card-ink) 45%, var(--star)); }
+.r-card-favorite:disabled { cursor: wait; }
+.r-card-favorite svg { overflow: visible; }
+@media (prefers-reduced-motion: no-preference) {
+  .r-card-favorite:active { transform: scale(.97); }
+}
+
+.r-card-meta {
+  position: absolute;
+  inset: auto var(--card-inset) var(--card-inset);
   display: flex;
   align-items: center;
   flex-wrap: wrap-reverse;
@@ -117,69 +156,68 @@
   pointer-events: none;
   font-variant-numeric: tabular-nums;
 }
-.r-card-number {
+.r-card-number, .r-card-meta .version-badge, .r-card-tags > span, .rd-preview-badges > span, .rd-preview-badges .version-badge {
+  display: block;
+  height: 20px;
   max-width: 100%;
   padding: 1px 6px;
   border-radius: 5px;
-  color: #273142;
-  background: rgb(255 255 255 / 72%);
+  color: var(--card-ink);
+  background: var(--card-glass);
   font-size: 12px;
   line-height: 18px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  backdrop-filter: var(--card-blur);
 }
-/* GlassSurface with refraction off, sized for the 20px number label.
-   Keep enough white behind the dark digits even over a black image. */
-@supports (backdrop-filter: blur(1px)) {
-  .r-card-number {
-    background: rgb(255 255 255 / 40%);
-    backdrop-filter: blur(12px) saturate(1.4) brightness(1.04);
-  }
-}
-.r-card-meta .version-badge { margin-left: auto; }
+.r-card-number, .r-card-meta .version-badge { flex: none; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge { margin-left: auto; color: #52316c; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge[class*=" v45-"] { color: #253f78; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge[class*=" v4-"] { color: #15544e; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge.v3-anime { color: #204e35; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge.v3-furry { color: #793616; }
 .r-card-tags {
-  bottom: 31px;
-  flex-wrap: nowrap;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 4px;
   overflow: hidden;
 }
-.r-card-tags > span {
-  display: block;
-  padding: 1px 6px;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  font-size: var(--font-xs);
-  font-weight: 600;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.r-card-tags > span { min-width: 0; font-weight: 500; }
+.r-card-tags .r-card-tag, .rd-tagbar .rd-tag-token[data-colored] {
+  color: hsl(from var(--tag-color) h 54% 21%);
+  background: color-mix(in srgb, var(--tag-color) 25%, rgb(255 255 255 / 64%));
 }
-.r-card-tags .r-tag-more { flex: none; background: var(--on-image); color: var(--text-2); }
-.r-thumb::before, .r-card-tags, .r-card-meta .version-badge {
+:is(.r-card-tags, .rd-preview-badges) .missing-badge { background: rgb(255 218 211 / 78%); color: #77251e; }
+.r-card-tags .r-representative-label { color: #193e7d; }
+.r-card-tags .r-tag-more { flex: none; }
+.r-card-tags :is(.r-tag-rest, .r-tag-total) { display: none; }
+.r-card-tags, .r-card-meta .version-badge {
   opacity: 0;
   transition: opacity 140ms ease-out;
 }
-.r-thumb::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: min(70px, 70%);
-  background: linear-gradient(transparent, rgb(10 15 25 / 35%));
-  pointer-events: none;
-  z-index: 1;
-}
-.r-card-meta, .r-card-tags { z-index: 1; }
 .r-card:is(:hover, :has(:focus-visible)) :is(.r-card-tags, .r-card-meta .version-badge) { opacity: 1; }
-.r-card:is(:hover, :has(:focus-visible)) .r-thumb::before { opacity: 1; }
-.r-card:hover :is(.r-card-tags, .r-card-meta .version-badge), .r-card:hover .r-thumb::before { transition-delay: 90ms; }
-.r-card { container-type: inline-size; }
+.r-card:hover :is(.r-card-tags, .r-card-meta .version-badge) { transition-delay: 90ms; }
+
+/* Wrapping in reverse keeps the number on the bottom line in every state. */
+@container (width < 300px) {
+  .r-card-tags:has(> :nth-child(2)) { order: 1; flex-basis: 100%; }
+}
+@container (width < 200px) {
+  .r-card-tags { order: 1; flex-basis: 100%; }
+  .r-card-tags > span:not(:first-child) { display: none; }
+  .r-card-tags > span.r-tag-rest { display: block; }
+}
 @container (width < 135px) {
-  .r-card-tags { display: none; }
-  .r-card-meta { inset: auto 4px 4px; }
-  .r-card-number, .r-card-meta .version-badge { font-size: 11px; padding-inline: 4px; }
-  .r-card-checkbox { top: 6px; left: 5px; }
-  .r-card-favorite { width: 24px; height: 24px; top: 4px; right: 4px; }
+  .r-card-content { --card-inset: 4px; }
+  .r-card-number, .r-card-meta .version-badge, .r-card-tags > span { font-size: 11px; padding-inline: 4px; }
+}
+@container (width < 104px) {
+  .r-card-tags:has(.r-tag-total) > span { display: none; }
+  .r-card-tags > span.r-tag-total { display: block; }
 }
 
 /* ---- Table ---- */

@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
-import { motion } from "motion/react";
-import { GalleryLayoutItem, GalleryMotion } from "../ui/GalleryMotion";
+import { GalleryCell } from "../ui/GalleryMotion";
 import { GalleryCard } from "../ui/GalleryCard";
 import { usePressure } from "../../lib/images/memory-pressure";
 import { clearFilters, ensureVisibleRowPages, PAGE_SIZE, reloadRows, useRows } from "../state/library";
@@ -71,25 +70,20 @@ function GalleryGrid({ positionKey, pages, total, loading, refreshing, error: gr
     thumbnails.retain(ids);
     vibeStatuses.retain(ids);
   }, [visibleIds]);
-  // Motion caches its own OS preference at mount. Supply a live duration instead,
-  // including when the user changes the setting while the gallery is open.
-  // Deliberately measure layout in viewport coordinates (without layoutScroll):
-  // useViewport already compensates scroll to anchor the current picture. Adding
-  // scroll offsets back would animate a huge, invisible content-coordinate jump.
-  // Card layoutDependency excludes scrolling, so normal scrolling stays direct.
-  return <GalleryMotion><motion.div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图片画廊"} aria-busy={loading || refreshing} onScroll={onScroll}>
+  return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图片画廊"} aria-busy={loading || refreshing} onScroll={onScroll}>
     {loading ? <div className="r-state-message" role="status">正在加载图片…</div> : error && total === 0 ? <div className="r-state-message"><p>{error}</p><Button onClick={retryPage}>重试</Button></div>
       : total === 0 ? <div className="r-state-message"><p>没有符合条件的图片</p><Button variant="ghost" onClick={clearFilters}>清除筛选</Button></div>
       : layout && <div className="r-gallery-spacer" style={{ height: layout.spacerHeight }}>{indices.map(index => {
         const row = pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
         const position = layout.cell(index);
-        const style = { left: position.x, top: position.y, width: position.width, "--image-height": `${position.height}px` } as CSSProperties;
-        if (!row) return <div key={`placeholder-${index}`} className="r-card-skeleton" style={style}><div className="r-thumb r-image-placeholder" /></div>;
-        const layoutKey = [size.width, cardSize, index, reducedMotion].join(":");
-        return <GalleryLayoutItem key={row.id} layoutDependency={layoutKey} style={{ position: "absolute", ...style }}>
-          <GalleryCard row={row} index={index} height={position.height} section={section} pickingImage={pickingImage} />
-        </GalleryLayoutItem>;
+        if (!row) {
+          const style = { left: position.x, top: position.y, width: position.width, "--image-height": `${position.height}px` } as CSSProperties;
+          return <div key={`placeholder-${index}`} className="r-card-skeleton" style={style}><div className="r-thumb r-image-placeholder" /></div>;
+        }
+        return <GalleryCell key={row.id} box={position} index={index} top={size.top} height={size.height} reducedMotion={reducedMotion}>
+          <GalleryCard row={row} index={index} section={section} pickingImage={pickingImage} />
+        </GalleryCell>;
       })}</div>}
     {error && total > 0 && <div className="r-inline-error" role="alert"><span>{error}</span><Button size="sm" onClick={retryPage}>重试</Button></div>}
-  </motion.div></GalleryMotion>;
+  </div>;
 }

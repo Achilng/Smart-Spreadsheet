@@ -13,6 +13,19 @@ interface GalleryAnchor {
   resetToken: number;
 }
 
+// Slide-out panels resize the flex canvas every frame. Lay out the gallery
+// once against their destination widths and let the panels expose the cells.
+function galleryWidth(node: HTMLElement, panels: HTMLElement[]) {
+  let width = node.clientWidth;
+  for (const panel of panels) {
+    const transition = panel.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === "width");
+    if (!(transition?.effect instanceof KeyframeEffect)) continue;
+    const end = transition.effect.getKeyframes().at(-1)?.width;
+    if (typeof end === "string" && end.endsWith("px")) width += panel.offsetWidth - Math.round(parseFloat(end));
+  }
+  return Math.max(1, width);
+}
+
 /** A fixed virtual spacer is committed before position is restored in layout effect. */
 export function useViewport(key: string, gallery?: { cardSize: number; total: number; pages?: ReadonlyMap<number, RowRecord[]>; pending?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -45,9 +58,10 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   useLayoutEffect(() => {
     const node = viewport.current;
     if (!node) return;
+    const panels = Array.from(node.closest(".r-workspace-body")?.querySelectorAll<HTMLElement>(":scope > .r-library-filter-panel, :scope > .r-detail") ?? []);
     const measure = () => {
       // Table columns resize in CSS; width changes do not affect its virtual rows.
-      const width = key !== "table" ? node.clientWidth : 0, height = node.clientHeight;
+      const width = key !== "table" ? galleryWidth(node, panels) : 0, height = node.clientHeight;
       setSize(previous => previous.width === width && previous.height === height ? previous : { ...previous, width, height });
     };
     const observer = new ResizeObserver(measure);
@@ -66,6 +80,9 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   useLayoutEffect(() => {
     const node = viewport.current;
     if (!node || !layout || !ready || loading) return;
+    // A resize often leaves the anchor in place. Avoid forcing layout by
+    // writing and immediately reading scrollTop on every such frame.
+    if (current && total && !current.atEnd && current.top === top) return;
     node.scrollTop = top;
     const applied = node.scrollTop;
     if (!current || current.atEnd || !total) captureAnchor(applied);
@@ -78,7 +95,7 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
     // Ignore our own scroll events; only a new browsing position changes the
     // anchor. User scrolling during a resize immediately takes precedence.
     if (!restoring.current && !loading && (!anchor.current || Math.abs(anchor.current.top - top) > 1)) captureAnchor(top);
-    setSize(previous => ({ ...previous, top }));
+    setSize(previous => previous.top === top ? previous : { ...previous, top });
     if (!restoring.current && !loading) saveScrollPosition(key, top);
   };
   const rememberRange = (first: number, last: number) => {

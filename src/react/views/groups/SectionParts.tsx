@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
@@ -113,7 +113,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
   }, [sections, columns]);
   const stickyRows = useMemo(() => blocks.flatMap((block, index) => block.kind === "header" ? [index] : []), [blocks]);
   const virtualRef = useSectionAnchor(blocks, columns, rowHeight);
-  return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片">
+  return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片" style={{ "--image-height": cardWidth + "px" } as CSSProperties}>
     <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} itemKey={index => {
       const block = blocks[index]; return `${block.section.key}:${block.kind}:${block.start}`;
     }} estimateSize={index => {
@@ -139,7 +139,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
           key: section.key + ":" + (row?.id ?? "pending-" + index),
           style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
           content: row
-            ? <GalleryCard row={row} index={offset + index} section={selection} height={cardWidth} />
+            ? <GalleryCard row={row} index={offset + index} section={selection} />
             : <PendingCard section={section} page={page} />,
         };
       });

@@ -1,8 +1,8 @@
-import { GALLERY_PADDING, GALLERY_PADDING_TOP } from "./gallery-layout";
+import { GALLERY_GAP as gap, GALLERY_PADDING, GALLERY_PADDING_TOP } from "./gallery-layout";
 
-const gap = 8;
 type Dimensions = { imageWidth: number | null; imageHeight: number | null };
 type Cell = { x: number; width: number };
+export type JustifiedCell = Cell & { y: number; height: number; first: number; columns: number };
 type Band = {
   first: number; end: number; top: number; height: number; columns: number;
   // Loaded rows have individual cells. An unloaded run uses one repeated square grid.
@@ -82,14 +82,14 @@ export function justifiedLayout(viewport: number, target: number, total: number,
   finish(true);
   placeholders(total);
 
-  function cell(index: number) {
+  function cell(index: number): JustifiedCell {
     const band = findBand(bands, b => b.first > index);
     const offset = index - band.first;
     const y = band.top + Math.floor(offset / band.columns) * (band.height + gap);
     const box = band.cells?.[offset] ?? {
       x: GALLERY_PADDING + offset % band.columns * (band.height + gap), width: band.height,
     };
-    return { ...box, y, height: band.height, first: band.first + offset - offset % band.columns };
+    return { ...box, y, height: band.height, first: band.first + offset - offset % band.columns, columns: band.columns };
   }
 
   function firstAt(y: number) {

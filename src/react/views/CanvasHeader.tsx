@@ -121,7 +121,36 @@ export function ImageFilterToggle({ filtersOpen, onFilters }: FilterToggleProps)
 export function CanvasSizeControl({ isTable = false }: { isTable?: boolean }) {
   const size = useWorkspace(state => isTable ? state.tableRowHeight : state.galleryCardSize);
   const setSize = useWorkspace(state => state.setSize);
-  return <div className="r-size-control"><Grid2X2 size={11} aria-hidden="true" /><Slider aria-label={isTable ? "行高" : "卡片大小"} value={[size]} min={isTable ? 40 : 120} max={isTable ? 128 : 400} step={1} onValueChange={values => setSize(values[0])} /><Grid2X2 size={15} aria-hidden="true" /></div>;
+  // Keep the thumb responsive while merging intermediate pointer positions.
+  // Keyboard adjustments and the final pointer value are always immediate.
+  const [draft, setDraft] = useState<number | null>(null);
+  const dragging = useRef(false);
+  const pending = useRef<number | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const flush = () => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    if (pending.current !== null) setSize(pending.current);
+    pending.current = null;
+  };
+  useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
+  const finish = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    flush();
+    setDraft(null);
+  };
+  return <div className="r-size-control"><Grid2X2 size={11} aria-hidden="true" />
+    <Slider aria-label={isTable ? "行高" : "卡片大小"} value={[draft ?? size]} min={isTable ? 40 : 120} max={isTable ? 128 : 400} step={1}
+      onPointerDownCapture={event => { dragging.current = !isTable && event.button === 0; }}
+      onValueChange={([value]) => {
+        if (!dragging.current) { setSize(value); return; }
+        setDraft(value);
+        pending.current = value;
+        if (timer.current === undefined) timer.current = window.setTimeout(flush, 48);
+      }}
+      onValueCommit={finish} onLostPointerCapture={finish} onPointerCancel={finish} />
+    <Grid2X2 size={15} aria-hidden="true" /></div>;
 }
 
 export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
