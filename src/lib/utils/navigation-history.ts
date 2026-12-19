@@ -18,8 +18,8 @@ export function createNavigationHistory<Route, Position>(limit = 100) {
     save(position: Position) {
       if (entries[cursor]) entries[cursor] = { ...entries[cursor], position };
     },
-    record(entry: Entry, mergeKey?: string) {
-      if (JSON.stringify(entries[cursor]?.route) === JSON.stringify(entry.route)) return;
+    record(entry: Entry, mergeKey?: string, force = false) {
+      if (!force && JSON.stringify(entries[cursor]?.route) === JSON.stringify(entry.route)) return;
       const merge = mergeKey !== undefined && mergeKey === lastMergeKey && cursor === entries.length - 1;
       entries.splice(cursor + 1);
       // Typing and then erasing the same search gesture returns to its origin.

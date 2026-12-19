@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-interface Notice { id: number; tone: "error" | "success"; text: string }
+interface Notice { id: number; tone: "error" | "success"; text: string; actions?: { label: string; run: () => void }[] }
 export const useNotices = create<{ notices: Notice[] }>(() => ({ notices: [] }));
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 let serial = 0;
@@ -11,8 +11,8 @@ export function dismissNotice(id: number): void {
   useNotices.setState(state => ({ notices: state.notices.filter(notice => notice.id !== id) }));
 }
 
-export function notify(text: string, tone: Notice["tone"] = "success"): void {
-  const notice = { id: ++serial, tone, text };
+export function notify(text: string, tone: Notice["tone"] = "success", actions?: Notice["actions"]): void {
+  const notice = { id: ++serial, tone, text, actions };
   const notices = [...useNotices.getState().notices, notice];
   while (notices.length > 3) dismissNotice(notices.shift()!.id);
   useNotices.setState({ notices });

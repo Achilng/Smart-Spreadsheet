@@ -18,6 +18,12 @@ interface GroupsState {
 export const useGroups = create<GroupsState>(() => ({ list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, version: 0 }));
 limitClosedSections(useGroups);
 
+export function orderedGroups(groups: GroupSummary[], byCount: boolean, search: string) {
+  const term = search.trim().toLocaleLowerCase();
+  const visible = groups.filter(group => group.name.toLocaleLowerCase().includes(term));
+  return byCount ? visible.sort((a, b) => b.memberCount - a.memberCount) : visible;
+}
+
 function browseQuery() {
   return { ...queryForView("group"), dedupe: "none" as const, groupView: false, offset: 0, limit: 1 };
 }

@@ -29,7 +29,7 @@ impl AppRuntime {
         mode: crate::db::DedupeMode,
         album_key: Option<&str>,
         ids: &[i64],
-    ) -> Result<Option<(i64, u64)>, AppRuntimeError> {
+    ) -> Result<Option<(i64, i64)>, AppRuntimeError> {
         self.with_database(|db| db.bookmark_position(query, sort, mode, album_key, ids))
     }
 

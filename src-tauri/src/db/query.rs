@@ -244,7 +244,7 @@ impl Database {
         mode: DedupeMode,
         album_key: Option<&str>,
         ids: &[i64],
-    ) -> Result<Option<(i64, u64)>, DatabaseError> {
+    ) -> Result<Option<(i64, i64)>, DatabaseError> {
         if ids.is_empty() || ids.len() > MAX_PAGE_SIZE as usize {
             return Err(DatabaseError::InvalidPageSize {
                 requested: ids.len() as u32,
@@ -277,7 +277,7 @@ impl Database {
         ))?;
         let positions = statement
             .query_map(params_from_iter(values), |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<HashMap<i64, u64>, _>>()?;
+            .collect::<Result<HashMap<i64, i64>, _>>()?;
         Ok(ids.iter().find_map(|id| positions.get(id).map(|pos| (*id, *pos))))
     }
 

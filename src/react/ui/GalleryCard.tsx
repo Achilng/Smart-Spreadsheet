@@ -46,8 +46,8 @@ function FavoriteButton({ row }: { row: RowRecord }) {
 }
 
 /** One interactive card for both the continuous grid and collapsible sections. */
-export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage = false, section, layoutKey, width }: {
-  row: RowRecord; index: number; pickingImage?: boolean; section?: SectionSelection; layoutKey: string; width: number;
+export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex, index, pickingImage = false, section, layoutKey, width }: {
+  row: RowRecord; albumKey?: string; localIndex?: number; index: number; pickingImage?: boolean; section?: SectionSelection; layoutKey: string; width: number;
 }) {
   const tags = useLibrary(state => state.tags);
   const checked = useSelection(state => !pickingImage && isSelected(row.id, state));
@@ -71,7 +71,7 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
   const fileName = rowFileName(row);
   const imageNumber = `#${row.id}`;
   const fileLabel = fileName ? ` ${fileName}` : "";
-  return <div role="listitem" className="r-card" data-active={active} data-checked={checked} data-selecting={selecting}
+  return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting}
     style={{ "--image-height": width + "px" } as CSSProperties}>
     <RowContextMenu row={row}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}

@@ -36,7 +36,7 @@ pub(crate) async fn bookmark_position(
     album_key: Option<String>,
     ids: Vec<i64>,
     app: tauri::AppHandle,
-) -> Result<Option<(i64, u64)>, String> {
+) -> Result<Option<(i64, i64)>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<AppRuntime>()
             .bookmark_position(&query, sort, mode, album_key.as_deref(), &ids)

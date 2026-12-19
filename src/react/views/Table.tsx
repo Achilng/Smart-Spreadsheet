@@ -45,7 +45,7 @@ export function Table() {
         const row = pages.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
         if (!row) return <div className="r-table-row r-image-placeholder" key={`placeholder-${index}`} style={{ top: index * height, height }} />;
         const show = () => useRows.setState({ activeRow: row });
-        return <RowContextMenu key={row.id} row={row}><div onContextMenu={() => useRows.setState({ activeRow: row })} role="row" tabIndex={0} aria-rowindex={index + 2} aria-selected={isSelected(row.id, selection)} data-active={row.id === activeId} className="r-table-row" style={{ top: index * height, height }}
+        return <RowContextMenu key={row.id} row={row}><div onContextMenu={() => useRows.setState({ activeRow: row })} role="row" data-bookmark-row={row.id} data-bookmark-index={index} tabIndex={0} aria-rowindex={index + 2} aria-selected={isSelected(row.id, selection)} data-active={row.id === activeId} className="r-table-row" style={{ top: index * height, height }}
           onClick={event => { if (dragged.current) { dragged.current = false; return; } if (event.ctrlKey || event.metaKey || (event.shiftKey && selection.anchor !== null)) toggleRow(row.id, index, event.shiftKey); else show(); }}
           onKeyDown={event => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); show(); } }}>
           <div role="cell" className="r-table-check"><Checkbox aria-label={`选择第 ${row.sourceOrdinal} 行`} checked={isSelected(row.id, selection)} onClick={event => { event.stopPropagation(); toggleRow(row.id, index, event.shiftKey); }} /></div>

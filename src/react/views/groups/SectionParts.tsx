@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, MoreHorizontal } from "lucide-react";
+import { registerSectionScroller } from "../../state/bookmark-jump";
 import { GalleryCard } from "../../ui/GalleryCard";
 import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
@@ -113,6 +114,17 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
   }, [sections, columns]);
   const stickyRows = useMemo(() => blocks.flatMap((block, index) => block.kind === "header" ? [index] : []), [blocks]);
   const virtualRef = useSectionAnchor(blocks, columns, rowHeight);
+  useLayoutEffect(() => registerSectionScroller((key, index) => {
+    const virtual = virtualRef.current;
+    if (!virtual?.scrollElement || !columns) return false;
+    const block = blocks.findIndex(b => b.section.key === key && (index === undefined
+      ? b.kind === "header" : b.kind === "images" && b.start === index - index % columns));
+    if (block < 0) return false;
+    const offset = virtual.measurementsCache[block]?.start;
+    if (offset === undefined) return false;
+    virtual.scrollToOffset(Math.max(0, offset - (index === undefined ? 0 : 56)));
+    return true;
+  }), [blocks, columns, virtualRef]);
   return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片">
     <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} itemKey={index => {
       const block = blocks[index]; return `${block.section.key}:${block.kind}:${block.start}`;
@@ -139,7 +151,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
           key: section.key + ":" + (row?.id ?? "pending-" + index),
           style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
           content: row
-            ? <GalleryCard row={row} index={offset + index} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />
+            ? <GalleryCard row={row} albumKey={section.key} localIndex={index} index={offset + index} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />
             : <PendingCard section={section} page={page} />,
         };
       });

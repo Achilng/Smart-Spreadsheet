@@ -68,6 +68,9 @@ export function toggleCluster(key: string): void {
   useDuplicates.setState({ expanded }); if (expanded.includes(key)) void loadClusterMembers(key);
 }
 export function clusterLabel(cluster: DedupeCluster, mode = useDuplicates.getState().mode): string { return cluster.alias || (mode === "vibes" ? `VIBE 组合 ${cluster.key.slice(0, 8)}` : cluster.key); }
+export function orderedClusters(clusters: DedupeCluster[], byCount: boolean, mode: DuplicateMode) {
+  return [...clusters].sort((a, b) => byCount ? b.memberCount - a.memberCount : clusterLabel(a, mode).localeCompare(clusterLabel(b, mode)));
+}
 export async function renameCluster(cluster: DedupeCluster, alias: string): Promise<void> {
   const mode = useDuplicates.getState().mode;
   await setDedupeAlias(mode, cluster.key, alias.trim());

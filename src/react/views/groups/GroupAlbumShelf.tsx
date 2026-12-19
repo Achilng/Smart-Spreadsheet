@@ -7,7 +7,7 @@ import { RowAlbumCard } from "../../ui/RowAlbumCard";
 import type { MenuItem } from "../../ui/controls";
 
 export const GroupAlbumShelf = memo(function GroupAlbumShelf({ groups, ungroupedCount, version, onOpen, menuFor }: { groups: GroupSummary[]; ungroupedCount: number; version: number; onOpen: (key: string) => void; menuFor: (group: GroupSummary) => MenuItem[] }) {
-  return <AlbumShelf label="分组相册" count={groups.length + Number(ungroupedCount > 0)} itemKey={index => String(groups[index]?.id ?? "ungrouped")}
+  return <AlbumShelf albumKey={index => String(groups[index]?.id ?? "ungrouped")} label="分组相册" count={groups.length + Number(ungroupedCount > 0)} itemKey={index => String(groups[index]?.id ?? "ungrouped")}
     render={index => <GroupAlbum group={groups[index]} count={groups[index]?.memberCount ?? ungroupedCount} version={version} onOpen={onOpen} menuFor={menuFor} />} />;
 });
 const GroupAlbum = memo(function GroupAlbum({ group, count, version, onOpen, menuFor }: { group?: GroupSummary; count: number; version: number; onOpen: (key: string) => void; menuFor?: (group: GroupSummary) => MenuItem[] }) {
