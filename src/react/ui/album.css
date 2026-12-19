@@ -45,9 +45,16 @@
 .r-album-sheet-0 { z-index: 3; transform: translateX(-50%); }
 .r-album-sheet-1 { z-index: 1; transform: translateX(-70%) rotate(-10deg) scale(.93); }
 .r-album-sheet-2 { z-index: 2; transform: translateX(-30%) rotate(10deg) scale(.93); }
-.r-album-trigger:is(:hover, :focus-visible) .r-album-sheet-0 { transform: translateX(-50%) translateY(-12px) rotateX(var(--album-rx)) rotateY(var(--album-ry)); box-shadow: var(--elev-3); }
-.r-album-trigger:is(:hover, :focus-visible) .r-album-sheet-1 { transform: translateX(-84%) translateY(-3px) rotate(-17deg) scale(.97); box-shadow: var(--elev-3); }
-.r-album-trigger:is(:hover, :focus-visible) .r-album-sheet-2 { transform: translateX(-16%) translateY(-3px) rotate(17deg) scale(.97); box-shadow: var(--elev-3); }
+.r-album-trigger:is(:hover, :focus-visible),
+.r-group-album .r-album-stack:is(:hover, :has(:focus-visible)) {
+  & .r-album-sheet { box-shadow: var(--elev-3); }
+  & .r-album-sheet-0 { transform: translateX(-50%) translateY(-12px) rotateX(var(--album-rx)) rotateY(var(--album-ry)); }
+  & .r-album-sheet-1 { transform: translateX(-84%) translateY(-3px) rotate(-17deg) scale(.97); }
+  & .r-album-sheet-2 { transform: translateX(-16%) translateY(-3px) rotate(17deg) scale(.97); }
+  @media (prefers-reduced-motion: reduce) {
+    & .r-album-sheet-0 { transform: translateX(-50%) translateY(-8px); }
+  }
+}
 .r-album-sheet .r-image, .r-album-sheet .rm-image { width: 100%; height: 100%; overflow: hidden; border-radius: 10px; }
 .r-album-sheet img { width: 100%; height: 100%; object-fit: cover !important; }
 .r-album-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--text-3); font-size: var(--font-sm); }
@@ -68,10 +75,24 @@
 .r-album-trigger:hover { background: var(--surface-2); }
 .r-album-trigger[aria-pressed="true"] { background: var(--accent-soft); }
 .r-album-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Make the entire shelf tile clickable while keeping the front cover action
+ * and the open button separate, in the same moving stack. */
+.r-group-album .r-album-stack { padding-bottom: 0; }
+.r-group-album .r-album-stack::before { margin-bottom: 16px; pointer-events: none; }
+.r-group-album .r-album-trigger { background: transparent; outline: none; }
+.r-group-album .r-album-trigger::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  transition: background var(--dur-base) var(--ease-out);
+}
+.r-group-album .r-album-stack:hover .r-album-trigger::before { background: var(--surface-2); }
+.r-group-album .r-album-trigger:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 2px; }
 .r-album-title { display: block; margin: 8px 12px 2px; overflow: hidden; font-size: var(--font-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .r-album-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 0 8px 12px; color: var(--text-3); font-size: var(--font-xs); font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {
   .r-album-sheet { transition: none; }
-  .r-album-trigger:is(:hover, :focus-visible) .r-album-sheet-0 { transform: translateX(-50%) translateY(-8px); }
 }

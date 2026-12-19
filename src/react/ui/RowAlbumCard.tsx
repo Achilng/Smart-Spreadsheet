@@ -88,11 +88,17 @@ export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, 
     return () => { waiting.delete(request); };
   }, [visible, count, albumKey, loadCovers, attempt, previewKey, preview.key, page]);
   return <div ref={ref} role="listitem" className="r-group-album" data-album-key={albumKey}>
-    <RightClickMenu items={[...bookmark.actions, ...(menu ?? [])]}><button className="r-album-trigger" type="button" aria-label={actionLabel} onClick={onOpen}>
-      <AlbumStack images={visible ? (page?.covers ?? []).slice(0, level === "critical" ? 1 : 3).map(([id, hasImage]) => <Thumbnail key={id} rowId={id} hasImage={hasImage} alt={label} />) : []} empty={error ? "封面加载失败" : count === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"} />
-      <span className="r-album-title" title={label}>{label}</span><span className="r-album-meta">{count.toLocaleString()} 张图片</span>
-    </button></RightClickMenu>
-    <AlbumBookmark bookmark={bookmark} />
+    <AlbumStack frontAction={<AlbumBookmark bookmark={bookmark} />}
+      images={visible ? (page?.covers ?? []).slice(0, level === "critical" ? 1 : 3).map(([id, hasImage]) =>
+        <Thumbnail key={id} rowId={id} hasImage={hasImage} alt={label} />) : []}
+      empty={error ? "封面加载失败" : count === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"}>
+      <RightClickMenu items={[...bookmark.actions, ...(menu ?? [])]}>
+        <button className="r-album-trigger" type="button" aria-label={actionLabel} onClick={onOpen}>
+          <span className="r-album-title" title={label}>{label}</span>
+          <span className="r-album-meta">{count.toLocaleString()} 张图片</span>
+        </button>
+      </RightClickMenu>
+    </AlbumStack>
     {error && <div className="r-group-cover-error"><span role="alert">{error}</span><Button size="sm" onClick={() => setAttempt(value => value + 1)}>重试封面</Button></div>}
   </div>;
 }

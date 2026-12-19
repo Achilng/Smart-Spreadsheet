@@ -4,7 +4,9 @@ import "./album.css";
 import { usePressure } from "../../lib/images/memory-pressure";
 
 /** Transform only: opening an album never moves neighboring cards. Front image first. */
-export function AlbumStack({ images, empty = "暂无图片" }: { images: ReactNode[]; empty?: string }) {
+export function AlbumStack({ images, empty = "暂无图片", frontAction, children }: {
+  images: ReactNode[]; empty?: string; frontAction?: ReactNode; children?: ReactNode;
+}) {
   const root = useRef<HTMLSpanElement>(null), frame = useRef(0);
   function reset() {
     cancelAnimationFrame(frame.current);
@@ -28,6 +30,11 @@ export function AlbumStack({ images, empty = "暂无图片" }: { images: ReactNo
     });
   }
   return <span className="r-album-stack" ref={root} onPointerMove={move} onPointerLeave={reset} onPointerCancel={reset}>
-    {images.length ? images.slice(0, 3).map((image, index) => <span key={index} className={`r-album-sheet r-album-sheet-${index}`}>{image}</span>) : <span className="r-album-sheet r-album-sheet-0 r-album-empty"><Images size={28} /><span>{empty}</span></span>}
+    {children}
+    <span className={images.length ? "r-album-sheet r-album-sheet-0" : "r-album-sheet r-album-sheet-0 r-album-empty"}>
+      {images.length ? images[0] : <><Images size={28} /><span>{empty}</span></>}
+      {frontAction}
+    </span>
+    {images.slice(1, 3).map((image, index) => <span key={index} className={`r-album-sheet r-album-sheet-${index + 1}`}>{image}</span>)}
   </span>;
 }

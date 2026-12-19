@@ -91,7 +91,6 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
     <RowContextMenu row={row} index={localIndex ?? index} albumKey={albumKey}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
       <FavoriteButton row={row} />
-      <RowBookmark rowId={row.id} albumKey={albumKey} />
       <button type="button" className="r-thumb" aria-label={`查看图片 #${row.id} 详情`} aria-pressed={active} onMouseDown={event => { dragged.current = false; if (hasImage) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; }); }} onClick={event => {
         if (dragged.current) { dragged.current = false; return; }
         if (!pickingImage && (event.ctrlKey || event.metaKey || (event.shiftKey && hasAnchor()))) toggle(event.shiftKey);
@@ -99,7 +98,7 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
       }}>
         <Thumbnail enhanced hasImage={hasImage} rowId={row.id} alt={`图片 #${row.id} 缩略图`} />
         <span className="r-card-meta">
-          <span className="r-card-number">#{row.id}</span>
+          <span className="r-card-number"><RowBookmark rowId={row.id} albumKey={albumKey} />#{row.id}</span>
           {tagCount > 0 && <span className="r-card-tags">
             {row.originalMissing && <OriginalMissingBadge />}
             {row.artistRepresentative && <span className="r-representative-label">代表图</span>}

@@ -358,6 +358,7 @@
 .r-notice > svg { flex: none; margin-top: 3px; color: var(--success); }
 .r-notice.error > svg { color: var(--danger); }
 .r-notice > span { min-width: 0; overflow-wrap: anywhere; }
+.r-notice .r-text-action { flex: none; line-height: 18px; }
 .r-notice .btn-icon { width: 24px; height: 24px; min-height: 24px; color: var(--text-3); }
 
 .r-update-reminder {
