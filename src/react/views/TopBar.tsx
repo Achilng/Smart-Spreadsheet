@@ -13,8 +13,6 @@ import { setMaterialSearch, useMaterials } from "../state/materials";
 import { listenLlmProgress, useLlmProgress } from "../state/llm";
 
 export function TopBar() {
-  const preview = import.meta.env.DEV && import.meta.env.MODE === "photography" ? "极简摄影"
-    : import.meta.env.DEV && location.port === "1437" ? "磨砂玻璃" : null;
   const llm = useLlmProgress(s => s.progress);
   useEffect(() => {
     let disposed = false; let stop: (() => void) | undefined;
@@ -48,7 +46,7 @@ export function TopBar() {
   };
   return <header className="r-topbar" data-tauri-drag-region>
     <div className="r-topbar-start" data-tauri-drag-region>
-      <div className="r-brand" data-tauri-drag-region><span data-tauri-drag-region>{preview ?? "智能表格"}</span><small data-tauri-drag-region>{formatCount(total)} 张图片</small></div>
+      <div className="r-brand" data-tauri-drag-region><span data-tauri-drag-region>智能表格</span><small data-tauri-drag-region>{formatCount(total)} 张图片</small></div>
       <div className="r-history" role="group" aria-label="浏览历史">
         <Hint text={navigation.back ? `后退到 ${navigation.back}` : "没有可后退的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.back || navigation.restoring} aria-label="后退" onClick={() => void navigateHistory(-1)}><ArrowLeft size={16} /></Button></Hint>
         <Hint text={navigation.forward ? `前进到 ${navigation.forward}` : "没有可前进的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.forward || navigation.restoring} aria-label="前进" onClick={() => void navigateHistory(1)}><ArrowRight size={16} /></Button></Hint>

@@ -39,7 +39,7 @@ function FavoriteButton({ row }: { row: RowRecord }) {
     }
   };
   return <button type="button" className="r-card-favorite" aria-label={`${row.favorite ? "取消收藏" : "收藏"}图片 #${row.id}`} title={row.favorite ? "取消收藏" : "收藏"} aria-pressed={row.favorite} disabled={saving} onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void toggleFavorite(); }}>
-    <Star size={15} strokeWidth={1.65} fill={row.favorite ? "currentColor" : "none"} aria-hidden="true" />
+    <Star size={20} strokeWidth={1.8} fill={row.favorite ? "currentColor" : "none"} aria-hidden="true" />
   </button>;
 }
 
@@ -65,7 +65,6 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
     ? useSelection.getState().orderedAnchor?.scope === section.scope
     : useSelection.getState().anchor !== null;
   const dragged = useRef(false);
-  const tagCount = row.tags.length + Number(!!row.originalMissing) + Number(!!row.artistRepresentative) + Number(!!vibeCount);
   const badge = modelVersionBadge(row.generationModel);
   return <div role="listitem" className="r-card" data-active={active} data-checked={checked} data-selecting={selecting}
     style={{ "--image-height": height + "px" } as CSSProperties}>
@@ -79,19 +78,19 @@ export const GalleryCard = memo(function GalleryCard({ row, index, pickingImage 
       }}>
         <Thumbnail enhanced hasImage={hasImage} rowId={row.id} alt={`图片 #${row.id} 缩略图`} />
         <span className="r-card-meta">
-          <span className="r-card-number"><span>#</span>{row.id}</span>
-          {tagCount > 0 && <span className="r-card-tags">
-            {row.originalMissing && <OriginalMissingBadge />}
-            {row.artistRepresentative && <span>代表图</span>}
-            {!!vibeCount && <span>VIBE ×{vibeCount}</span>}
-            {row.tags.slice(0, 2).map(tag => (
-              <span className="r-card-tag" key={tag} style={{ "--tag-tone": tagColorFor(tag, tags).background } as CSSProperties}>{tag}</span>
-            ))}
-            {row.tags.length > 2 && <span>+{row.tags.length - 2}</span>}
-            {tagCount > 1 && <span className="r-card-more">+{tagCount - 1}</span>}
-          </span>}
-          {badge && <span className="r-card-model" data-version={badge.className}>{badge.label}</span>}
+          <span className="r-card-number">#{row.id}</span>
+          {badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}
         </span>
+        {(row.originalMissing || row.artistRepresentative || !!vibeCount || row.tags.length > 0) && <span className="r-card-tags">
+          {row.originalMissing && <OriginalMissingBadge />}
+          {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
+          {!!vibeCount && <span className="vibe-badge">VIBE ×{vibeCount}</span>}
+          {row.tags.slice(0, 2).map(tag => {
+            const tone = tagColorFor(tag, tags);
+            return <span key={tag} style={{ background: tone.background, color: tone.text }}>{tag}</span>;
+          })}
+          {row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}
+        </span>}
       </button>
     </div></RowContextMenu>
   </div>;

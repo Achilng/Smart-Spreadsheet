@@ -1,16 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import "./styles/gallery-card.css";
 
 // Initialize IPC before importing window-aware modules. No mock reaches a production build.
 async function start(): Promise<void> {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("mock")) {
     const { installIpcMock } = await import("../lib/dev/ipc-mock");
     installIpcMock();
-  }
-  if (import.meta.env.DEV && import.meta.env.MODE === "photography") {
-    await import("./styles/gallery-photography.css");
   }
   const windowType = new URLSearchParams(location.search).get("window");
   document.documentElement.dataset.window = windowType || "main";
