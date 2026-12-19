@@ -13,15 +13,10 @@ import { markArtistRepresentative } from "../state/artist-representatives";
 import { openComboExport } from "../state/combo-export-request";
 import { GlidePill } from "./controls";
 
+type MenuTarget = { selection: RowSelection; count: number };
+
 export function RowContextMenu({ row, children, albumKey, index }: { row: RowRecord; children: ReactElement; albumKey?: string; index: number }) {
-  const bookmark = useBookmarkActions({ rowId: row.id, key: albumKey, index });
-  const busy = useTasks(state => state.busy);
-  const [target, setTarget] = useState<{ selection: RowSelection; count: number }>({ selection: { kind: "explicit", rowIds: [row.id] }, count: 1 });
-  const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
-  const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={() => {
-    if (selectedCount(useSelection.getState()) > 0 && !isSelected(row.id)) setExplicitSelection([row.id]);
-    onSelect();
-  }}>{label}</ContextMenu.Item>;
+  const [target, setTarget] = useState<MenuTarget | null>(null);
   return <ContextMenu.Root onOpenChange={open => {
     if (!open) return;
     const count = selectedCount(useSelection.getState());
@@ -32,7 +27,21 @@ export function RowContextMenu({ row, children, albumKey, index }: { row: RowRec
     const selection = selectionDto();
     if (count === 2 && selection.kind === "explicit") selection.rowIds = [...useSelection.getState().ids];
     setTarget({ selection, count });
-  }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger><ContextMenu.Portal>
+  }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+    {target && <RowMenuContent row={row} target={target} albumKey={albumKey} index={index} />}
+  </ContextMenu.Root>;
+}
+
+// Virtualized cards can mount in large batches. Build actions only on first use.
+function RowMenuContent({ row, target, albumKey, index }: { row: RowRecord; target: MenuTarget; albumKey?: string; index: number }) {
+  const bookmark = useBookmarkActions({ rowId: row.id, key: albumKey, index });
+  const busy = useTasks(state => state.busy);
+  const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
+  const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={() => {
+    if (selectedCount(useSelection.getState()) > 0 && !isSelected(row.id)) setExplicitSelection([row.id]);
+    onSelect();
+  }}>{label}</ContextMenu.Item>;
+  return <ContextMenu.Portal>
     <ContextMenu.Content className="r-menu" collisionPadding={8}>
       {bookmark.actions.map(item => <ContextMenu.Item className="r-menu-item" key={item.label} disabled={busy} onSelect={item.action}>{item.label}</ContextMenu.Item>)}
       <ContextMenu.Separator className="r-menu-separator" />
@@ -65,5 +74,5 @@ export function RowContextMenu({ row, children, albumKey, index }: { row: RowRec
       {action(target.count > 1 ? `删除已选 ${formatCount(target.count)} 行` : "删除", () => void requestDelete(target.selection, target.count), busy, true)}
       <GlidePill />
     </ContextMenu.Content>
-  </ContextMenu.Portal></ContextMenu.Root>;
+  </ContextMenu.Portal>;
 }

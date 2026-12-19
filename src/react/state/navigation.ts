@@ -72,7 +72,7 @@ export async function navigateBookmark(target: BrowseRoute, layout: "shelf" | "l
   next.activeId = null;
   next.scroll.positions = [];
   next.scroll.ranges = index !== undefined && (target.view === "gallery" || target.view === "table")
-    ? [[target.view, { first: index, last: index }]] : [];
+    ? [[target.view, { first: index, last: index, anchor: { index, offset: -16 } }]] : [];
   next.scroll.unfilteredPositions = null;
   next.scroll.unfilteredRanges = null;
   next.scroll.filtered = hasActiveFilters(target.query);

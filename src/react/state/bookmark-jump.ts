@@ -1,5 +1,4 @@
 import { listGroups, bookmarkPosition, filteredGroupCounts, listDedupeClusters } from "../../lib/api";
-import { galleryCellPosition, galleryLayout } from "../../lib/images/gallery-layout";
 import { errorText } from "../../lib/utils/format";
 import { type Bookmark, bookmarkQuery, type Point, useBookmarks } from "./bookmarks";
 import { useDuplicates, loadClusterMembers } from "./duplicates";
@@ -8,6 +7,14 @@ import { PAGE_SIZE, useLibrary, useRows } from "./library";
 import { navigateBookmark, useNavigation } from "./navigation";
 import { notify } from "./notices";
 import { useWorkspace } from "./workspace";
+
+// The mounted gallery owns its aspect ratios, measured width and page cache.
+type GalleryScroller = (index: number) => boolean;
+let scrollGallery: GalleryScroller | undefined;
+export function registerGalleryScroller(scroll: GalleryScroller) {
+  scrollGallery = scroll;
+  return () => { if (scrollGallery === scroll) scrollGallery = undefined; };
+}
 
 type Scroller = (key: string, index?: number) => boolean;
 let scrollSection: Scroller | undefined;
@@ -46,17 +53,15 @@ function scrollToPoint(point: Point) {
   const main = document.querySelector(".r-main-area");
   const grid = main?.querySelector<HTMLElement>(".r-gallery, .r-table");
   if (grid && point.index !== undefined && grid.clientWidth > 0) {
-    const { galleryCardSize, tableRowHeight } = useWorkspace.getState();
-    const y = grid.matches(".r-table") ? point.index * tableRowHeight
-      : galleryCellPosition(point.index, galleryLayout(grid.clientWidth, galleryCardSize, point.index + 1)).y;
-    grid.scrollTop = Math.max(0, y - 16);
+    if (grid.matches(".r-gallery")) return scrollGallery?.(point.index);
+    grid.scrollTop = Math.max(0, point.index * useWorkspace.getState().tableRowHeight - 16);
     return true;
   }
   return point.key !== undefined && scrollSection?.(point.key, point.index);
 }
 
 function highlight(point: Point) {
-  const nodes = document.querySelectorAll<HTMLElement>(".r-main-area [data-album-key], .r-main-area [data-bookmark-row]");
+  const nodes = document.querySelectorAll<HTMLElement>(".r-main-area :is(.r-section-list,.r-table,.r-gallery) :is([data-album-key],[data-bookmark-row])");
   for (const node of nodes) {
     if (point.rowId !== undefined ? node.dataset.bookmarkRow !== String(point.rowId) : node.dataset.albumKey !== point.key) continue;
     const viewport = node.closest(".r-section-list,.r-table,.r-gallery");

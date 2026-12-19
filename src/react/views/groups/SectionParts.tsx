@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
@@ -8,7 +8,7 @@ import { registerSectionScroller } from "../../state/bookmark-jump";
 import { AlbumBookmark } from "../../ui/BookmarkActions";
 import { useBookmarkActions } from "../../ui/use-bookmark-actions";
 import { GalleryCard } from "../../ui/GalleryCard";
-import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
+import { GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
 import { PAGE_SIZE, setQuery, useRows } from "../../state/library";
 import { useWorkspace } from "../../state/workspace";
@@ -105,7 +105,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
   const { selection, offsets } = useMemo(() => sectionOrder(scope, sections), [scope, sections]);
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const { ref, columns, cardWidth } = useGridColumns(cardSize, GALLERY_GAP);
-  const rowHeight = cardWidth + GALLERY_FOOTER_HEIGHT + GALLERY_GAP;
+  const rowHeight = cardWidth + GALLERY_GAP;
   const blocks = useMemo(() => {
     const result: BrowseBlock[] = [];
     for (const section of sections) {
@@ -129,7 +129,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
     virtual.scrollToOffset(Math.max(0, offset - (index === undefined ? 0 : 56)));
     return true;
   }), [blocks, columns, virtualRef]);
-  return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片">
+  return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片" style={{ "--image-height": cardWidth + "px" } as CSSProperties}>
     <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} itemKey={index => {
       const block = blocks[index]; return `${block.section.key}:${block.kind}:${block.start}`;
     }} estimateSize={index => {
@@ -155,7 +155,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
           key: section.key + ":" + (row?.id ?? "pending-" + index),
           style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
           content: row
-            ? <GalleryCard row={row} albumKey={section.key} localIndex={index} index={offset + index} section={selection} width={cardWidth} layoutKey={[columns, start, column].join(":")} />
+            ? <GalleryCard row={row} albumKey={section.key} localIndex={index} index={offset + index} section={selection} />
             : <PendingCard section={section} page={page} />,
         };
       });

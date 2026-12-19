@@ -5,7 +5,8 @@
  * 仅视图切换（如 画廊 ↔ 分组）不清空。
  */
 const scrollPositions = new Map<string, number>();
-interface VisibleRange { first: number; last: number }
+export interface GalleryAnchor { index: number; offset: number }
+interface VisibleRange { first: number; last: number; anchor?: GalleryAnchor }
 const visibleRanges = new Map<string, VisibleRange>();
 let unfilteredRanges: Map<string, VisibleRange> | null = null;
 let scrollPositionsVersion = 0;
@@ -51,8 +52,12 @@ export function savedScrollPosition(key: string): number {
 }
 
 /** 仅记录可见区的首尾序号，恢复时直接加载对应页，不保留额外行数据。 */
-export function rememberVisibleRange(key: string, first: number, last: number): void {
-  visibleRanges.set(key, { first, last });
+export function rememberVisibleRange(key: string, first: number, last: number, anchor?: GalleryAnchor): void {
+  visibleRanges.set(key, anchor ? { first, last, anchor } : { first, last });
+}
+
+export function savedGalleryAnchor(key: string) {
+  return visibleRanges.get(key)?.anchor;
 }
 
 export function filterReturnRange(key: string): VisibleRange | undefined {
