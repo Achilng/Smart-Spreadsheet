@@ -1,4 +1,4 @@
-import { useBookmarkActions } from "./BookmarkActions";
+import { useBookmarkActions } from "./use-bookmark-actions";
 import { useState, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
 import { selectedRowIds, type RowRecord, type RowSelection } from "../../lib/api";

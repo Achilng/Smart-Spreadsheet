@@ -1,4 +1,4 @@
-import { bookmarkPosition, filteredGroupCounts, listDedupeClusters } from "../../lib/api";
+import { listGroups, bookmarkPosition, filteredGroupCounts, listDedupeClusters } from "../../lib/api";
 import { galleryCellPosition, galleryLayout } from "../../lib/images/gallery-layout";
 import { errorText } from "../../lib/utils/format";
 import { type Bookmark, bookmarkQuery, type Point, useBookmarks } from "./bookmarks";
@@ -14,6 +14,11 @@ let scrollSection: Scroller | undefined;
 export function registerSectionScroller(scroll: Scroller) {
   scrollSection = scroll;
   return () => { if (scrollSection === scroll) scrollSection = undefined; };
+}
+
+async function matchingSearch(key: string, search: string) {
+  const name = key === "ungrouped" ? "未分组" : (await listGroups()).find(g => String(g.id) === key)?.name;
+  return name?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) ? search : "";
 }
 
 async function resolve(mark: Bookmark) {
@@ -82,12 +87,16 @@ export async function jumpBookmark(mark: Bookmark) {
     const { key, rowId, index } = point;
     const expanded = key !== undefined && (rowId !== undefined || (mark.layout === "list" && mark.expanded && key === mark.keys[0])) ? [key] : [];
     const route = { ...mark.route };
+    // A group may have been renamed so that it no longer matches the shelf search.
+    const search = route.view === "group" && mark.search && key !== undefined
+      ? await matchingSearch(key, mark.search) : mark.search;
+    if (!valid() || abort.signal.aborted) return;
     if (route.view !== "duplicates") {
       route.duplicateMode = useDuplicates.getState().mode;
       route.duplicateSort = useDuplicates.getState().sortByCount;
     }
     if (route.view !== "group") route.groupSort = useGroups.getState().sortByCount;
-    if (!await navigateBookmark(route, mark.layout, mark.search, expanded, index)) return;
+    if (!await navigateBookmark(route, mark.layout, search, expanded, index)) return;
     if (key !== undefined && index !== undefined && index >= PAGE_SIZE) {
       const load = route.view === "duplicates" ? loadClusterMembers : loadGroupMembers;
       await load(key, Math.floor(index / PAGE_SIZE));

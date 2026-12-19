@@ -65,9 +65,10 @@ export function Bookmarks() {
     <Popover.Trigger asChild><Button size="icon" variant="ghost" className="r-bookmark-trigger" aria-label="书签"
       title={current ? "书签 · " + current.name : "书签"} disabled={jumping || restoring}>
       <Ribbon size={17} fill={current ? "currentColor" : "none"} />
+      {current && <span>{current.name}</span>}
     </Button></Popover.Trigger>
     <Popover.Portal><Popover.Content className="r-bookmarks" sideOffset={8} align="start" alignOffset={-12}
-      collisionPadding={12} aria-label="浏览书签" onCloseAutoFocus={e => e.preventDefault()}>
+      collisionPadding={12} aria-label="浏览书签" onCloseAutoFocus={e => { if (useBookmarks.getState().jumping) e.preventDefault(); }}>
       <header><strong>书签</strong><small>{items.length}</small>
         <Popover.Close asChild><Button variant="ghost" size="icon" aria-label="关闭书签"><X size={15} /></Button></Popover.Close>
       </header>

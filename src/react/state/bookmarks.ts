@@ -11,6 +11,7 @@ export type Point = { key?: string; rowId?: number; index?: number };
 export interface Bookmark {
   id: string;
   name: string;
+  customName?: boolean;
   time: number;
   route: BrowseRoute;
   layout: "shelf" | "list";
@@ -57,11 +58,12 @@ function commit(items: Bookmark[], active?: string) {
 
 export function renameBookmark(id: string, name: string) {
   const { items, active } = useBookmarks.getState();
-  if (name.trim()) commit(items.map(item => item.id === id ? { ...item, name: name.trim() } : item), active);
+  if (name.trim()) commit(items.map(item => item.id === id ? { ...item, name: name.trim(), customName: true } : item), active);
 }
 
 function change(old: Bookmark | undefined, next: Bookmark | undefined) {
   const { items, active } = useBookmarks.getState();
+  if (old && !items.includes(old)) return notify("书签已变化，请重新选择");
   const id = (next ?? old)!.id;
   const remaining = items.filter(m => m.id !== id);
   const newActive = next?.id ?? (active === id ? undefined : active);
@@ -154,7 +156,15 @@ export function saveBookmark(point = currentPoint(), old?: Bookmark) {
   const route = { view, query: structuredClone(rows.query), groupSort: groups.sortByCount,
     duplicateMode: duplicates.mode, duplicateSort: duplicates.sortByCount };
   const title = point.rowId ? (grouped ? order[at].label.slice(0, 24) + " · " : "") + "#" + point.rowId : order[at].label;
-  change(old, { id: old?.id ?? crypto.randomUUID(), name: old?.name ?? title.slice(0, 60), time: Date.now(),
+  const same = useBookmarks.getState().items.find(item => item.route.view === view && item.keys[0] === keys[0] && item.ids[0] === ids[0]
+    && (!grouped || item.layout === state.layout) && (view !== "duplicates" || item.route.duplicateMode === duplicates.mode)
+    && JSON.stringify(item.route.query) === JSON.stringify(route.query));
+  if (!old && same) {
+    useBookmarks.setState({ active: same.id });
+    return notify("这里已有书签「" + same.name + "」");
+  }
+  change(old, { id: old?.id ?? crypto.randomUUID(), customName: old?.customName,
+    name: old?.customName ? old.name : title.slice(0, 60), time: Date.now(),
     route, keys, ids, layout: state.layout, search: view === "group" ? groups.search : "",
     expanded: grouped && state.expanded.includes(key!) });
 }

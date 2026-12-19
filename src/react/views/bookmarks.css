@@ -1,6 +1,12 @@
 .r-bookmark-tools button, .r-album-bookmark button, .r-bookmark-link, .r-notice-action {
   appearance: none; border: 0; background: transparent; padding: 0; font: inherit; color: inherit; cursor: pointer;
 }
+.r-bookmark-trigger span { display: none; }
+@media (min-width: 1360px) {
+  .r-history .r-bookmark-trigger:has(span) { width: auto; max-width: 144px; padding: 0 7px; gap: 5px; }
+  .r-bookmark-trigger span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-xs); }
+  .r-bookmark-trigger svg { flex: none; }
+}
 .r-bookmark-trigger[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
 .r-bookmarks {
   display: flex;
