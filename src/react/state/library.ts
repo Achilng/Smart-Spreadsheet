@@ -69,17 +69,27 @@ const enqueue = createRequestQueue();
 
 const viewQueries = new Map<ViewMode, Filters>();
 const viewPositions = new Map<ViewMode, ScrollSnapshot>();
-function freshQuery(): Filters {
-  return { ...structuredClone(defaultFilters), sort: readSort() };
+// Image views share their order, while each keeps its own search and filters.
+function imageView(view: ViewMode) {
+  return view === "gallery" || view === "group" || view === "duplicates";
+}
+let imageSort = useRows.getState().query.sort;
+useRows.subscribe((next, previous) => {
+  if (next.query !== previous.query && imageView(useWorkspace.getState().viewMode)) imageSort = next.query.sort;
+});
+function savedQuery(view: ViewMode): Filters {
+  const saved = viewQueries.get(view);
+  if (imageView(view)) return { ...(saved ?? structuredClone(defaultFilters)), sort: imageSort };
+  return saved ?? { ...structuredClone(defaultFilters), sort: readSort() };
 }
 export function queryForView(view: ViewMode): Filters {
-  return view === useWorkspace.getState().viewMode ? useRows.getState().query : viewQueries.get(view) ?? freshQuery();
+  return view === useWorkspace.getState().viewMode ? useRows.getState().query : savedQuery(view);
 }
 export function switchViewQuery(previous: ViewMode, next: ViewMode, restoring: boolean): void {
   viewQueries.set(previous, useRows.getState().query);
   viewPositions.set(previous, browsingScrollSnapshot());
   if (restoring) return; // History installs its own query and position.
-  const query = viewQueries.get(next) ?? freshQuery();
+  const query = savedQuery(next);
   const scroll = viewPositions.get(next);
   if (scroll) applyScrollSnapshot(scroll);
   else clearScrollPositions();
@@ -149,7 +159,7 @@ export function setQuery(patch: Partial<Filters>, searchSession?: number): void 
   const tagModeOnly = before.tagMode !== next.tagMode && JSON.stringify({ ...before, tagMode: next.tagMode }) === JSON.stringify(next);
   const dedupeOnly = before.dedupe !== next.dedupe && JSON.stringify({ ...before, dedupe: next.dedupe }) === JSON.stringify(next);
   useRows.setState({ query: next });
-  if (patch.sort) {
+  if (patch.sort && imageView(useWorkspace.getState().viewMode)) {
     try { localStorage.setItem("smart-spreadsheet.image-sort", patch.sort); } catch (error) { notify(`无法记住图片顺序：${errorText(error)}`, "error"); }
   }
   // Refresh display reductions in place. Resetting to the first page remounts

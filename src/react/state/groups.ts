@@ -5,28 +5,29 @@ import { beginHistoryGroup, captureSelectionStates, commitHistoryGroup, recordHi
 import { queryForView, useLibrary, useRows } from "./library";
 import { afterLibraryMutation } from "./library-changes";
 import { useWorkspace } from "./workspace";
-import { albumCovers, type SortMode } from "../../lib/api";
+import { albumCovers } from "../../lib/api";
 
 import { createSectionPager, limitClosedSections, type SectionMembers } from "./section-members";
 export type { SectionMembers } from "./section-members";
 interface GroupsState {
   visibleGroups: GroupSummary[];
   ungroupedCount: number;
-  memberSort: SortMode;
   list: GroupSummary[]; loading: boolean; error: string | null; sortByCount: boolean; layout: "shelf" | "list"; search: string;
   expanded: string[]; members: Record<string, SectionMembers>; renderLimits: Record<string, number>; version: number;
 }
-export const useGroups = create<GroupsState>(() => ({ memberSort: "timeAsc", list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, renderLimits: {}, version: 0 }));
+export const useGroups = create<GroupsState>(() => ({ list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, renderLimits: {}, version: 0 }));
 limitClosedSections(useGroups);
 
 function browseQuery() {
   return { ...queryForView("group"), dedupe: "none" as const, groupView: false, offset: 0, limit: 1 };
 }
 export function browseGroupMembers(key: string, offset: number, limit: number) {
-  return getGroupMembers(key === "ungrouped" ? null : Number(key), offset, limit, useGroups.getState().memberSort, browseQuery());
+  const query = browseQuery();
+  return getGroupMembers(key === "ungrouped" ? null : Number(key), offset, limit, query.sort, query);
 }
 export function loadGroupCovers(keys: string[]) {
-  return albumCovers(browseQuery(), "none", keys, useGroups.getState().memberSort);
+  const query = browseQuery();
+  return albumCovers(query, "none", keys, query.sort);
 }
 const memberPager = createSectionPager({
   read: key => useGroups.getState().members[key],
@@ -60,7 +61,7 @@ export function syncGroups(force = false): Promise<void> {
   const nextDirectory = useLibrary.getState().snapshot?.dataDirectory;
   const changedDirectory = nextDirectory !== directory;
   const active = useWorkspace.getState().viewMode === "group";
-  const next = JSON.stringify([nextDirectory, active, rows.resetToken, queryForView("group"), useGroups.getState().memberSort]);
+  const next = JSON.stringify([nextDirectory, active, rows.resetToken, queryForView("group")]);
   if (!memberPager.sync(next, force, changedDirectory || !active)) return Promise.resolve();
   directory = nextDirectory;
   useGroups.setState(state => ({ renderLimits: {}, version: state.version + 1, ...(changedDirectory ? { list: [], visibleGroups: [], ungroupedCount: 0, expanded: [], search: "" } : {}) }));
@@ -69,11 +70,6 @@ export function syncGroups(force = false): Promise<void> {
   return loading;
 }
 export const invalidateGroups = () => syncGroups(true);
-export function setGroupMemberSort(memberSort: SortMode): void {
-  if (useGroups.getState().memberSort === memberSort) return;
-  useGroups.setState({ memberSort });
-  void syncGroups();
-}
 export const loadGroupMembers = memberPager.load;
 export function toggleGroup(key: string): void {
   const state = useGroups.getState();

@@ -94,7 +94,7 @@ useRows.subscribe((state, previous) => {
   const { sort: previousSort, ...previousQuery } = previous.query;
   const current = JSON.stringify(currentQuery);
   if (current === JSON.stringify(previousQuery)) {
-    if (currentSort !== previousSort) useSelection.setState({ anchor: null });
+    if (currentSort !== previousSort) useSelection.setState({ anchor: null, orderedAnchor: null });
     return;
   }
   if (currentQuery.filters.length < previousQuery.filters.length) {

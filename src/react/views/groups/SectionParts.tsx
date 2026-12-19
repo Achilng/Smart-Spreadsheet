@@ -5,13 +5,13 @@ import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, ImageOff, MoreHorizontal } from "lucide-react";
-import type { RowRecord, SortMode } from "../../../lib/api";
+import type { RowRecord } from "../../../lib/api";
 import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { modelVersionBadge } from "../../../lib/utils/model-version";
 import { rowFileName, rowResolution } from "../../../lib/utils/row-display";
 import { vibeStatuses } from "../../../lib/images/vibe-statuses";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
-import { useRows } from "../../state/library";
+import { setQuery, useRows } from "../../state/library";
 import { useWorkspace } from "../../state/workspace";
 import { isSelected, selectedCount, toggleOrderedRow, useSelection } from "../../state/selection";
 import type { SectionMembers } from "../../state/groups";
@@ -24,9 +24,10 @@ import { VirtualRows } from "../../ui/VirtualRows";
 import { ImageSortMenu } from "../../ui/ImageSortMenu";
 import { CanvasSizeControl } from "../CanvasHeader";
 
-export function SectionToolbar({ sort, onSort }: { sort: SortMode; onSort: (sort: SortMode) => void }) {
+export function SectionToolbar() {
+  const sort = useRows(state => state.query.sort);
   return <div className="r-page-toolbar">
-    <span>组内图片排序</span><ImageSortMenu value={sort} onChange={onSort} />
+    <span>组内图片排序</span><ImageSortMenu value={sort} onChange={sort => setQuery({ sort })} />
     <span className="r-toolbar-spacer" /><CanvasSizeControl />
   </div>;
 }
