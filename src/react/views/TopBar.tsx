@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Bookmarks } from "./Bookmarks";
 import { ArrowLeft, ArrowRight, Grid2X2 } from "lucide-react";
 import { useWorkspace } from "../state/workspace";
 import { setQuery, useLibrary, useRows } from "../state/library";
@@ -50,6 +51,7 @@ export function TopBar() {
       <div className="r-history" role="group" aria-label="浏览历史">
         <Hint text={navigation.back ? `后退到 ${navigation.back}` : "没有可后退的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.back || navigation.restoring} aria-label="后退" onClick={() => void navigateHistory(-1)}><ArrowLeft size={16} /></Button></Hint>
         <Hint text={navigation.forward ? `前进到 ${navigation.forward}` : "没有可前进的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.forward || navigation.restoring} aria-label="前进" onClick={() => void navigateHistory(1)}><ArrowRight size={16} /></Button></Hint>
+        <Bookmarks />
       </div>
     </div>
     {view === "promptDocs" ? <div data-tauri-drag-region /> : <SearchField placeholder={materialMode ? "搜索素材名称 / 文本内容…" : "搜索文件名 / 提示词 / 画师…"} aria-label={materialMode ? "搜索素材名称和文本" : "搜索文件名、提示词和画师"} value={input}

@@ -5,6 +5,7 @@ import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, MoreHorizontal } from "lucide-react";
 import { registerSectionScroller } from "../../state/bookmark-jump";
+import { AlbumBookmark, useBookmarkActions } from "../../ui/BookmarkActions";
 import { GalleryCard } from "../../ui/GalleryCard";
 import { GALLERY_FOOTER_HEIGHT, GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
@@ -25,9 +26,11 @@ export function SectionToolbar() {
   </div>;
 }
 
-export function SectionHeader({ label, count, expanded, onToggle, items, suffix }: { label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
-  const content = <div className="r-section-header"><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button>{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={items} />}</div>;
-  return <RightClickMenu items={items}>{content}</RightClickMenu>;
+export function SectionHeader({ albumKey, label, count, expanded, onToggle, items, suffix }: { albumKey: string; label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
+  const bookmark = useBookmarkActions({ key: albumKey });
+  const actions = [...bookmark.actions, ...(items ?? [])];
+  const content = <div className="r-section-header" data-album-key={albumKey}><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button><AlbumBookmark bookmark={bookmark} />{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={actions} />}</div>;
+  return <RightClickMenu items={actions}>{content}</RightClickMenu>;
 }
 export function SectionList({ positionKey, loading, version, children }: { positionKey: string; loading: boolean; version: number; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null), restoring = useRef(true);
@@ -135,7 +138,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
       return section.data?.totalCount ? 20 : 60;
     }} render={index => {
       const { section, kind } = blocks[index];
-      if (kind === "header") return <SectionHeader label={section.label!} count={section.count} suffix={section.suffix} expanded={section.expanded} onToggle={section.onToggle!} items={section.items} />;
+      if (kind === "header") return <SectionHeader albumKey={section.key} label={section.label!} count={section.count} suffix={section.suffix} expanded={section.expanded} onToggle={section.onToggle!} items={section.items} />;
       if (kind === "footer") return <MembersFooter data={section.data} onLoad={section.onLoad} />;
       return null;
     }} renderCells={index => {

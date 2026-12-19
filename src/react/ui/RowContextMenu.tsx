@@ -1,3 +1,4 @@
+import { useBookmarkActions } from "./BookmarkActions";
 import { useState, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
 import { selectedRowIds, type RowRecord, type RowSelection } from "../../lib/api";
@@ -12,7 +13,8 @@ import { markArtistRepresentative } from "../state/artist-representatives";
 import { openComboExport } from "../state/combo-export-request";
 import { GlidePill } from "./controls";
 
-export function RowContextMenu({ row, children }: { row: RowRecord; children: ReactElement }) {
+export function RowContextMenu({ row, children, albumKey, index }: { row: RowRecord; children: ReactElement; albumKey?: string; index: number }) {
+  const bookmark = useBookmarkActions({ rowId: row.id, key: albumKey, index });
   const busy = useTasks(state => state.busy);
   const [target, setTarget] = useState<{ selection: RowSelection; count: number }>({ selection: { kind: "explicit", rowIds: [row.id] }, count: 1 });
   const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
@@ -32,6 +34,8 @@ export function RowContextMenu({ row, children }: { row: RowRecord; children: Re
     setTarget({ selection, count });
   }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger><ContextMenu.Portal>
     <ContextMenu.Content className="r-menu" collisionPadding={8}>
+      {bookmark.actions.map(item => <ContextMenu.Item className="r-menu-item" key={item.label} disabled={busy} onSelect={item.action}>{item.label}</ContextMenu.Item>)}
+      <ContextMenu.Separator className="r-menu-separator" />
       {action("复制 Prompt", () => void copyRowPrompt(row), !row.positivePrompt?.trim())}
       {action("导出原图", () => void exportOriginalImage(row), !hasImage || busy)}
       {action("复制文件地址", () => void copyRowFilePath(row), !hasImage)}
