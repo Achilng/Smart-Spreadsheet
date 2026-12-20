@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Bookmark, Check, Ellipsis, Images, Plus, X } from "lucide-react";
+import { Bookmark, Check, Ellipsis, Images, Plus, Trash2, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { albumCovers } from "../../lib/api";
 import { viewLabel } from "../../lib/utils/view-modes";
-import { bookmarkQuery, removeBookmark, renameBookmark, saveBookmark, useBookmarks, watchBookmarks, type Bookmark as Mark } from "../state/bookmarks";
+import { bookmarkQuery, clearBookmarks, removeBookmark, renameBookmark, saveBookmark, useBookmarks, watchBookmarks, type Bookmark as Mark } from "../state/bookmarks";
 import { jumpBookmark } from "../state/bookmark-jump";
 import { useWorkspace } from "../state/workspace";
 import { useNavigation } from "../state/navigation";
@@ -118,13 +118,19 @@ export function Bookmarks() {
   useEffect(watchBookmarks, []);
   const [open, setOpen] = useState(false);
   const { items, active, editing, jumping } = useBookmarks();
+  const [pendingClear, setPendingClear] = useState<Mark[]>();
+  const confirming = pendingClear === items && !editing;
   const current = items.find(mark => mark.id === active);
   const view = useWorkspace(s => s.viewMode);
   const busy = useTasks(s => s.busy);
   const restoring = useNavigation(s => s.restoring);
   const canSave = view !== "promptDocs" && view !== "materials" && !busy && !restoring && !jumping;
-  useEffect(() => { if (editing) setOpen(true); }, [editing]);
+  useEffect(() => {
+    if (editing) setOpen(true);
+    setPendingClear(undefined);
+  }, [editing, items]);
   function close() {
+    setPendingClear(undefined);
     setOpen(false);
     useBookmarks.setState({ editing: undefined });
   }
@@ -139,6 +145,11 @@ export function Bookmarks() {
       <Popover.Content className="r-menu r-bookmarks" sideOffset={6} align="start" alignOffset={-10} collisionPadding={12}
         aria-label="浏览书签" onOpenAutoFocus={e => { if (editing) e.preventDefault(); }}
         onEscapeKeyDown={e => {
+          if (confirming) {
+            e.preventDefault();
+            setPendingClear(undefined);
+            return;
+          }
           if (!editing) return;
           e.preventDefault();
           if (!e.isComposing) useBookmarks.setState({ editing: undefined });
@@ -157,6 +168,15 @@ export function Bookmarks() {
           <strong>还没有书签</strong>
           <p>右键点击图片或相册，选择「下次从这里继续」</p>
         </div>}
+        {items.length > 0 && <footer className="r-bookmark-footer">
+          <Button size="sm" variant="ghost" disabled={!!editing} onClick={() => setPendingClear(confirming ? undefined : items)}>
+            {confirming ? "取消" : <><Trash2 size={14} />清除全部书签</>}
+          </Button>
+          <span aria-live="polite">{confirming ? `清除当前图库的 ${items.length} 个书签？` : `共 ${items.length} 个书签`}</span>
+          {confirming && <Button size="sm" variant="danger" onClick={() => { if (clearBookmarks(items)) close(); }}>
+            确认清除
+          </Button>}
+        </footer>}
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>;

@@ -85,6 +85,25 @@ function change(old: Bookmark | undefined, next: Bookmark | undefined) {
 
 export function removeBookmark(item: Bookmark) { change(item, undefined); }
 
+export function clearBookmarks(confirmed: Bookmark[]) {
+  const { items, active } = useBookmarks.getState();
+  const library = directory();
+  if (!library || !items.length || items !== confirmed) {
+    notify("书签已变化，请重新确认");
+    return false;
+  }
+  const cleared: Bookmark[] = [];
+  if (!commit(cleared)) return false;
+  notify(`已清除 ${items.length} 个书签`, "success", [{ label: "撤销", run: () => {
+    // Never restore a snapshot over later saves or into a different library.
+    if (directory() !== library || useBookmarks.getState().items !== cleared) {
+      return notify("书签已变更，无法撤销这次操作");
+    }
+    if (commit(items, active)) notify(`已恢复 ${items.length} 个书签`);
+  } }]);
+  return true;
+}
+
 export function albumOrder() {
   if (useWorkspace.getState().viewMode === "duplicates") {
     const { clusters, sortByCount, mode } = useDuplicates.getState();

@@ -25,6 +25,19 @@
 .r-bookmark-empty > svg { color: var(--text-4); }
 .r-bookmark-empty strong { display: block; margin: 6px 0 4px; color: var(--text-2); font-size: var(--font-sm); }
 .r-bookmark-list { overflow: auto; overscroll-behavior: contain; }
+.r-bookmark-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 6px;
+  justify-content: space-between;
+  border-top: 1px solid var(--border-faint);
+  color: var(--text-3);
+  font-size: var(--font-xs);
+}
+.r-bookmark-footer > span { padding-inline: 10px; font-variant-numeric: tabular-nums; }
+.r-bookmark-footer .btn-ghost { color: inherit; }
 .r-bookmark-entry {
   display: flex;
   align-items: center;
