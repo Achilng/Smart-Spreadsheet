@@ -90,8 +90,8 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
   return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting}>
     <RowContextMenu row={row} index={localIndex ?? index} albumKey={albumKey}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
-      <GalleryBookmark rowId={row.id} albumKey={albumKey} index={localIndex ?? index} />
       <FavoriteButton row={row} />
+      <GalleryBookmark rowId={row.id} albumKey={albumKey} index={localIndex ?? index} />
       <button type="button" className="r-thumb" aria-label={`查看图片 #${row.id} 详情`} aria-pressed={active} onMouseDown={event => { dragged.current = false; if (hasImage) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; }); }} onClick={event => {
         if (dragged.current) { dragged.current = false; return; }
         if (!pickingImage && (event.ctrlKey || event.metaKey || (event.shiftKey && hasAnchor()))) toggle(event.shiftKey);
