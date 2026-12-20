@@ -11,10 +11,15 @@ export function useSavedBookmark(point: Point) {
     && item.keys[0] === point.key && item.ids[0] === point.rowId));
 }
 
-export function useBookmarkActions(point: Point) {
+export function useBookmarkToggle(point: Point) {
   const saved = useSavedBookmark(point);
-  const active = useBookmarks(s => s.items.find(item => item.id === s.active));
   const toggle = () => saved ? removeBookmark(saved) : saveBookmark(point);
+  return { saved, toggle };
+}
+
+export function useBookmarkActions(point: Point) {
+  const { saved, toggle } = useBookmarkToggle(point);
+  const active = useBookmarks(s => s.items.find(item => item.id === s.active));
   const actions: MenuItem[] = [];
   if (active && active.id !== saved?.id) {
     const name = active.name.length > 22 ? active.name.slice(0, 12) + "…" + active.name.slice(-7) : active.name;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AlbumCover, RowPage } from "../../lib/api";
 import { usePressure } from "../../lib/images/memory-pressure";
 import { errorText } from "../../lib/utils/format";
-import { AlbumBookmark } from "./BookmarkActions";
+import { BookmarkButton } from "./BookmarkActions";
 import { useBookmarkActions } from "./use-bookmark-actions";
 import { AlbumStack } from "./AlbumStack";
 import { Thumbnail } from "./Thumbnail";
@@ -88,7 +88,7 @@ export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, 
     return () => { waiting.delete(request); };
   }, [visible, count, albumKey, loadCovers, attempt, previewKey, preview.key, page]);
   return <div ref={ref} role="listitem" className="r-group-album" data-album-key={albumKey}>
-    <AlbumStack frontAction={<AlbumBookmark bookmark={bookmark} />}
+    <AlbumStack frontAction={<BookmarkButton bookmark={bookmark} />}
       images={visible ? (page?.covers ?? []).slice(0, level === "critical" ? 1 : 3).map(([id, hasImage]) =>
         <Thumbnail key={id} rowId={id} hasImage={hasImage} alt={label} />) : []}
       empty={error ? "封面加载失败" : count === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"}>

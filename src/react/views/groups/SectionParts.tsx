@@ -5,7 +5,7 @@ import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, MoreHorizontal } from "lucide-react";
 import { registerSectionScroller } from "../../state/bookmark-jump";
-import { AlbumBookmark } from "../../ui/BookmarkActions";
+import { BookmarkButton } from "../../ui/BookmarkActions";
 import { useBookmarkActions } from "../../ui/use-bookmark-actions";
 import { GalleryCard } from "../../ui/GalleryCard";
 import { GALLERY_GAP } from "../../../lib/images/gallery-layout";
@@ -30,7 +30,7 @@ export function SectionToolbar() {
 export function SectionHeader({ albumKey, label, count, expanded, onToggle, items, suffix }: { albumKey: string; label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
   const bookmark = useBookmarkActions({ key: albumKey });
   const actions = [...bookmark.actions, ...(items ?? [])];
-  const content = <div className="r-section-header" data-album-key={albumKey}><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button><AlbumBookmark bookmark={bookmark} />{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={actions} />}</div>;
+  const content = <div className="r-section-header" data-album-key={albumKey}><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button><BookmarkButton bookmark={bookmark} />{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={actions} />}</div>;
   return <RightClickMenu items={actions}>{content}</RightClickMenu>;
 }
 export function SectionList({ positionKey, loading, version, children }: { positionKey: string; loading: boolean; version: number; children: ReactNode }) {

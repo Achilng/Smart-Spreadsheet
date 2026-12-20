@@ -11,7 +11,7 @@ import { patchRowFields, useLibrary, useRows } from "../state/library";
 import { beginFileDrag } from "../state/file-drag";
 import { isSelected, selectedCount, type SectionSelection, toggleRow, useSelection } from "../state/selection";
 import { OriginalMissingBadge } from "./OriginalMissingBadge";
-import { RowBookmark } from "./BookmarkActions";
+import { GalleryBookmark } from "./BookmarkActions";
 import { RowContextMenu } from "./RowContextMenu";
 import { Thumbnail } from "./Thumbnail";
 import { Checkbox } from "./controls";
@@ -90,6 +90,7 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
   return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting}>
     <RowContextMenu row={row} index={localIndex ?? index} albumKey={albumKey}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
+      <GalleryBookmark rowId={row.id} albumKey={albumKey} index={localIndex ?? index} />
       <FavoriteButton row={row} />
       <button type="button" className="r-thumb" aria-label={`查看图片 #${row.id} 详情`} aria-pressed={active} onMouseDown={event => { dragged.current = false; if (hasImage) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; }); }} onClick={event => {
         if (dragged.current) { dragged.current = false; return; }
@@ -98,7 +99,7 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
       }}>
         <Thumbnail enhanced hasImage={hasImage} rowId={row.id} alt={`图片 #${row.id} 缩略图`} />
         <span className="r-card-meta">
-          <span className="r-card-number"><RowBookmark rowId={row.id} albumKey={albumKey} />#{row.id}</span>
+          <span className="r-card-number">#{row.id}</span>
           {tagCount > 0 && <span className="r-card-tags">
             {row.originalMissing && <OriginalMissingBadge />}
             {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
