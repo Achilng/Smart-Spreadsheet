@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, LayoutGrid, List } from "lucide-react";
 import type { DedupeCluster } from "../../../lib/api";
 import { errorText } from "../../../lib/utils/format";
-import { clusterLabel, loadClusterMembers, loadClusters, renameCluster, setDuplicateMode, syncDuplicates, toggleCluster, useDuplicates } from "../../state/duplicates";
+import { orderedClusters, clusterLabel, loadClusterMembers, loadClusters, renameCluster, setDuplicateMode, syncDuplicates, toggleCluster, useDuplicates } from "../../state/duplicates";
 import { useLibrary, useRows } from "../../state/library";
 import { clearSelection } from "../../state/selection";
 import { runTask, useTasks } from "../../state/tasks";
@@ -24,7 +24,7 @@ export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: b
   const currentCluster = state.clusters.find(cluster => cluster.key === opened);
   const albumOpen = opened !== undefined;
   const positionKey = JSON.stringify(albumOpen ? ["duplicates", state.mode, "album", opened, query.sort] : ["duplicates", state.mode, state.layout, state.sortByCount, shelf ? null : query.sort]);
-  const sorted = useMemo(() => state.sortByCount ? [...state.clusters].sort((a, b) => b.memberCount - a.memberCount) : [...state.clusters].sort((a, b) => clusterLabel(a, state.mode).localeCompare(clusterLabel(b, state.mode))), [state.clusters, state.sortByCount, state.mode]);
+  const sorted = useMemo(() => orderedClusters(state.clusters, state.sortByCount, state.mode), [state.clusters, state.sortByCount, state.mode]);
   function clearActive() { clearSelection(); useRows.setState({ activeRow: null }); }
   const openAlbum = useCallback((key: string) => { void motion.navigate("enter", key, () => { clearSelection(); useRows.setState({ activeRow: null }); useDuplicates.setState({ expanded: [key] }); void loadClusterMembers(key); }, () => loadClusterMembers(key)); }, [motion.navigate]);
   function setLayout(layout: "shelf" | "list") { const update = () => { clearActive(); useDuplicates.setState({ layout, expanded: [] }); }; if (albumOpen && layout === "shelf") void motion.navigate("leave", opened, update); else update(); }
@@ -59,7 +59,7 @@ export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: b
     {state.loading && <p className="r-group-status" role="status">正在加载重复项…</p>}
     {state.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{state.error}</p><Button onClick={() => void loadClusters()}>重试</Button></div>}
     {!state.loading && !state.error && !state.clusters.length && <p className="r-group-status">{state.mode === "vibes" ? "未找到共用同一组 VIBE 引用的图片。" : "未找到重复项（所有条目均唯一）。"}</p>}
-    {albumOpen ? <AlbumGallery key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
+    {albumOpen ? <AlbumGallery albumKey={opened} key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
       data={state.members[opened]} scope="duplicates" onLoad={page => void loadClusterMembers(opened, page)} /> :
     <SectionList key={`${directory}:${positionKey}`} positionKey={positionKey} loading={state.loading || state.expanded.some(key => !state.members[key] || state.members[key].loading)} version={state.version}>
       {shelf ? <DuplicateAlbumShelf clusters={sorted} mode={state.mode} version={state.version} onOpen={openAlbum} menuFor={clusterActions} /> : <SectionBrowseList sections={sections} scope="duplicates" />}

@@ -1,0 +1,191 @@
+.r-menu.r-bookmarks {
+  --menu-inset: 6px;
+  --menu-radius: calc(var(--radius-s) + var(--menu-inset));
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  width: min(354px, var(--radix-popover-content-available-width));
+  max-width: calc(100vw - 24px);
+  max-height: min(464px, var(--radix-popover-content-available-height));
+  overflow: hidden;
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+.r-bookmarks header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 0 10px;
+  min-height: 42px;
+}
+.r-bookmarks h3 { color: var(--text); font-size: var(--font-lg); }
+.r-bookmarks header .btn { gap: 4px; }
+.r-bookmarks .btn:focus-visible { outline-offset: -2px; }
+.r-bookmark-empty { padding: 18px 6px 24px; text-align: center; color: var(--text-3); font-size: var(--font-xs); }
+.r-bookmark-empty > svg { color: var(--text-4); }
+.r-bookmark-empty strong { display: block; margin: 6px 0 4px; color: var(--text-2); font-size: var(--font-sm); }
+.r-bookmark-list { overflow: auto; overscroll-behavior: contain; }
+.r-bookmark-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-top: 6px;
+  padding-top: 6px;
+  justify-content: space-between;
+  border-top: 1px solid var(--border-faint);
+  color: var(--text-3);
+  font-size: var(--font-xs);
+}
+.r-bookmark-footer > span { padding-inline: 10px; font-variant-numeric: tabular-nums; }
+.r-bookmark-footer .btn-ghost { color: inherit; }
+.r-bookmark-entry {
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border-radius: var(--radius-s);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.r-bookmark-entry:is(:hover, :has(:focus-visible)) { background: var(--hover-wash); }
+.r-bookmark-entry[data-current="true"] { background: var(--selected-wash); }
+.r-bookmark-entry[data-current="true"] + .r-bookmark-entry { margin-top: 4px; }
+.r-bookmark-entry > .btn-icon, .r-bookmark-rename .btn-icon {
+  color: var(--text-3);
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  flex: none;
+}
+.r-bookmark-entry .r-bookmark-move { color: var(--accent-hover); padding-inline: 6px; }
+.r-bookmark-link, .r-bookmark-entry[data-editing="true"] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 11px;
+  padding: 9px 5px 9px 10px;
+}
+.r-bookmark-link {
+  flex: 1;
+  border: 0;
+  border-radius: inherit;
+  color: var(--text);
+  background: transparent;
+  text-align: left;
+  outline-offset: -2px;
+}
+.r-bookmark-link:disabled { opacity: .55; }
+.r-bookmark-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.r-bookmark-name { display: flex; align-items: center; min-width: 0; gap: 5px; font-size: var(--font-sm); font-weight: 600; }
+.r-bookmark-number { flex: none; }
+.r-bookmark-name svg { flex: none; color: var(--accent); }
+.r-bookmark-place, .r-bookmark-entry time { color: var(--text-3); font-size: var(--font-xs); white-space: nowrap; }
+.r-bookmark-name span, .r-bookmark-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-bookmark-entry time { font-variant-numeric: tabular-nums; }
+.r-bookmark-cover {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--text-4);
+  isolation: isolate;
+}
+.r-bookmark-cover > * { grid-area: 1 / 1; }
+.r-bookmark-cover .r-image {
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+}
+.r-bookmark-cover .r-image img { object-fit: cover; }
+.r-bookmark-cover .r-image:has(.r-image-error) { visibility: hidden; }
+.r-bookmark-cover[data-album="true"] .r-image {
+  width: 30px;
+  height: 40px;
+  border: 1.5px solid var(--surface);
+  box-shadow: var(--elev-1);
+  transform: translateX(6px) rotate(11deg) scale(.94);
+}
+.r-bookmark-cover[data-album="true"] .r-image:first-of-type { z-index: 2; transform: none; }
+.r-bookmark-cover[data-album="true"] .r-image:nth-of-type(2) { z-index: 1; transform: translateX(-6px) rotate(-11deg) scale(.94); }
+.r-bookmark-rename { display: flex; min-width: 0; flex: 1; align-items: center; gap: 2px; }
+.r-bookmark-rename .r-input { margin-right: 3px; font-size: var(--font-sm); }
+.r-bookmark-rename .btn[type="submit"] { color: var(--accent); }
+
+/* A cover carries its bookmark through the same tilt and open animation. */
+.r-bookmark-button { display: flex; flex: none; }
+.r-bookmark-button button {
+  display: grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  border: 0;
+  border-radius: var(--radius-s);
+  padding: 0;
+  background: transparent;
+  color: var(--text-3);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out), color var(--dur-fast), background var(--dur-fast);
+}
+:is(.r-album-stack, .r-section-header, .r-card):is(:hover, :has(:focus-visible)) .r-bookmark-button button,
+.r-bookmark-button button[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+.r-bookmark-button button[aria-pressed="true"] { color: var(--accent); }
+.r-bookmark-button button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.r-section-header .r-bookmark-button button:hover { background: var(--hover-wash); }
+.r-album-sheet .r-bookmark-button { position: absolute; top: 0; right: 7px; }
+:is(.r-album-sheet, .r-card-content) > .r-bookmark-button button {
+  color: var(--on-image);
+  filter: drop-shadow(0 1px 2px rgb(16 24 40 / 24%));
+}
+:is(.r-album-sheet, .r-card-content) > .r-bookmark-button button[aria-pressed="true"] { color: var(--accent); }
+:is(.r-album-sheet, .r-card-content) > .r-bookmark-button svg, .r-table-thumb .r-row-bookmark svg { display: none; }
+:is(.r-album-sheet, .r-card-content) > .r-bookmark-button button::before, .r-table-thumb .r-row-bookmark {
+  content: "";
+  background: currentColor;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.r-album-sheet .r-bookmark-button button { align-items: start; }
+.r-album-sheet .r-bookmark-button button::before, .r-table-thumb .r-row-bookmark {
+  width: 15px;
+  height: 22px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+  transform-origin: top;
+}
+.r-album-sheet .r-bookmark-button button:is(:hover, :focus-visible)::before { transform: scaleY(1.16); }
+
+/* Slide the ribbon under the right edge, keeping its hit area below the star. */
+.r-card-content > .r-bookmark-button {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--card-inset) + 28px);
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.r-card-content > .r-bookmark-button button {
+  width: 30px;
+  height: 28px;
+  justify-items: end;
+  border-radius: var(--radius-xs) 0 0 var(--radius-xs);
+}
+.r-card-content > .r-bookmark-button button::before {
+  width: 25px;
+  height: 14px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 5px 50%);
+  transform: translateX(8px);
+}
+.r-card-content > .r-bookmark-button button[aria-pressed="false"]:is(:hover, :focus-visible)::before { transform: translateX(0); }
+.r-card-content > .r-bookmark-button button[aria-pressed="true"]:hover { color: var(--accent-hover); }
+.r-card-content > .r-bookmark-button button:focus:not(:focus-visible) { outline: none; }
+
+.r-row-bookmark { color: var(--accent); }
+.r-table-thumb { position: relative; }
+.r-table-thumb .r-row-bookmark { position: absolute; top: 0; right: 6px; width: 10px; height: 15px; pointer-events: none; }
+
+@media (hover: none) {
+  .r-bookmark-button button { opacity: 1; pointer-events: auto; }
+}
+
+/* Fade a separate layer so the gallery's entrance and reflow never restart. */
+.r-card.r-bookmark-arrival::before { opacity: .55; }
+.r-group-album.r-bookmark-arrival .r-album-trigger::before,
+.r-section-header.r-bookmark-arrival > button:first-child { background: var(--selected-wash); }
+.r-table-row.r-bookmark-arrival { background: var(--accent-soft); }

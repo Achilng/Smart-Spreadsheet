@@ -12,6 +12,7 @@ import { useReducedMotionPreference } from "../ui/use-reduced-motion";
 import { sectionOrder, type SectionMembers } from "../state/section-members";
 import type { SectionSelection } from "../state/selection";
 import type { RowRecord } from "../../lib/api";
+import { registerGalleryScroller } from "../state/bookmark-jump";
 import { useNavigation } from "../state/navigation";
 import { vibeStatuses } from "../../lib/images/vibe-statuses";
 
@@ -26,23 +27,33 @@ export function Gallery() {
     pickingImage={pickingImage} error={error} retry={() => void reloadRows()} />;
 }
 
-export function AlbumGallery({ positionKey, data, scope, onLoad }: {
+export function AlbumGallery({ positionKey, data, scope, onLoad, albumKey }: {
+  albumKey: string;
   positionKey: string; data?: SectionMembers; scope: SectionSelection["scope"]; onLoad: (page: number) => void;
 }) {
   const restoring = useNavigation(state => state.restoring);
   const { selection } = useMemo(() => sectionOrder(scope, [{ key: positionKey, expanded: true, data }]), [scope, positionKey, data]);
-  return <GalleryGrid positionKey={positionKey} pages={data?.pages} total={data?.totalCount ?? 0}
+  return <GalleryGrid albumKey={albumKey} positionKey={positionKey} pages={data?.pages} total={data?.totalCount ?? 0}
     loading={!data || (data.loading && !data.pages.size)} refreshing={Boolean(restoring || data?.loading)}
     section={selection} onLoad={onLoad} pageErrors={data?.errors} retry={() => onLoad(0)} />;
 }
 
-function GalleryGrid({ positionKey, pages, total, loading, refreshing, error: gridError, retry, pickingImage, section, onLoad, pageErrors }: {
-  positionKey: string; pages?: ReadonlyMap<number, RowRecord[]>; total: number; loading: boolean; refreshing: boolean;
+function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing, error: gridError, retry, pickingImage, section, onLoad, pageErrors }: {
+  albumKey?: string; positionKey: string; pages?: ReadonlyMap<number, RowRecord[]>; total: number; loading: boolean; refreshing: boolean;
   error?: string | null; pageErrors?: ReadonlyMap<number, string>; retry: () => void; pickingImage?: boolean; section?: SectionSelection; onLoad?: (page: number) => void;
 }) {
   const reducedMotion = useReducedMotionPreference();
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const { viewport, layout, size, onScroll, rememberRange } = useViewport(positionKey, { cardSize, total, pages, pending: loading || refreshing });
+  useLayoutEffect(() => {
+    if (loading || refreshing || !layout) return;
+    return registerGalleryScroller(index => {
+      const node = viewport.current;
+      if (!node || index < 0 || index >= total) return false;
+      node.scrollTop = Math.max(0, layout.cell(index).y - 16);
+      return true;
+    });
+  }, [layout, loading, refreshing, total, viewport]);
   const overscan = usePressure(level => level === "critical" ? 0 : level === "saving" ? 1 : 2);
   const indices = layout?.visible(size.top, size.height, overscan) ?? [];
   const pageKey = [...new Set(indices.map(index => Math.floor(index / PAGE_SIZE)))].join(",");
@@ -81,7 +92,7 @@ function GalleryGrid({ positionKey, pages, total, loading, refreshing, error: gr
           return <div key={`placeholder-${index}`} className="r-card-skeleton" style={style}><div className="r-thumb r-image-placeholder" /></div>;
         }
         return <GalleryCell key={row.id} box={position} index={index} top={size.top} height={size.height} reducedMotion={reducedMotion}>
-          <GalleryCard row={row} index={index} section={section} pickingImage={pickingImage} />
+          <GalleryCard albumKey={albumKey} row={row} index={index} section={section} pickingImage={pickingImage} />
         </GalleryCell>;
       })}</div>}
     {error && total > 0 && <div className="r-inline-error" role="alert"><span>{error}</span><Button size="sm" onClick={retryPage}>重试</Button></div>}

@@ -235,6 +235,52 @@ impl Database {
         })
     }
 
+    /// Look up only the bookmarked IDs in the exact order used by the viewport.
+    /// Rank before matching candidates so filters and removals cannot shift the result.
+    pub fn bookmark_position(
+        &mut self,
+        query: &RowQuery,
+        sort: SortMode,
+        mode: DedupeMode,
+        album_key: Option<&str>,
+        ids: &[i64],
+    ) -> Result<Option<(i64, i64)>, DatabaseError> {
+        if ids.is_empty() || ids.len() > MAX_PAGE_SIZE as usize {
+            return Err(DatabaseError::InvalidPageSize {
+                requested: ids.len() as u32,
+                maximum: MAX_PAGE_SIZE,
+            });
+        }
+        self.ensure_filtered_rows(query)?;
+        let order = sort_order_sql(sort, "rows");
+        let mut values = Vec::new();
+        let predicate = match (album_key, dedupe_identity(mode)) {
+            (None, _) => "1".to_owned(),
+            (Some(key), Some((expression, _))) => {
+                values.push(Value::Text(key.to_owned()));
+                format!("{expression} = ?")
+            }
+            (Some("ungrouped"), None) => "rows.group_id IS NULL".to_owned(),
+            (Some(key), None) => {
+                values.push(Value::Text(key.to_owned()));
+                "rows.group_id = ?".to_owned()
+            }
+        };
+        let placeholders = vec!["?"; ids.len()].join(",");
+        values.extend(ids.iter().copied().map(Value::Integer));
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT id, ordinal FROM (
+                SELECT rows.id, ROW_NUMBER() OVER (ORDER BY {order}) - 1 AS ordinal
+                FROM rows JOIN {FILTERED_ROWS_TABLE} matched ON rows.id = matched.id
+                WHERE {predicate}
+             ) WHERE id IN ({placeholders})"
+        ))?;
+        let positions = statement
+            .query_map(params_from_iter(values), |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<HashMap<i64, i64>, _>>()?;
+        Ok(ids.iter().find_map(|id| positions.get(id).map(|pos| (*id, *pos))))
+    }
+
     pub fn album_covers(
         &mut self,
         query: &RowQuery,

@@ -9,7 +9,7 @@ import type { MenuItem } from "../../ui/controls";
 export const DuplicateAlbumShelf = memo(function DuplicateAlbumShelf({ clusters, mode, version, onOpen, menuFor }: {
   clusters: DedupeCluster[]; mode: DuplicateMode; version: number; onOpen: (key: string) => void; menuFor: (cluster: DedupeCluster) => MenuItem[];
 }) {
-  return <AlbumShelf label="重复项相册" count={clusters.length} itemKey={index => `${mode}-${clusters[index].key}`} render={index => {
+  return <AlbumShelf albumKey={index => clusters[index].key} label="重复项相册" count={clusters.length} itemKey={index => `${mode}-${clusters[index].key}`} render={index => {
     const cluster = clusters[index];
     return <DuplicateAlbum cluster={cluster} mode={mode} version={version} onOpen={() => onOpen(cluster.key)} menu={menuFor(cluster)} />;
   }} />;

@@ -3,7 +3,7 @@ import { getRowsByIds } from "../../lib/api";
 import { createNavigationHistory } from "../../lib/utils/navigation-history";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { errorText } from "../../lib/utils/format";
-import { browsingScrollSnapshot, registerQueryNavigation, reloadRows, switchViewQuery, useLibrary, useRows } from "./library";
+import { hasActiveFilters, browsingScrollSnapshot, registerQueryNavigation, reloadRows, switchViewQuery, useLibrary, useRows } from "./library";
 import { useWorkspace } from "./workspace";
 import { clearSelection } from "./selection";
 import { notify } from "./notices";
@@ -13,7 +13,9 @@ import { loadClusterMembers, syncDuplicates, useDuplicates } from "./duplicates"
 const route = () => ({ view: useWorkspace.getState().viewMode, query: structuredClone(useRows.getState().query), groupSort: useGroups.getState().sortByCount, duplicateMode: useDuplicates.getState().mode, duplicateSort: useDuplicates.getState().sortByCount });
 const position = () => ({ scroll: browsingScrollSnapshot(), activeId: useRows.getState().activeRow?.id ?? null,
   detailOpen: useWorkspace.getState().detailOpen, cardSize: useWorkspace.getState().galleryCardSize, rowHeight: useWorkspace.getState().tableRowHeight, groups: { expanded: [...useGroups.getState().expanded], layout: useGroups.getState().layout, search: useGroups.getState().search }, duplicates: { expanded: [...useDuplicates.getState().expanded], layout: useDuplicates.getState().layout } });
-type Route = ReturnType<typeof route>;
+export type BrowseRoute = ReturnType<typeof route>;
+type Route = BrowseRoute;
+type Entry = { route: Route; position: ReturnType<typeof position> };
 const history = createNavigationHistory<Route, ReturnType<typeof position>>();
 export const useNavigation = create<{ back: string; forward: string; restoring: boolean; token: number }>(() => ({ back: "", forward: "", restoring: false, token: 0 }));
 let serial = 0;
@@ -58,7 +60,30 @@ export async function navigateHistory(direction: -1 | 1): Promise<void> {
   if (useNavigation.getState().restoring || document.querySelector('[role="dialog"]')) return;
   if (!(direction === -1 ? history.back : history.forward)) return;
   history.save(position());
-  const entry = history.go(direction)!;
+  await restoreEntry(history.go(direction)!);
+}
+
+// A bookmark can move within the same query. Keep the origin as a separate
+// history entry even when the only changes are the scroll offset and album.
+export async function navigateBookmark(target: BrowseRoute, layout: "shelf" | "list", search: string, expanded: string[], index?: number) {
+  if (useNavigation.getState().restoring) return false;
+  history.save(position());
+  const next = position();
+  next.activeId = null;
+  next.scroll.positions = [];
+  next.scroll.ranges = index !== undefined && (target.view === "gallery" || target.view === "table")
+    ? [[target.view, { first: index, last: index, anchor: { index, offset: -16 } }]] : [];
+  next.scroll.unfilteredPositions = null;
+  next.scroll.unfilteredRanges = null;
+  next.scroll.filtered = hasActiveFilters(target.query);
+  if (target.view === "duplicates") next.duplicates = { layout, expanded };
+  if (target.view === "group") next.groups = { layout, search, expanded };
+  const entry = { route: target, position: next };
+  history.record(entry, undefined, true);
+  return restoreEntry(entry);
+}
+
+async function restoreEntry(entry: Entry) {
   const current = ++serial;
   useNavigation.setState(state => ({ restoring: true, token: state.token + 1 }));
   clearSelection();
@@ -84,6 +109,7 @@ export async function navigateHistory(direction: -1 | 1): Promise<void> {
       await Promise.all(entry.position.duplicates.expanded.map(key => loadClusterMembers(key)));
     }
     if (current === serial && !useRows.getState().activeRow) useRows.setState({ activeRow: rows[0] ?? null });
+    return current === serial;
   } catch (error) { if (current === serial) notify(`恢复浏览状态失败：${errorText(error)}`, "error"); }
   finally { if (current === serial) useNavigation.setState({ restoring: false }); }
 }

@@ -156,6 +156,7 @@ pub fn run() {
             app::commands::rows::query_rows,
             app::commands::rows::get_rows_by_ids,
             app::commands::rows::get_row_index,
+            app::commands::rows::bookmark_position,
             app::commands::tags::list_tags,
             app::commands::tags::create_tag,
             app::commands::tags::delete_tag,

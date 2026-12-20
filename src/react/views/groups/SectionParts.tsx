@@ -4,6 +4,9 @@ import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
 import { useGridColumns } from "../../ui/use-grid-columns";
 import { ChevronRight, MoreHorizontal } from "lucide-react";
+import { registerSectionScroller } from "../../state/bookmark-jump";
+import { BookmarkButton } from "../../ui/BookmarkActions";
+import { useBookmarkActions } from "../../ui/use-bookmark-actions";
 import { GalleryCard } from "../../ui/GalleryCard";
 import { GALLERY_GAP } from "../../../lib/images/gallery-layout";
 import { restoreScrollPosition, saveScrollPosition } from "../../../lib/stores/view-state";
@@ -24,9 +27,11 @@ export function SectionToolbar() {
   </div>;
 }
 
-export function SectionHeader({ label, count, expanded, onToggle, items, suffix }: { label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
-  const content = <div className="r-section-header"><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button>{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={items} />}</div>;
-  return <RightClickMenu items={items}>{content}</RightClickMenu>;
+export function SectionHeader({ albumKey, label, count, expanded, onToggle, items, suffix }: { albumKey: string; label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
+  const bookmark = useBookmarkActions({ key: albumKey });
+  const actions = [...bookmark.actions, ...(items ?? [])];
+  const content = <div className="r-section-header" data-album-key={albumKey}><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button><BookmarkButton bookmark={bookmark} />{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={actions} />}</div>;
+  return <RightClickMenu items={actions}>{content}</RightClickMenu>;
 }
 export function SectionList({ positionKey, loading, version, children }: { positionKey: string; loading: boolean; version: number; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null), restoring = useRef(true);
@@ -113,6 +118,17 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
   }, [sections, columns]);
   const stickyRows = useMemo(() => blocks.flatMap((block, index) => block.kind === "header" ? [index] : []), [blocks]);
   const virtualRef = useSectionAnchor(blocks, columns, rowHeight);
+  useLayoutEffect(() => registerSectionScroller((key, index) => {
+    const virtual = virtualRef.current;
+    if (!virtual?.scrollElement || !columns) return false;
+    const block = blocks.findIndex(b => b.section.key === key && (index === undefined
+      ? b.kind === "header" : b.kind === "images" && b.start === index - index % columns));
+    if (block < 0) return false;
+    const offset = virtual.measurementsCache[block]?.start;
+    if (offset === undefined) return false;
+    virtual.scrollToOffset(Math.max(0, offset - (index === undefined ? 0 : 56)));
+    return true;
+  }), [blocks, columns, virtualRef]);
   return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片" style={{ "--image-height": cardWidth + "px" } as CSSProperties}>
     <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} itemKey={index => {
       const block = blocks[index]; return `${block.section.key}:${block.kind}:${block.start}`;
@@ -123,7 +139,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
       return section.data?.totalCount ? 20 : 60;
     }} render={index => {
       const { section, kind } = blocks[index];
-      if (kind === "header") return <SectionHeader label={section.label!} count={section.count} suffix={section.suffix} expanded={section.expanded} onToggle={section.onToggle!} items={section.items} />;
+      if (kind === "header") return <SectionHeader albumKey={section.key} label={section.label!} count={section.count} suffix={section.suffix} expanded={section.expanded} onToggle={section.onToggle!} items={section.items} />;
       if (kind === "footer") return <MembersFooter data={section.data} onLoad={section.onLoad} />;
       return null;
     }} renderCells={index => {
@@ -139,7 +155,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
           key: section.key + ":" + (row?.id ?? "pending-" + index),
           style: { left: column * (cardWidth + GALLERY_GAP), width: cardWidth, paddingTop: 8 },
           content: row
-            ? <GalleryCard row={row} index={offset + index} section={selection} />
+            ? <GalleryCard row={row} albumKey={section.key} localIndex={index} index={offset + index} section={selection} />
             : <PendingCard section={section} page={page} />,
         };
       });

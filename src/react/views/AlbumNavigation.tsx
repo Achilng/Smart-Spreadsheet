@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentProps, type ReactNode } from "react";
-import { Bookmark, Copy, FileText, Folders, FolderInput, Images, MessagesSquare, Share, Table2, Wrench } from "lucide-react";
+import { Layers, Copy, FileText, Folders, FolderInput, Images, MessagesSquare, Share, Table2, Wrench } from "lucide-react";
 import { useWorkspace } from "../state/workspace";
 import { useLibrary } from "../state/library";
 import { useTasks } from "../state/tasks";
@@ -13,7 +13,7 @@ import { errorText } from "../../lib/utils/format";
 import { Menu } from "../ui/controls";
 import "../ui/album.css";
 
-const entries = [{ mode: "gallery", label: "画廊", Icon: Images }, { mode: "group", label: "分组", Icon: Folders }, { mode: "materials", label: "素材", Icon: Bookmark }, { mode: "table", label: "表格", Icon: Table2 }, { mode: "promptDocs", label: "文档", Icon: FileText }, { mode: "duplicates", label: "重复项", Icon: Copy }] as const;
+const entries = [{ mode: "gallery", label: "画廊", Icon: Images }, { mode: "group", label: "分组", Icon: Folders }, { mode: "materials", label: "素材", Icon: Layers }, { mode: "table", label: "表格", Icon: Table2 }, { mode: "promptDocs", label: "文档", Icon: FileText }, { mode: "duplicates", label: "重复项", Icon: Copy }] as const;
 
 const RailButton = forwardRef<HTMLButtonElement, ComponentProps<"button"> & { icon: ReactNode; label: string }>(function RailButton({ icon, label, className, ...props }, ref) {
   return <button ref={ref} type="button" className={`r-rail-item${className ? ` ${className}` : ""}`} {...props}>{icon}{label}</button>;

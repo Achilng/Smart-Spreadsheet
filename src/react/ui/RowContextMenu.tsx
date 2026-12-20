@@ -1,3 +1,4 @@
+import { useBookmarkActions } from "./use-bookmark-actions";
 import { useState, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
 import { selectedRowIds, type RowRecord, type RowSelection } from "../../lib/api";
@@ -14,7 +15,7 @@ import { GlidePill } from "./controls";
 
 type MenuTarget = { selection: RowSelection; count: number };
 
-export function RowContextMenu({ row, children }: { row: RowRecord; children: ReactElement }) {
+export function RowContextMenu({ row, children, albumKey, index }: { row: RowRecord; children: ReactElement; albumKey?: string; index: number }) {
   const [target, setTarget] = useState<MenuTarget | null>(null);
   return <ContextMenu.Root onOpenChange={open => {
     if (!open) return;
@@ -27,12 +28,13 @@ export function RowContextMenu({ row, children }: { row: RowRecord; children: Re
     if (count === 2 && selection.kind === "explicit") selection.rowIds = [...useSelection.getState().ids];
     setTarget({ selection, count });
   }}><ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-    {target && <RowMenuContent row={row} target={target} />}
+    {target && <RowMenuContent row={row} target={target} albumKey={albumKey} index={index} />}
   </ContextMenu.Root>;
 }
 
 // Virtualized cards can mount in large batches. Build actions only on first use.
-function RowMenuContent({ row, target }: { row: RowRecord; target: MenuTarget }) {
+function RowMenuContent({ row, target, albumKey, index }: { row: RowRecord; target: MenuTarget; albumKey?: string; index: number }) {
+  const bookmark = useBookmarkActions({ rowId: row.id, key: albumKey, index });
   const busy = useTasks(state => state.busy);
   const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
   const action = (label: string, onSelect: () => void, disabled = false, danger = false) => <ContextMenu.Item className={`r-menu-item ${danger ? "is-danger" : ""}`} disabled={disabled} onSelect={() => {
@@ -41,6 +43,8 @@ function RowMenuContent({ row, target }: { row: RowRecord; target: MenuTarget })
   }}>{label}</ContextMenu.Item>;
   return <ContextMenu.Portal>
     <ContextMenu.Content className="r-menu" collisionPadding={8}>
+      {bookmark.actions.map(item => <ContextMenu.Item className="r-menu-item" key={item.label} disabled={busy} onSelect={item.action}>{item.label}</ContextMenu.Item>)}
+      <ContextMenu.Separator className="r-menu-separator" />
       {action("复制 Prompt", () => void copyRowPrompt(row), !row.positivePrompt?.trim())}
       {action("导出原图", () => void exportOriginalImage(row), !hasImage || busy)}
       {action("复制文件地址", () => void copyRowFilePath(row), !hasImage)}

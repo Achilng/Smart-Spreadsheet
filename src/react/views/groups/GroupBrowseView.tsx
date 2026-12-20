@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, LayoutGrid, List } from "lucide-react";
 import type { GroupSummary } from "../../../lib/api";
 import { errorText } from "../../../lib/utils/format";
-import { loadGroupMembers, loadGroups, renameExistingGroup, syncGroups, toggleGroup, useGroups } from "../../state/groups";
+import { orderedGroups, loadGroupMembers, loadGroups, renameExistingGroup, syncGroups, toggleGroup, useGroups } from "../../state/groups";
 import { hasActiveFilters, useLibrary, useRows } from "../../state/library";
 import { runTask, useTasks } from "../../state/tasks";
 import { Button, Input, Menu, Modal, SearchField, Segmented, Select, type MenuItem } from "../../ui/controls";
@@ -26,7 +26,7 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
   const setSearch = (value: string) => useGroups.setState({ search: value });
   useEffect(() => { syncGroups(); }, [resetToken, query, directory]);
   const showUngrouped = groups.ungroupedCount > 0 && "未分组".includes(search.trim());
-  const sorted = useMemo(() => (groups.sortByCount ? [...groups.visibleGroups].sort((a, b) => b.memberCount - a.memberCount) : groups.visibleGroups).filter(group => group.name.toLocaleLowerCase().includes(search.toLocaleLowerCase().trim())), [groups.visibleGroups, groups.sortByCount, search]);
+  const sorted = useMemo(() => orderedGroups(groups.visibleGroups, groups.sortByCount, search), [groups.visibleGroups, groups.sortByCount, search]);
   const opened = groups.expanded[0];
   const albumOpen = shelf && Boolean(opened);
   // Remount the viewport per destination so layout clamping cannot overwrite the page we just left.
@@ -69,7 +69,7 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
     <FilterLayout>
     {groups.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{groups.error}</p><Button onClick={() => void loadGroups()}>重试</Button></div>}
     {groups.loading && !groups.list.length && <p className="r-group-status" role="status">正在加载分组…</p>}
-    {albumOpen ? <AlbumGallery key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
+    {albumOpen ? <AlbumGallery albumKey={opened} key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
       data={groups.members[opened]} scope="groups" onLoad={page => void loadGroupMembers(opened, page)} /> :
     <SectionList key={`${directory}:${positionKey}`} positionKey={positionKey} loading={groups.loading || groups.expanded.some(key => !groups.members[key] || groups.members[key].loading)} version={groups.version}>
       {!albumOpen && !sorted.length && !showUngrouped && !groups.loading && !groups.error && <p className="r-group-status">{hasActiveFilters(query) || search.trim() ? "没有符合筛选条件的分组。" : "暂无图片分组。"}</p>}
