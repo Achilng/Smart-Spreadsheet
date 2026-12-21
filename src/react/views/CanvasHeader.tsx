@@ -1,4 +1,4 @@
-import { Eye, Grid2X2, SlidersHorizontal, X } from "lucide-react";
+import { Eye, Grid2X2, Lock, SlidersHorizontal, X } from "lucide-react";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { clearFilters, hasActiveFilters, setQuery, useRows } from "../state/library";
@@ -151,8 +151,10 @@ export function GalleryLabelToggle() {
       document.removeEventListener("visibilitychange", reset);
     };
   }, []);
-  return <Hint text={pinned ? "已固定显示图片标签，点击取消固定" : "悬停或按住 Alt 预览所有图片的标签和模型版本，点击固定显示"}>
-    <Button variant="ghost" size="icon" className="r-gallery-label-toggle" aria-label="固定显示图片标签和模型版本"
+  const label = pinned ? "解锁标签" : held ? "锁定标签" : "图片标签";
+  const Icon = held || pinned ? Lock : Eye;
+  return <Hint text={pinned ? "点击解锁，恢复悬停预览" : held ? "点击锁定，松开 Alt 后继续显示标签和模型版本" : "悬停或按住 Alt 预览所有图片的标签和模型版本，点击锁定"}>
+    <Button variant={held && !pinned ? "primary" : "ghost"} className="r-gallery-label-toggle"
       aria-pressed={pinned} data-visible={pinned || hovered || held}
       onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true); }}
       onPointerLeave={() => setHovered(false)} onPointerCancel={() => setHovered(false)}
@@ -160,7 +162,7 @@ export function GalleryLabelToggle() {
         setHovered(false);
         useWorkspace.setState({ galleryLabelsPinned: !pinned });
       }}>
-      <Eye size={16} aria-hidden="true" />
+      <Icon size={15} aria-hidden="true" />{label}
     </Button>
   </Hint>;
 }
