@@ -1,5 +1,49 @@
 import { REVIEW, validateResult, cleanReviews, statistics, visibleIndices } from './core.mjs';
 const $ = id => document.getElementById(id);
+bindListTooltip($('list'));
+
+// A single floating label stays outside the scrolling list.
+function bindListTooltip(list) {
+  const tip = document.createElement('div');
+  tip.id = 'list-tooltip';
+  tip.setAttribute('role', 'tooltip');
+  let active, timer;
+  function hide() {
+    clearTimeout(timer);
+    active?.removeAttribute('aria-describedby');
+    active = null;
+    tip.remove();
+  }
+  function enter(event) {
+    const button = event.target.closest('[data-tooltip]');
+    if (!button || button === active || event.pointerType === 'touch') return;
+    if (event.type === 'focusin' && !button.matches(':focus-visible')) return;
+    hide();
+    active = button;
+    timer = setTimeout(() => {
+      if (!button.isConnected || !button.dataset.tooltip || !button.getClientRects().length) return hide();
+      tip.textContent = button.dataset.tooltip;
+      document.body.append(tip);
+      button.setAttribute('aria-describedby', tip.id);
+      const box = button.getBoundingClientRect();
+      const left = box.left + (box.width - tip.offsetWidth) / 2;
+      const top = box.top - tip.offsetHeight - 7;
+      tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + 'px';
+      tip.style.top = (top >= 8 ? top : Math.min(box.bottom + 7, innerHeight - tip.offsetHeight - 8)) + 'px';
+    }, event.type === 'focusin' ? 80 : 440);
+  }
+  list.addEventListener('pointerover', enter);
+  list.addEventListener('pointerout', event => { if (!active?.contains(event.relatedTarget)) hide(); });
+  list.addEventListener('focusin', enter);
+  list.addEventListener('focusout', hide);
+  list.addEventListener('pointerdown', hide);
+  document.addEventListener('keydown', hide);
+  document.addEventListener('scroll', hide, true);
+  window.addEventListener('resize', hide);
+  window.addEventListener('blur', hide);
+  new MutationObserver(() => { if (active && !active.isConnected) hide(); }).observe(list, { childList: true });
+}
+
 const config = await (await fetch('/config')).json();
 const pendingSaves = new Map(); let saving = false;
 async function serverJson(url, options) { const response = await fetch(url, options); if (!response.ok) throw Error(await response.text()); return response.json(); }
@@ -77,7 +121,7 @@ function renderList(list) {
   for (const i of list) {
     const item = doc.items[i], state = item.status === 'error' ? 'error' : reviews[i]?.decision || 'pending';
     const button = document.createElement('button'); button.className = 'sample' + (i === cursor ? ' active' : '');
-    button.setAttribute('aria-current', String(i === cursor)); button.title = `第 ${i + 1} 条 · ${labels[state]}`;
+    button.setAttribute('aria-current', String(i === cursor)); button.dataset.tooltip = `第 ${i + 1} 条 · ${labels[state]}`;
     const top = document.createElement('div'); top.className = 'sample-top';
     const number = document.createElement('span'); number.textContent = String(i + 1).padStart(3, '0');
     const badge = document.createElement('span'); badge.className = 'badge ' + state; badge.textContent = labels[state];

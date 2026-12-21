@@ -2,6 +2,50 @@
   const host = document.createElement('details'); host.className = 'live-workspace'; host.setAttribute('aria-label', '并行工作区');
   host.innerHTML = `<summary class="live-heading"><strong>请求详情 · 点击展开</strong><span id="live-connection">等待任务</span></summary><div class="row"><button id="live-prev" type="button">上一页</button><small id="live-page"></small><button id="live-next" type="button">下一页</button></div><div class="live-lanes" id="live-lanes"></div><div class="live-note" id="live-note">开始后显示实时通道，点选通道查看原文。</div><section class="live-inspector" id="live-inspector" hidden><div class="live-inspector-head"><span id="live-title"></span><select id="live-item" aria-label="查看本批条目"><option value="">跟随当前输出</option></select><button id="live-close">收起详情</button></div><div class="live-inspector-body"><div><small>正向提示词原文</small><div class="live-text" id="live-source"></div></div><div><small id="live-status">提取片段</small><div class="live-text" id="live-result"></div></div></div></section>`;
   $('message').before(host);
+  bindListTooltip($('live-lanes'));
+
+  // A single floating label stays outside the scrolling list.
+  function bindListTooltip(list) {
+    const tip = document.createElement('div');
+    tip.id = 'list-tooltip';
+    tip.setAttribute('role', 'tooltip');
+    let active, timer;
+    function hide() {
+      clearTimeout(timer);
+      active?.removeAttribute('aria-describedby');
+      active = null;
+      tip.remove();
+    }
+    function enter(event) {
+      const button = event.target.closest('[data-tooltip]');
+      if (!button || button === active || event.pointerType === 'touch') return;
+      if (event.type === 'focusin' && !button.matches(':focus-visible')) return;
+      hide();
+      active = button;
+      timer = setTimeout(() => {
+        if (!button.isConnected || !button.dataset.tooltip || !button.getClientRects().length) return hide();
+        tip.textContent = button.dataset.tooltip;
+        document.body.append(tip);
+        button.setAttribute('aria-describedby', tip.id);
+        const box = button.getBoundingClientRect();
+        const left = box.left + (box.width - tip.offsetWidth) / 2;
+        const top = box.top - tip.offsetHeight - 7;
+        tip.style.left = Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8)) + 'px';
+        tip.style.top = (top >= 8 ? top : Math.min(box.bottom + 7, innerHeight - tip.offsetHeight - 8)) + 'px';
+      }, event.type === 'focusin' ? 80 : 440);
+    }
+    list.addEventListener('pointerover', enter);
+    list.addEventListener('pointerout', event => { if (!active?.contains(event.relatedTarget)) hide(); });
+    list.addEventListener('focusin', enter);
+    list.addEventListener('focusout', hide);
+    list.addEventListener('pointerdown', hide);
+    document.addEventListener('keydown', hide);
+    document.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    window.addEventListener('blur', hide);
+    new MutationObserver(() => { if (active && !active.isConnected) hide(); }).observe(list, { childList: true });
+  }
+
   const lanes = new Map(), phases = {waiting:'等待输出',streaming:'正在输出',receiving:'已校验 · 继续接收',retry:'等待重试',completed:'本批完成',error:'本批有失败',paused:'已暂停'};
   let jobId = '', offset = 0, connectedOffset = -1, connection, slot = null, snapshot, detailKey = '', detailSerial = 0, detailBusy = false;
   function clear() { lanes.clear(); $('live-lanes').replaceChildren(); slot = null; snapshot = null; detailKey = ''; ++detailSerial; $('live-inspector').hidden = true; }
@@ -22,7 +66,8 @@
       const doneChanged = ui.done !== undefined && lane.done > ui.done && ui.call === lane.call;
       ui.done = lane.done; ui.call = lane.call;
       ui.button.dataset.state = lane.phase; ui.button.setAttribute('aria-pressed',String(slot === lane.slot));
-      ui.label.textContent = (lane.channelName ? lane.channelName + ' · ' : '') + (lane.current ? `第 ${lane.current.number} 条 · ${phases[lane.phase]}` : phases[lane.phase]); ui.button.title = lane.model || '';
+      ui.label.textContent = (lane.channelName ? lane.channelName + ' · ' : '') + (lane.current ? `第 ${lane.current.number} 条 · ${phases[lane.phase]}` : phases[lane.phase]);
+      ui.button.dataset.tooltip = lane.model || '';
       ui.count.textContent = `${lane.done}/${lane.total}`;
       ui.preview.textContent = lane.current?.text || (lane.current?.state === 'none' ? '未发现画风提示词' : lane.mode === 'buffered' ? '接口不支持流式 · 等待整批返回' : lane.phase === 'retry' ? '保留成功项，仅重试未完成内容' : '等待模型返回内容…');
       if (ui.segments.children.length !== lane.total) ui.segments.replaceChildren(...Array.from({length:lane.total},()=>{const s=document.createElement('span');s.className='live-segment';return s}));
