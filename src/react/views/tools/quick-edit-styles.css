@@ -10,7 +10,7 @@
 .qe-step { display:flex; gap:11px; align-items:flex-start; margin-bottom:14px; }
 .qe-step>span { display:grid; place-items:center; flex:none; width:26px; height:26px; border-radius:50%; color:var(--accent-hover); background:var(--selected-wash); font-weight:600; font-size:var(--font-sm); }
 .qe-step p,.qe-preview-heading p { font-size:var(--font-sm); color:var(--text-3); line-height:1.6; margin-top:3px; }
-.qe-card textarea { resize:vertical; min-height:88px; max-height:360px; line-height:1.55; }
+.qe-card textarea { min-height:88px; max-height:min(360px, 45vh); line-height:1.55; }
 .qe-token-list { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 .qe-token-list span { overflow:hidden; max-width:100%; padding:3px 8px; border-radius:var(--radius-s); background:var(--selected-wash); color:var(--accent-hover); font-size:var(--font-sm); text-overflow:ellipsis; white-space:nowrap; }
 .qe-rules { display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:var(--font-xs); color:var(--text-3); line-height:1.6; }

@@ -197,7 +197,7 @@
   .ag-file-chip button:hover { background: var(--chat-hover); }
   .ag-file-note { font-size: 12px; color: var(--text-3); }
   .chat-composer:is(:hover, :focus-within) { border-color: var(--border-hover); }
-  .chat-composer textarea { display: block; width: 100%; min-height: 36px; max-height: min(220px, 23vh); padding: 4px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; resize: none; field-sizing: content; color: var(--text); font-size: var(--font-md); line-height: 1.6; overflow-y: auto; }
+  .chat-composer textarea { display: block; min-height: 36px; max-height: min(220px, 23vh); padding: 4px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; color: var(--text); font-size: var(--font-md); line-height: 1.6; }
   .chat-composer textarea:hover, .chat-composer textarea:focus, .chat-composer textarea:focus-visible { border: 0; box-shadow: none; outline: none; }
   .chat-composer textarea::placeholder { color: var(--text-3); }
   .composer-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }

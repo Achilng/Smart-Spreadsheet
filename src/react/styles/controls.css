@@ -102,7 +102,7 @@
 .r-input:focus { border-color: var(--border-hover); box-shadow: none; outline: none; }
 .r-input::placeholder { color: var(--text-4); }
 .r-input:disabled { opacity: .55; }
-.r-textarea { min-height: 90px; padding: 8px 11px; font-size: var(--font-md); line-height: 1.7; resize: vertical; }
+.r-textarea { min-height: calc(2lh + 18px); padding: 8px 11px; font-size: var(--font-md); line-height: 1.7; }
 
 /* Search-style fields in toolbars. */
 .r-input.is-pill {

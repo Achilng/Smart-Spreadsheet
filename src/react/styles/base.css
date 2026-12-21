@@ -130,6 +130,15 @@ input[type="text"]:focus, input[type="search"]:focus, input[type="number"]:focus
   box-shadow: none;
   outline: none;
 }
+textarea {
+  resize: none;
+  field-sizing: content;
+  width: 100%;
+  min-width: 0;
+  max-height: min(420px, 45vh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 input::placeholder, textarea::placeholder { color: var(--text-4); }
 
 select {

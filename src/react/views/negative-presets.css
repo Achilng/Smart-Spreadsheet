@@ -21,7 +21,7 @@
 .rn-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); }
 .rn-form label { display: grid; gap: 4px; }
 .rn-form label > span { color: var(--text-2); font-size: var(--font-xs); font-weight: 600; }
-.rn-form textarea { resize: vertical; min-height: 72px; }
+.rn-form textarea { min-height: 72px; }
 .rn-form-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .rn-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: min(56vh, 520px); overflow: auto; }
 .rn-item { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-s); }
