@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { setFavorite, type RowRecord } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
@@ -89,7 +89,12 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
     : useSelection.getState().anchor !== null;
   const dragged = useRef(false);
   const badge = modelVersionBadge(row.generationModel);
-  const tagCount = row.tags.length + Number(!!row.originalMissing) + Number(!!row.artistRepresentative) + Number(!!vibeCount);
+  const statusCount = Number(!!row.originalMissing) + Number(!!row.artistRepresentative) + Number(!!vibeCount);
+  const tagCount = row.tags.length + statusCount;
+  const [firstTag, secondTag] = row.tags.slice(0, 2).map(tag => {
+    const tone = tagColorFor(tag, tags);
+    return <span key={tag} className="r-card-tag" style={{ backgroundColor: tone.background, color: tone.text }}>{tag}</span>;
+  });
   return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting} data-located={located && active}>
     <RowContextMenu row={row} index={localIndex ?? index} albumKey={albumKey}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
@@ -105,13 +110,14 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
       <span className="r-card-meta">
         <ImageNumber id={row.id} card />
         {tagCount > 0 && <span className="r-card-tags">
+          {firstTag}
           {row.originalMissing && <OriginalMissingBadge />}
-          {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
           {!!vibeCount && <span className="vibe-badge">VIBE ×{vibeCount}</span>}
-          {row.tags.slice(0, 2).map(tag => (
-            <span key={tag} className="r-card-tag" style={{ "--tag-color": tagColorFor(tag, tags).background } as CSSProperties}>{tag}</span>
-          ))}
+          {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
+          {secondTag}
           {row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}
+          {tagCount > 3 && statusCount > 0 && <span className="r-tag-more r-tag-after-three">+{tagCount - 3}</span>}
+          {tagCount > 2 && <span className="r-tag-more r-tag-after-two">+{tagCount - 2}</span>}
           {tagCount > 1 && <span className="r-tag-more r-tag-rest">+{tagCount - 1}</span>}
           {tagCount > 1 && <span className="r-tag-more r-tag-total">+{tagCount}</span>}
         </span>}
