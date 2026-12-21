@@ -1,11 +1,11 @@
-import { Grid2X2, SlidersHorizontal, X } from "lucide-react";
+import { Eye, Grid2X2, SlidersHorizontal, X } from "lucide-react";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { clearFilters, hasActiveFilters, setQuery, useRows } from "../state/library";
 import { useWorkspace } from "../state/workspace";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { formatCount } from "../../lib/utils/format";
-import { Button, Slider } from "../ui/controls";
+import { Button, Hint, Slider } from "../ui/controls";
 import { ImageSortMenu } from "../ui/ImageSortMenu";
 import { libraryFilterLabel } from "../../lib/utils/library-filters";
 import { useGroups } from "../state/groups";
@@ -118,6 +118,53 @@ export function ImageFilterToggle({ filtersOpen, onFilters }: FilterToggleProps)
   </Button>;
 }
 
+export function GalleryLabelToggle() {
+  const pinned = useWorkspace(state => state.galleryLabelsPinned);
+  const [hovered, setHovered] = useState(false);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    // Give Alt+Arrow navigation time to start without flashing the labels.
+    let timer: number | undefined;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      setHeld(false);
+    };
+    const reset = () => { cancel(); setHovered(false); };
+    const down = (event: KeyboardEvent) => {
+      if (event.key !== "Alt") { if (event.altKey) cancel(); return; }
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest("input, textarea, select"))) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setHeld(true), 140);
+    };
+    const up = (event: KeyboardEvent) => { if (event.key === "Alt") cancel(); };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", reset);
+    document.addEventListener("visibilitychange", reset);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", reset);
+      document.removeEventListener("visibilitychange", reset);
+    };
+  }, []);
+  return <Hint text={pinned ? "已固定显示图片标签，点击取消固定" : "悬停或按住 Alt 预览所有图片的标签和模型版本，点击固定显示"}>
+    <Button variant="ghost" size="icon" className="r-gallery-label-toggle" aria-label="固定显示图片标签和模型版本"
+      aria-pressed={pinned} data-visible={pinned || hovered || held}
+      onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true); }}
+      onPointerLeave={() => setHovered(false)} onPointerCancel={() => setHovered(false)}
+      onClick={() => {
+        setHovered(false);
+        useWorkspace.setState({ galleryLabelsPinned: !pinned });
+      }}>
+      <Eye size={16} aria-hidden="true" />
+    </Button>
+  </Hint>;
+}
+
 export function CanvasSizeControl({ isTable = false }: { isTable?: boolean }) {
   const size = useWorkspace(state => isTable ? state.tableRowHeight : state.galleryCardSize);
   const setSize = useWorkspace(state => state.setSize);
@@ -161,6 +208,7 @@ export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const isTable = view === "table";
   if (view !== "gallery" && !isTable) return null;
   return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张符合条件</span></h1><div className="r-page-actions">
+    {!isTable && <GalleryLabelToggle />}
     <CanvasSizeControl isTable={isTable} />
     <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
     <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />

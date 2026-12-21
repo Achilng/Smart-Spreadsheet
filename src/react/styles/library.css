@@ -225,6 +225,8 @@
   opacity: 0;
   transition: opacity 140ms ease-out;
 }
+.r-gallery-label-toggle[data-visible="true"] { color: var(--accent-hover); }
+.r-main-area:has(.r-gallery-label-toggle[data-visible="true"]) :is(.r-card-tags, .r-card-meta .version-badge),
 .r-card:is(:hover, :has(:focus-visible)) :is(.r-card-tags, .r-card-meta .version-badge) { opacity: 1; }
 .r-card:hover :is(.r-card-tags, .r-card-meta .version-badge) { transition-delay: 90ms; }
 

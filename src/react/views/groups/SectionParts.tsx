@@ -17,13 +17,13 @@ import { Button, Menu, RightClickMenu, type MenuItem } from "../../ui/controls";
 import { useNavigation } from "../../state/navigation";
 import { VirtualRows } from "../../ui/VirtualRows";
 import { ImageSortMenu } from "../../ui/ImageSortMenu";
-import { CanvasSizeControl } from "../CanvasHeader";
+import { CanvasSizeControl, GalleryLabelToggle } from "../CanvasHeader";
 
 export function SectionToolbar() {
   const sort = useRows(state => state.query.sort);
   return <div className="r-page-toolbar">
     <span>组内图片排序</span><ImageSortMenu value={sort} onChange={sort => setQuery({ sort })} />
-    <span className="r-toolbar-spacer" /><CanvasSizeControl />
+    <span className="r-toolbar-spacer" /><GalleryLabelToggle /><CanvasSizeControl />
   </div>;
 }
 
