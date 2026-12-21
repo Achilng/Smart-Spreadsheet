@@ -14,6 +14,7 @@ import { modelComparisonTier, modelVersionBadge } from "../utils/model-version";
 import { negativeKey, type NegativePreset } from "../api/negative-presets";
 import { compareFields, fieldValue, type CompareField, type CompareOptions } from "../api/compare-conditions";
 import { splitListText } from "../utils/list-text";
+import { searchRowId } from "../utils/library-query";
 import { createLlmMock } from "./llm-mock";
 
 interface MockRow {
@@ -278,7 +279,11 @@ export function installIpcMock(): void {
   const normalizeTags = (values: string[]) => [...new Set(values.map(value => value.trim()).filter(Boolean))];
   const rowPage = (rows: RowRecord[], offset: number, limit: number) => ({ rows: rows.slice(offset, offset + limit), totalCount: rows.length, offset, limit, hasMore: offset + limit < rows.length });
   // Mock rows share their update time, so recentlyUpdated uses the same ID tie-break as SQL.
-  const sortMemberRows = (rows: RowRecord[], sort: unknown) => [...rows].sort((a, b) => sort === "timeDesc" || sort === "recentlyUpdated" ? b.id - a.id : a.id - b.id);
+  const sortMemberRows = (rows: RowRecord[], sort: unknown, search?: string) => {
+    const id = searchRowId(search);
+    return [...rows].sort((a, b) => Number(b.id === id) - Number(a.id === id)
+      || (sort === "timeDesc" || sort === "recentlyUpdated" ? b.id - a.id : a.id - b.id));
+  };
   window.__mockCalls = [];
   window.__mockDelayMs = Number(new URLSearchParams(location.search).get("mockDelay") ?? 0);
   window.__mockFailNext = params.get("failNext") ?? undefined;
@@ -328,8 +333,10 @@ export function installIpcMock(): void {
     }
   };
   const filteredRows = (query: Partial<RowQuery>) => {
-    const search = (query.search ?? "").toLowerCase();
-    return libraryRows.filter(row => (!search || `${row.imagePath} ${row.positivePrompt} ${row.characterPrompt} ${row.artists}`.toLowerCase().includes(search))
+    const search = (query.search ?? "").trim().toLowerCase();
+    const id = searchRowId(search);
+    const exact = id !== null && search.startsWith("#");
+    return libraryRows.filter(row => (!search || row.id === id || (!exact && [row.imagePath, row.positivePrompt, row.characterPrompt, row.negativePrompt, row.note, row.artists].some(value => value?.toLowerCase().includes(search))))
       && (!query.untaggedOnly || row.tags.length === 0)
       && (!query.artistFilter || row.artists === query.artistFilter)
       && (!query.singleArtistOnly || (row.artists ?? "").split("\n").filter(Boolean).length === 1)
@@ -467,10 +474,13 @@ export function installIpcMock(): void {
   const representativeRows = (query: Partial<RowQuery>) => {
     const seen = new Set<string>();
     const filtered = filteredRows(query);
+    const id = searchRowId(query.search);
+    const hit = id === null ? undefined : filtered.find(row => row.id === id);
     const marked = new Map(filtered.filter(row => row.artistRepresentative).map(row => [row.artists?.trim(), row.id]));
     return filtered.filter(row => {
       const key = query.groupView ? row.groupId === null ? null : `group:${row.groupId}` : clusterKey(row, query.dedupe);
       if (key === null) return true;
+      if (hit && key === (query.groupView ? `group:${hit.groupId}` : clusterKey(hit, query.dedupe))) return row === hit;
       if (!query.groupView && query.dedupe === "artists" && marked.has(key)) return marked.get(key) === row.id;
       if (seen.has(key)) return false;
       seen.add(key); return true;
@@ -594,7 +604,7 @@ export function installIpcMock(): void {
           const rows = payload.albumKey === null ? representativeRows(query)
             : payload.mode === "none" ? filteredRows(query).filter(row => String(row.groupId ?? "ungrouped") === payload.albumKey)
             : clustersFor(query, payload.mode).get(String(payload.albumKey)) ?? [];
-          const ordered = sortMemberRows(rows, payload.sort);
+          const ordered = sortMemberRows(rows, payload.sort, query.search);
           for (const id of payload.ids as number[]) {
             const index = ordered.findIndex(row => row.id === id);
             if (index >= 0) return [id, index];
@@ -610,7 +620,7 @@ export function installIpcMock(): void {
         }
         case "query_rows": {
           const query = payload.query as RowQuery;
-          const rows = sortMemberRows(representativeRows(query), payload.sort);
+          const rows = sortMemberRows(representativeRows(query), payload.sort, query.search);
           return { rows: structuredClone(rows.slice(query.offset, query.offset + query.limit)), totalCount: rows.length, offset: query.offset, limit: query.limit, hasMore: query.offset + query.limit < rows.length };
         }
         case "get_rows_by_ids": return structuredClone(libraryRows.filter(row => (payload.rowIds as number[]).includes(row.id)));
@@ -660,7 +670,7 @@ export function installIpcMock(): void {
           }
           return states.length;
         }
-        case "get_row_index": return (payload.sort === "timeDesc" ? [...libraryRows].reverse() : libraryRows).findIndex(row => row.id === payload.rowId);
+        case "get_row_index": return sortMemberRows(libraryRows, payload.sort).findIndex(row => row.id === payload.rowId);
         case "list_tags": return [...knownTags].map(name => ({ name, rowCount: libraryRows.filter(row => row.tags.includes(name)).length }));
         case "create_tag": { const name = String(payload.name).trim(); if (!name) throw new Error("Tag 不能为空"); const added = !knownTags.has(name); knownTags.add(name); return added; }
         case "delete_tag": { const name = String(payload.name); const removed = knownTags.delete(name); for (const item of [...libraryRows, ...materials]) item.tags = item.tags.filter(tag => tag !== name); return removed; }
@@ -845,15 +855,15 @@ export function installIpcMock(): void {
           const groups = clusters ? [] : filteredRows(query);
           return (payload.keys as string[]).map(key => {
             const rows = clusters ? clusters.get(key) ?? [] : groups.filter(row => String(row.groupId ?? "ungrouped") === key);
-            return sortMemberRows(rows, payload.sort).slice(0, 3).map(row => [row.id, Boolean(row.imagePath?.trim() || row.storedImagePath?.trim())]);
+            return sortMemberRows(rows, payload.sort, query.search).slice(0, 3).map(row => [row.id, Boolean(row.imagePath?.trim() || row.storedImagePath?.trim())]);
           });
         }
         case "get_group_members": {
           const rows = payload.query ? filteredRows(payload.query as RowQuery) : libraryRows;
-          return rowPage(sortMemberRows(rows.filter(row => row.groupId === payload.groupId), payload.sort), Number(payload.offset), Number(payload.limit));
+          return rowPage(sortMemberRows(rows.filter(row => row.groupId === payload.groupId), payload.sort, (payload.query as RowQuery | undefined)?.search), Number(payload.offset), Number(payload.limit));
         }
         case "list_dedupe_clusters": return [...clustersFor(payload.query as RowQuery, payload.dedupe)].map(([key, rows]) => ({ key, memberCount: rows.length, alias: aliases.get(`${payload.dedupe}:${key}`) ?? null }));
-        case "get_dedupe_cluster_members": return rowPage(sortMemberRows(clustersFor(payload.query as RowQuery, payload.dedupe).get(String(payload.key)) ?? [], payload.sort), Number(payload.offset), Number(payload.limit));
+        case "get_dedupe_cluster_members": return rowPage(sortMemberRows(clustersFor(payload.query as RowQuery, payload.dedupe).get(String(payload.key)) ?? [], payload.sort, (payload.query as RowQuery).search), Number(payload.offset), Number(payload.limit));
         case "set_dedupe_alias": { const key = `${payload.dedupe}:${payload.key}`; const alias = String(payload.alias).trim(); if (alias) aliases.set(key, alias); else aliases.delete(key); return null; }
         case "list_distinct_artists": return ["artist:alpha", "artist:beta"];
         case "list_negative_presets": return negativePresets.map(withNegativeCount);

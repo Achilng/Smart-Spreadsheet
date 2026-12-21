@@ -9,6 +9,16 @@ pub(super) const SEARCH_COLUMNS: [&str; 6] = [
     "artists",
 ];
 
+/// Only a whole decimal number (optionally prefixed by '#') refers to an image.
+pub(super) fn search_row_id(search: &str) -> Option<i64> {
+    let input = search.trim();
+    let digits = input.strip_prefix('#').unwrap_or(input);
+    if !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 // Keep query normalization compatible with the existing separator-insensitive search.
 #[cfg(test)]
 pub(super) const SEARCH_SEPARATORS: &str = " \t\n\r\u{000B}\u{000C}\u{0085}\u{00A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000},，_-";

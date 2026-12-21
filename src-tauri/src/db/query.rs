@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::library_filters::{LibraryFilter, append_library_filters};
 use super::tags::normalize_tags;
-use super::search::{SEARCH_COLUMNS, is_search_separator, normalize_search, prepare_search_text};
+use super::search::{SEARCH_COLUMNS, is_search_separator, normalize_search, prepare_search_text, search_row_id};
 #[cfg(test)]
 use super::search::SEARCH_SEPARATORS;
 use super::{Database, DatabaseError};
@@ -176,6 +176,7 @@ impl Database {
             query.limit,
             offset,
             sort,
+            Some(query),
         )?;
         let mut rows = query_page_metadata(&self.connection)?;
         attach_page_tags(&self.connection, &mut rows)?;
@@ -252,7 +253,7 @@ impl Database {
             });
         }
         self.ensure_filtered_rows(query)?;
-        let order = sort_order_sql(sort, "rows");
+        let order = query_order_sql(sort, Some(query));
         let mut values = Vec::new();
         let predicate = match (album_key, dedupe_identity(mode)) {
             (None, _) => "1".to_owned(),
@@ -298,7 +299,7 @@ impl Database {
         self.ensure_filtered_rows(query)?;
         let mut values = Vec::with_capacity(keys.len());
         let mut statements = Vec::with_capacity(keys.len());
-        let order = sort_order_sql(sort, "rows");
+        let order = query_order_sql(sort, Some(query));
         let updated = if sort == SortMode::RecentlyUpdated { "COALESCE(rows.updated_at, '')" } else { "NULL" };
         for (slot, key) in keys.iter().enumerate() {
             let predicate = match dedupe_identity(mode) {
@@ -328,7 +329,9 @@ impl Database {
             SortMode::TimeDesc => "id DESC",
             SortMode::RecentlyUpdated => "modified DESC, id DESC",
         };
-        let sql = format!("{} ORDER BY slot, {sorted}", statements.join(" UNION ALL "));
+        let priority = search_row_id(&query.search)
+            .map(|id| format!("(id = {id}) DESC, ")).unwrap_or_default();
+        let sql = format!("SELECT * FROM ({}) ORDER BY slot, {priority}{sorted}", statements.join(" UNION ALL "));
         let mut statement = self.connection.prepare(&sql)?;
         let mut rows = statement.query(params_from_iter(values))?;
         let mut covers = vec![Vec::new(); keys.len()];
@@ -450,6 +453,7 @@ impl Database {
             limit,
             offset_i64,
             sort,
+            query,
         )?;
 
         let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
@@ -648,6 +652,7 @@ impl Database {
             limit,
             offset_i64,
             sort,
+            Some(query),
         )?;
 
         let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
@@ -832,15 +837,22 @@ pub(super) fn populate_filtered_rows(
     predicate = append_library_filters(predicate, filters, &mut filter_params);
 
     let search_lower = search.trim().to_lowercase();
-    let has_search = !search_lower.is_empty();
-    if has_search {
+    let search_id = search_row_id(search);
+    let exact_only = search_id.is_some() && search_lower.starts_with('#');
+    let text_search = !search_lower.is_empty() && !exact_only;
+    if let Some(id) = search_id.filter(|_| exact_only) {
+        predicate = format!("({predicate}) AND rows.id = {id}");
+    } else if text_search {
         prepare_search_text(connection)?;
         create_filtered_rows_table(connection, "temp.query_search_matches")?;
         let compact_parameter = filter_params.len() + 1;
         let match_parameter = |parameter| SEARCH_COLUMNS.iter()
             .map(|c| format!("INSTR(search_text.{c}, ?{parameter}) > 0"))
             .collect::<Vec<_>>().join(" OR ");
-        let full = match_parameter(compact_parameter);
+        let mut full = match_parameter(compact_parameter);
+        if let Some(id) = search_id {
+            full = format!("rows.id = {id} OR ({full})");
+        }
         let mut tokens: Vec<&str> = search_lower
             .split(is_search_separator)
             .filter(|token| !token.is_empty())
@@ -874,11 +886,15 @@ pub(super) fn populate_filtered_rows(
         filter_params.clear();
     }
 
+    // Keep the exact match as its group's representative, without adding a duplicate.
+    let preferred = search_id
+        .map(|id| format!("MIN(CASE WHEN id = {id} THEN id END)"))
+        .unwrap_or_else(|| "NULL".to_owned());
     if group_view {
         connection.execute(
             &format!(
                 "INSERT INTO {target_table}(id)
-                 SELECT MIN(rows.id) FROM rows
+                 SELECT COALESCE({preferred}, MIN(id)) FROM rows
                  WHERE ({predicate}) AND rows.group_id IS NOT NULL
                  GROUP BY rows.group_id
                  UNION ALL
@@ -915,7 +931,7 @@ pub(super) fn populate_filtered_rows(
                          )
                          SELECT id FROM filtered_rows WHERE dedupe_key IS NULL
                          UNION ALL
-                         SELECT COALESCE(MIN(representative_id), MIN(id))
+                         SELECT COALESCE({preferred}, MIN(representative_id), MIN(id))
                          FROM filtered_rows
                          WHERE dedupe_key IS NOT NULL
                          GROUP BY dedupe_key"
@@ -925,7 +941,7 @@ pub(super) fn populate_filtered_rows(
             }
         };
     }
-    if has_search {
+    if text_search {
         connection.execute_batch("DROP TABLE temp.query_search_matches")?;
     }
     Ok(())
@@ -937,8 +953,9 @@ fn create_page_rows(
     limit: u32,
     offset: i64,
     sort: SortMode,
+    query: Option<&RowQuery>,
 ) -> Result<(), rusqlite::Error> {
-    let order_by = sort_order_sql(sort, "rows");
+    let order_by = query_order_sql(sort, query);
     connection.execute(
         &format!(
             "INSERT INTO {PAGE_ROWS_TABLE}(ordinal, id)
@@ -951,6 +968,14 @@ fn create_page_rows(
         params![limit, offset],
     )?;
     Ok(())
+}
+
+fn query_order_sql(sort: SortMode, query: Option<&RowQuery>) -> String {
+    let order = sort_order_sql(sort, "rows");
+    match query.and_then(|q| search_row_id(&q.search)) {
+        Some(id) => format!("(rows.id = {id}) DESC, {order}"),
+        None => order,
+    }
 }
 
 fn sort_order_sql(sort: SortMode, rows_alias: &str) -> String {
