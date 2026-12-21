@@ -176,15 +176,14 @@
   text-overflow: ellipsis;
   backdrop-filter: var(--card-blur);
 }
+/* Keep the photograph visible through each badge, including on dark cards. */
+.r-card-meta {
+  --card-glass: rgb(255 255 255 / 66%);
+  --card-blur: blur(7px);
+  --card-ink: #1e293b;
+}
 .r-card-number, .r-card-meta .version-badge, .r-card-tags > span {
-  height: 22px;
-  padding: 2px 7px;
-  color: #fff;
-  background: #273245;
-  font-size: 13px;
-  font-weight: 700;
-  backdrop-filter: none;
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 62%), 0 1px 4px rgb(8 15 30 / 32%);
+  box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
 }
 .r-card-number, .r-card-meta .version-badge { flex: none; }
 .r-image-number {
@@ -209,16 +208,11 @@
 @container (width < 190px) {
   .r-card-number .r-number-match, .r-card-number:is(:hover, :focus-visible) .r-number-action { display: none; }
 }
-.rd-preview-badges .version-badge { margin-left: auto; color: #52316c; }
-.rd-preview-badges .version-badge[class*=" v45-"] { color: #253f78; }
-.rd-preview-badges .version-badge[class*=" v4-"] { color: #15544e; }
-.rd-preview-badges .version-badge.v3-anime { color: #204e35; }
-.rd-preview-badges .version-badge.v3-furry { color: #793616; }
-.r-card-meta .version-badge { margin-left: auto; background: #7138bd; }
-.r-card-meta .version-badge[class*=" v45-"] { background: #2459bb; }
-.r-card-meta .version-badge[class*=" v4-"] { background: #0e637c; }
-.r-card-meta .version-badge.v3-anime { background: #23653c; }
-.r-card-meta .version-badge.v3-furry { background: #9c4218; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge { margin-left: auto; color: #52316c; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge[class*=" v45-"] { color: #253f78; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge[class*=" v4-"] { color: #15544e; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge.v3-anime { color: #204e35; }
+:is(.r-card-meta, .rd-preview-badges) .version-badge.v3-furry { color: #793616; }
 /* Reverse wrapping keeps the category row above the number on every card. */
 .r-card-tags {
   display: flex;
@@ -233,20 +227,16 @@
   color: hsl(from var(--tag-color) h 54% 21%);
   background: color-mix(in srgb, var(--tag-color) 25%, rgb(255 255 255 / 64%));
 }
-.rd-preview-badges .missing-badge { background: rgb(255 218 211 / 78%); color: #77251e; }
-.r-card-tags .missing-badge { background: #ae322c; }
-.r-card-tags .r-representative-label { background: #ffda78; color: #432e0a; }
-.r-card-tags .vibe-badge { background: #006c61; }
+.r-card-tags .r-card-tag {
+  color: hsl(from var(--tag-color) h 52% 17%);
+  background: color-mix(in srgb, var(--tag-color) 19%, var(--card-glass));
+}
+:is(.r-card-tags, .rd-preview-badges) .missing-badge { background: rgb(255 218 211 / 78%); color: #77251e; }
+.r-card-tags .r-representative-label { color: #193e7d; }
+.r-card-tags .vibe-badge { color: #114943; }
 .r-card-tags .r-tag-more { flex: none; }
 .r-card-tags :is(.r-tag-after-three, .r-tag-after-two, .r-tag-rest, .r-tag-total) { display: none; }
-.r-card:has(.r-card-tags, .version-badge) .r-thumb::after {
-  content: "";
-  position: absolute;
-  inset: 80% 0 0;
-  background: linear-gradient(transparent, rgb(10 18 35 / 30%));
-  pointer-events: none;
-}
-.r-card-tags, .r-card-meta .version-badge, .r-card .r-thumb::after {
+.r-card-tags, .r-card-meta .version-badge {
   opacity: var(--card-label-opacity, 0);
   transition: opacity 140ms ease-out var(--card-label-delay, 0ms);
 }

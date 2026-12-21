@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Star } from "lucide-react";
 import { setFavorite, type RowRecord } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
@@ -91,10 +91,9 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
   const badge = modelVersionBadge(row.generationModel);
   const statusCount = Number(!!row.originalMissing) + Number(!!row.artistRepresentative) + Number(!!vibeCount);
   const tagCount = row.tags.length + statusCount;
-  const [firstTag, secondTag] = row.tags.slice(0, 2).map(tag => {
-    const tone = tagColorFor(tag, tags);
-    return <span key={tag} className="r-card-tag" style={{ backgroundColor: tone.background, color: tone.text }}>{tag}</span>;
-  });
+  const [firstTag, secondTag] = row.tags.slice(0, 2).map(tag => (
+    <span key={tag} className="r-card-tag" style={{ "--tag-color": tagColorFor(tag, tags).background } as CSSProperties}>{tag}</span>
+  ));
   return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting} data-located={located && active}>
     <RowContextMenu row={row} index={localIndex ?? index} albumKey={albumKey}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
