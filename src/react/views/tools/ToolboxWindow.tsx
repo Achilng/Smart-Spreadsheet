@@ -1,6 +1,5 @@
 import { ConfirmationDialog } from "../../ui/ConfirmationDialog";
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
-import { Tooltip } from "radix-ui";
 import { Braces, CircleArrowUp, Combine, Database, FileOutput, ListFilter, Redo2, Search, ScanSearch, Settings2, Shuffle, Undo2, Workflow, type LucideIcon } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -81,13 +80,13 @@ export function ToolboxWindow() {
   }, []);
   useEffect(() => { if (!tasks.busy && deferred.current) { deferred.current = false; if (invalidateHistory.current) { clearHistory(); invalidateHistory.current = false; } void refreshToolboxSnapshot(); } }, [tasks.busy]);
   useEffect(() => { if (!library.loaded) return; const next = definition.requiresLibrary && !hasLibrary ? "jsonDedupe" : active; if (next !== active) setActive(next); setVisited(current => current.has(next) ? current : new Set([...current, next])); }, [library.loaded, active, definition.requiresLibrary, hasLibrary]);
-  return <Tooltip.Provider delayDuration={350}>
+  return <>
     <div className="rt-window">
       <header className="rt-titlebar" data-tauri-drag-region>
         <div className="rt-brand" data-tauri-drag-region>工具箱 <small data-tauri-drag-region>智能表格</small></div>
         <div className="rt-title-actions">
-          <Button variant="ghost" disabled={!history.undoCount || history.busy || tasks.busy} title={history.undoLabel ? `撤回：${history.undoLabel}（Ctrl+Z）` : "没有可撤回的操作"} onClick={() => void undoLastAction()}><Undo2 size={15} />撤回</Button>
-          <Button variant="ghost" disabled={!history.redoCount || history.busy || tasks.busy} title={history.redoLabel ? `重做：${history.redoLabel}（Ctrl+Y）` : "没有可重做的操作"} onClick={() => void redoLastAction()}><Redo2 size={15} />重做</Button>
+          <Button variant="ghost" disabled={!history.undoCount || history.busy || tasks.busy} data-tooltip={history.undoLabel ? `撤回：${history.undoLabel}（Ctrl+Z）` : "没有可撤回的操作"} onClick={() => void undoLastAction()}><Undo2 size={15} />撤回</Button>
+          <Button variant="ghost" disabled={!history.redoCount || history.busy || tasks.busy} data-tooltip={history.redoLabel ? `重做：${history.redoLabel}（Ctrl+Y）` : "没有可重做的操作"} onClick={() => void redoLastAction()}><Redo2 size={15} />重做</Button>
         </div>
         <WindowControls />
       </header>
@@ -99,7 +98,7 @@ export function ToolboxWindow() {
               {tools.filter(tool => tool.group === group).map(tool => <button key={tool.id}
                 aria-current={active === tool.id ? "page" : undefined}
                 disabled={tool.requiresLibrary && !hasLibrary}
-                title={tool.requiresLibrary && !hasLibrary ? "需要先在主窗口导入资料库" : tool.description}
+                data-tooltip={tool.requiresLibrary && !hasLibrary ? "需要先在主窗口导入资料库" : tool.description}
                 onClick={() => setActive(tool.id)}>
                 <tool.icon size={17} strokeWidth={1.7} />{tool.label}
               </button>)}
@@ -120,6 +119,6 @@ export function ToolboxWindow() {
       </div>
     </div>
     <ConfirmationDialog /><Notices />
-  </Tooltip.Provider>;
+  </>;
 }
 export default ToolboxWindow;

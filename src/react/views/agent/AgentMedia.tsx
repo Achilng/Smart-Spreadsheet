@@ -76,8 +76,8 @@ export function RowThumb({ id, size = 56, onOpen, label }: { id: number; size?: 
   const content = url ? <img src={url} alt="" draggable={false} /> : failed ? <ImageOff className="icon sm" aria-hidden="true" /> : null;
   const style = { width: size, height: size };
   const title = label ?? `#${id}`;
-  if (!onOpen) return <RowImageMenu id={id}><span className={`ag-thumb${url ? "" : " is-empty"}`} style={style} title={title}>{content}</span></RowImageMenu>;
-  return <RowImageMenu id={id}><button type="button" className={`ag-thumb${url ? "" : " is-empty"}`} style={style} title={title} aria-label={`查看图片 ${title}`} onClick={onOpen}>{content}</button></RowImageMenu>;
+  if (!onOpen) return <RowImageMenu id={id}><span className={`ag-thumb${url ? "" : " is-empty"}`} style={style} data-tooltip={title}>{content}</span></RowImageMenu>;
+  return <RowImageMenu id={id}><button type="button" className={`ag-thumb${url ? "" : " is-empty"}`} style={style} data-tooltip={title} aria-label={`查看图片 ${title}`} onClick={onOpen}>{content}</button></RowImageMenu>;
 }
 
 /** A row of thumbnails; the last tile turns into "+N" when there are more than fit. */
@@ -90,7 +90,7 @@ export function ThumbStrip({ ids, total = ids.length, max = 10, size = 56, onOpe
   return <div className="ag-strip">
     {shown.map((id, index) => <RowThumb key={id} id={id} size={size} onOpen={onOpen && (() => onOpen(index))} />)}
     {overflow && <button type="button" className="ag-thumb ag-thumb-more" style={{ width: size, height: size }} disabled={!onOpen || shown.length >= ids.length}
-      title={`还有 ${rest} 张`} onClick={() => onOpen?.(shown.length)}>+{rest}</button>}
+      data-tooltip={`还有 ${rest} 张`} onClick={() => onOpen?.(shown.length)}>+{rest}</button>}
   </div>;
 }
 

@@ -59,7 +59,7 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
   }
   return <div ref={motion.root} className={`r-section-view${albumOpen ? " r-group-album-detail" : ""}`}>
     {albumOpen ? <header className="r-page-head r-group-detail-header">
-      <div className="r-group-detail-title"><Button variant="ghost" size="icon" aria-label="返回所有分组" title="返回所有分组" onClick={returnToShelf}><ArrowLeft size={20} /></Button><h1 className="r-page-title" title={albumName}>{albumName}</h1>{albumCount !== undefined && <span className="r-page-count">{albumCount.toLocaleString()} 张</span>}</div>
+      <div className="r-group-detail-title"><Button variant="ghost" size="icon" aria-label="返回所有分组" data-tooltip="返回所有分组" onClick={returnToShelf}><ArrowLeft size={20} /></Button><h1 className="r-page-title" data-tooltip={albumName}>{albumName}</h1>{albumCount !== undefined && <span className="r-page-count">{albumCount.toLocaleString()} 张</span>}</div>
       <div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />{currentGroup && <Menu label="分组操作" items={groupActions(currentGroup)} />}</div>
     </header> : <>
     <header className="r-page-head"><h1 className="r-page-title">分组<span className="r-page-count" aria-label={`${sorted.length.toLocaleString()} 个分组`}>{sorted.length.toLocaleString()}</span></h1><div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} /><Button variant="primary" onClick={() => setManaging(true)}>新建 / 管理分组</Button></div></header>

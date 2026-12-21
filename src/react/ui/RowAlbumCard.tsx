@@ -94,7 +94,7 @@ export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, 
       empty={error ? "封面加载失败" : count === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"}>
       <RightClickMenu items={[...bookmark.actions, ...(menu ?? [])]}>
         <button className="r-album-trigger" type="button" aria-label={actionLabel} onClick={onOpen}>
-          <span className="r-album-title" title={label}>{label}</span>
+          <span className="r-album-title" data-tooltip={label}>{label}</span>
           <span className="r-album-meta">{count.toLocaleString()} 张图片</span>
         </button>
       </RightClickMenu>

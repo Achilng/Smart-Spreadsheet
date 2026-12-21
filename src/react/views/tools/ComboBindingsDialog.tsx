@@ -61,12 +61,12 @@ export function ComboBindingsDialog({ bindings, presets, onClose, onSaved }: {
           <Segmented label="按什么绑定" value={draft.kind} onChange={kind => change(draft.key, { kind, target: "" })} options={[{ value: "group", label: "分组" }, { value: "tag", label: "TAG" }]} />
           <Select label={draft.kind === "group" ? "选择分组" : "选择 TAG"} className="ce-binding-target" value={draft.target} placeholder={draft.kind === "group" ? (groups.length ? "选择一个分组" : "还没有分组") : (tags.length ? "选择一个 TAG" : "还没有 TAG")}
             disabled={draft.kind === "group" ? !groups.length : !tags.length} options={optionsFor(draft)} onChange={target => change(draft.key, { target })} />
-          <Button variant="ghost" size="icon" aria-label={`删除第 ${index + 1} 条绑定`} title="删除这条绑定" onClick={() => setDrafts(list => list.filter(item => item.key !== draft.key))}><Trash2 size={14} /></Button>
+          <Button variant="ghost" size="icon" aria-label={`删除第 ${index + 1} 条绑定`} data-tooltip="删除这条绑定" onClick={() => setDrafts(list => list.filter(item => item.key !== draft.key))}><Trash2 size={14} /></Button>
         </div>
         <div className="ce-binding-presets"><span>配这些负面：</span>
           {presets.map(preset => {
             const on = draft.presetIds.includes(preset.id);
-            return <button key={preset.id} type="button" className="ce-chip" aria-pressed={on} title={preset.text}
+            return <button key={preset.id} type="button" className="ce-chip" aria-pressed={on} data-tooltip={preset.text}
               onClick={() => change(draft.key, { presetIds: on ? draft.presetIds.filter(id => id !== preset.id) : [...draft.presetIds, preset.id] })}>@{preset.name}</button>;
           })}
         </div>

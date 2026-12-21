@@ -36,7 +36,7 @@ export function AlbumNavigation({ onUpdateImport }: { onUpdateImport: () => void
         { label: "更新现有图片", hint: "只更新，不新增；保留 Tag / 分组", separator: true, action: onUpdateImport },
       ]} />
       <Menu direction="right" disabled={!total || busy} heading={`导出范围：${exportScopeLabel()}`} trigger={<RailButton disabled={!total || busy} icon={<Share size={20} />} label="导出" />} items={buildExportItems()} />
-      <RailButton disabled={!total} icon={<MessagesSquare size={20} />} label="助手" title="整理助手：用对话的方式批量整理图片" onClick={() => void openAgentWindow().catch(error => notify(`无法打开整理助手：${errorText(error)}`, "error"))} />
+      <RailButton disabled={!total} icon={<MessagesSquare size={20} />} label="助手" data-tooltip="整理助手：用对话的方式批量整理图片" onClick={() => void openAgentWindow().catch(error => notify(`无法打开整理助手：${errorText(error)}`, "error"))} />
       <RailButton icon={<Wrench size={20} />} label="工具箱" onClick={() => void openToolboxWindow().catch(error => notify(`无法打开工具箱：${errorText(error)}`, "error"))} />
     </div>
   </nav>;

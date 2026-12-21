@@ -52,12 +52,12 @@ export function Table() {
           onKeyDown={event => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); show(); } }}>
           <div role="cell" className="r-table-check"><Checkbox aria-label={`选择第 ${row.sourceOrdinal} 行`} checked={isSelected(row.id, selection)} onClick={event => { event.stopPropagation(); toggleRow(row.id, index, event.shiftKey); }} /></div>
           <div role="cell" onMouseDown={event => { dragged.current = false; if (row.imagePath || row.storedImagePath) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; }); }} className="r-table-thumb" style={{ height: Math.max(24, height - 16), width: thumbWidth - 12 }}><Thumbnail hasImage={Boolean(row.imagePath || row.storedImagePath)} rowId={row.id} alt={`第 ${row.sourceOrdinal} 行缩略图`} /><RowBookmark rowId={row.id} /></div>
-          <div role="cell" className="r-muted"><ImageNumber id={row.id} sourceOrdinal={row.sourceOrdinal} />{row.originalMissing && <span className="r-table-missing" title={ORIGINAL_MISSING_HINT}>原图找不到</span>}</div>
-          <div role="cell" title={row.time ?? ""}>{row.time ?? "—"}</div>
-          <div role="cell" title={row.positivePrompt ?? ""}>{row.positivePrompt ?? "—"}</div>
-          <div role="cell" title={row.characterPrompt ?? ""}>{row.characterPrompt ?? "—"}</div>
-          <div role="cell" title={row.artists ?? ""}>{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}<LlmBadge source={row.artistLlm} />{row.artists ? <ArtistText text={row.artists} /> : (row.artistLlm ? "未识别到画风" : "—")}</div>
-          <div role="cell" className="r-table-tags" title={row.tags.join(", ")}>{row.tags.slice(0, 3).map(tag => <span key={tag}>{tag}</span>)}{row.tags.length > 3 && <span>+{row.tags.length - 3}</span>}{!row.tags.length && "—"}</div>
+          <div role="cell" className="r-muted"><ImageNumber id={row.id} sourceOrdinal={row.sourceOrdinal} />{row.originalMissing && <span className="r-table-missing" data-tooltip={ORIGINAL_MISSING_HINT}>原图找不到</span>}</div>
+          <div role="cell" data-tooltip={row.time ?? ""}>{row.time ?? "—"}</div>
+          <div role="cell" data-tooltip={row.positivePrompt ?? ""}>{row.positivePrompt ?? "—"}</div>
+          <div role="cell" data-tooltip={row.characterPrompt ?? ""}>{row.characterPrompt ?? "—"}</div>
+          <div role="cell" data-tooltip={row.artists ?? ""}>{row.artistRepresentative && <span className="r-representative-label">代表图 · </span>}<LlmBadge source={row.artistLlm} />{row.artists ? <ArtistText text={row.artists} /> : (row.artistLlm ? "未识别到画风" : "—")}</div>
+          <div role="cell" className="r-table-tags" data-tooltip={row.tags.join(", ")}>{row.tags.slice(0, 3).map(tag => <span key={tag}>{tag}</span>)}{row.tags.length > 3 && <span>+{row.tags.length - 3}</span>}{!row.tags.length && "—"}</div>
         </div></RowContextMenu>;
       })}</div>
     </>}

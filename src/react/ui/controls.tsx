@@ -156,9 +156,7 @@ export function Slider({ className, ...props }: ComponentProps<typeof SliderPrim
 }
 
 export function Hint({ children, text }: { children: ReactNode; text: string }) {
-  return <Tooltip.Root><Tooltip.Trigger asChild>{children}</Tooltip.Trigger><Tooltip.Portal>
-    <Tooltip.Content sideOffset={6} className="r-tooltip" collisionPadding={8}>{text}</Tooltip.Content>
-  </Tooltip.Portal></Tooltip.Root>;
+  return <Slot.Root data-tooltip={text}>{children}</Slot.Root>;
 }
 
 export interface MenuItem {

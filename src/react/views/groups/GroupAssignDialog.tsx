@@ -55,7 +55,7 @@ function GroupAssignSession({ selection, close }: { selection?: RowSelection; cl
     {!target && !error && <p role="status">正在读取选区…</p>}
     {groups.loading && !groups.list.length && <p role="status">正在读取分组…</p>}
     {groups.error && <p role="alert" className="r-group-error">{groups.error}<Button onClick={() => void loadGroups()}>重试</Button></p>}
-    {!!groups.list.length && <div className="r-group-choices" aria-label="分配到已有分组"><h4>分配到已有分组</h4>{groups.list.map(group => <Button key={group.id} variant="ghost" disabled={disabled} onClick={() => void assign(group.id)}><span title={group.name}>{group.name}</span><small>{group.memberCount.toLocaleString()} 行</small></Button>)}</div>}
+    {!!groups.list.length && <div className="r-group-choices" aria-label="分配到已有分组"><h4>分配到已有分组</h4>{groups.list.map(group => <Button key={group.id} variant="ghost" disabled={disabled} onClick={() => void assign(group.id)}><span data-tooltip={group.name}>{group.name}</span><small>{group.memberCount.toLocaleString()} 行</small></Button>)}</div>}
     <Button disabled={disabled} onClick={() => void assign(null)}>取消分组</Button>
     {result && <p role="status" className="r-group-result">{result}</p>}{error && <p role="alert" className="r-group-error">{error}</p>}
   </Modal>;

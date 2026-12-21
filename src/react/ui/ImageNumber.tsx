@@ -11,7 +11,7 @@ export function ImageNumber({ id, sourceOrdinal, card = false }: { id: number; s
   if (picking) return <span className={card ? "r-card-number" : undefined}>#{id}</span>;
   const source = sourceOrdinal === undefined ? "" : `来源行号 ${sourceOrdinal} · `;
   return <button type="button" className={card ? "r-image-number r-card-number" : "r-image-number"}
-    data-match={match} title={`${source}在完整画廊中定位 #${id}`} aria-label={`定位图片 #${id}`}
+    data-match={match} data-tooltip={`${source}在完整画廊中定位 #${id}`} aria-label={`定位图片 #${id}`}
     onClick={event => { event.stopPropagation(); void locateImage(id); }}>
     #{id}
     {card && match && <span className="r-number-match">编号匹配</span>}

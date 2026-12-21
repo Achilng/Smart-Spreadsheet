@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { installTooltips } from "./ui/tooltips";
 import "./styles.css";
 
 // Initialize IPC before importing window-aware modules. No mock reaches a production build.
@@ -21,6 +22,8 @@ async function start(): Promise<void> {
     : (await import("./App")).App;
   const root = document.getElementById("app");
   if (!root) throw new Error("Missing #app root element");
+  const stopTooltips = installTooltips();
+  import.meta.hot?.dispose(stopTooltips);
   createRoot(root).render(<StrictMode><ArtistHighlightEvents /><App /></StrictMode>);
 }
 

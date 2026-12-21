@@ -168,7 +168,7 @@ const GALLERY_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkGalleryIm
 const MARKDOWN_COMPONENTS: StreamdownProps["components"] = {
   a: ({ children, href, title }) => typeof href === "string" && isGalleryLink(href)
     ? <GalleryLink href={href} title={title} />
-    : <span className="md-link" title={href}>{children}</span>,
+    : <span className="md-link" data-tooltip={href}>{children}</span>,
 };
 
 const Markdown = memo(function Markdown({ text, streaming = false, className = "" }: { text: string; streaming?: boolean; className?: string }) {
@@ -230,7 +230,7 @@ function StepRow({ item, interrupted }: { item: StepItem; interrupted: boolean }
   const failure = kind === "error" ? String(item.display?.message ?? "") : "";
   const summary = stepSummary(item, interrupted, failure);
   return <>
-    <button type="button" className="thought-step" aria-expanded={open} title={open ? "收起详情" : "查看详情"} onClick={() => setOpen(!open)}>
+    <button type="button" className="thought-step" aria-expanded={open} data-tooltip={open ? "收起详情" : "查看详情"} onClick={() => setOpen(!open)}>
       <span>{TOOL_LABELS[item.name] ?? item.name}</span>
       {summary && <span className="thought-step__summary">{summary}</span>}
     </button>
@@ -249,7 +249,7 @@ function CopyAction({ text }: { text: string }) {
     try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }
     catch { notify("复制失败", "error"); }
   };
-  return <button type="button" className="msg-action" title={copied ? "已复制" : "复制"} aria-label={copied ? "已复制" : "复制"} onClick={() => void copy()}>{copied ? <Check className="icon" /> : <Copy className="icon" />}</button>;
+  return <button type="button" className="msg-action" data-tooltip={copied ? "已复制" : "复制"} aria-label={copied ? "已复制" : "复制"} onClick={() => void copy()}>{copied ? <Check className="icon" /> : <Copy className="icon" />}</button>;
 }
 
 /** Scroll area that follows new content until the user scrolls away. */
@@ -257,7 +257,7 @@ function ChatScroll({ children }: { children: ReactNode }) {
   const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({ initial: "instant", resize: "smooth" });
   return <div className="chat-scroll-box">
     <div className="chat-scroll" ref={scrollRef} role="log"><div className="chat-thread" ref={contentRef}>{children}</div></div>
-    {!isAtBottom && <button type="button" className="chat-jump" aria-label="回到最新消息" title="回到最新消息" onClick={() => void scrollToBottom()}><ArrowDown className="icon" /></button>}
+    {!isAtBottom && <button type="button" className="chat-jump" aria-label="回到最新消息" data-tooltip="回到最新消息" onClick={() => void scrollToBottom()}><ArrowDown className="icon" /></button>}
   </div>;
 }
 
@@ -479,7 +479,7 @@ export function AgentWindow() {
       case "user": return <div key={block.id} className="msg msg-user">
         {block.files.length > 0 && <div className="ag-file-list">{block.files.map((file, i) => file.image && current
           ? <SentImage key={i} conversationId={current} messageId={block.id} number={i + 1} name={file.name} />
-          : <span className="ag-file-chip" key={i} title={file.name}><FileText className="icon sm" /><span>{file.name}</span></span>)}</div>}
+          : <span className="ag-file-chip" key={i} data-tooltip={file.name}><FileText className="icon sm" /><span>{file.name}</span></span>)}</div>}
         {block.text && <p className="msg-bubble">{block.text}</p>}
       </div>;
       case "assistant": return <div key={block.id} className="msg msg-assistant">
@@ -491,7 +491,7 @@ export function AgentWindow() {
         ? <p key={block.id} className="msg msg-notice">{block.text}</p>
         : <div key={block.id} className="msg msg-error" role="alert">
           {block.text}
-          {current && <button type="button" className="msg-error__close" title="关闭这条报错" aria-label="关闭这条报错" onClick={() => void dismissError(current, block.id)}><X className="icon sm" aria-hidden="true" /></button>}
+          {current && <button type="button" className="msg-error__close" data-tooltip="关闭这条报错" aria-label="关闭这条报错" onClick={() => void dismissError(current, block.id)}><X className="icon sm" aria-hidden="true" /></button>}
         </div>;
       case "thought": return renderThought(block, index === blocks.length - 1);
       case "compaction": return <details key={block.id} className="msg msg-compaction">
@@ -508,7 +508,7 @@ export function AgentWindow() {
       <aside className="chat-side" aria-label="历史对话" inert={collapsed}>
         <div className="chat-side-head" data-tauri-drag-region>
           <button type="button" className="chat-new-btn" onClick={newChat}><SquarePen className="icon" /><span>新对话</span></button>
-          <button type="button" className="icon-btn" title="收起侧栏" aria-label="收起侧栏" onClick={toggleSidebar}><PanelLeft className="icon" /></button>
+          <button type="button" className="icon-btn" data-tooltip="收起侧栏" aria-label="收起侧栏" onClick={toggleSidebar}><PanelLeft className="icon" /></button>
         </div>
         <div className="chat-side-nav">
           <button type="button" className={`chat-item${page === "operations" ? " active" : ""}`} onClick={() => { setPage("operations"); void reloadOperations(); }}><History className="icon" /><span className="chat-item-title">操作记录</span></button>
@@ -516,7 +516,7 @@ export function AgentWindow() {
         <p className="chat-side-label" data-tauri-drag-region>最近对话</p>
         <nav className="chat-list" aria-label="对话列表">
           {state?.conversations.map(item => <div key={item.id} className={`chat-item has-menu${page === "chat" && current === item.id ? " active" : ""}`}>
-            <button type="button" className="chat-item-main" title={`${item.title}\n${formatTime(item.updatedAt)}`} aria-current={page === "chat" && current === item.id ? "page" : undefined} onClick={() => { setCurrent(item.id); setPage("chat"); }}>
+            <button type="button" className="chat-item-main" data-tooltip={`${item.title}\n${formatTime(item.updatedAt)}`} aria-current={page === "chat" && current === item.id ? "page" : undefined} onClick={() => { setCurrent(item.id); setPage("chat"); }}>
               <span className="chat-item-title">{item.title}</span>
               {state.running.includes(item.id) && <span className="chat-item-busy" role="img" aria-label="正在处理" />}
             </button>
@@ -537,8 +537,8 @@ export function AgentWindow() {
         {dragging && <div className="ag-drop-target"><Paperclip className="icon" />松开以添加附件</div>}
         <header className="chat-head" data-tauri-drag-region>
           {collapsed && <>
-            <button type="button" className="icon-btn" title="展开侧栏" aria-label="展开侧栏" onClick={toggleSidebar}><PanelLeft className="icon" /></button>
-            <button type="button" className="icon-btn" title="新对话" aria-label="新对话" onClick={newChat}><SquarePen className="icon" /></button>
+            <button type="button" className="icon-btn" data-tooltip="展开侧栏" aria-label="展开侧栏" onClick={toggleSidebar}><PanelLeft className="icon" /></button>
+            <button type="button" className="icon-btn" data-tooltip="新对话" aria-label="新对话" onClick={newChat}><SquarePen className="icon" /></button>
           </>}
           <h1 className="chat-title" data-tauri-drag-region>{title}</h1>
           <WindowControls />
@@ -571,8 +571,8 @@ export function AgentWindow() {
                       void send();
                     }} />
                   <div className="composer-bar">
-                    <button type="button" className="icon-btn" aria-label="添加图片或文件" title="添加图片、PDF 或文本；也可拖入或粘贴截图" disabled={sending || files.length >= 4} onClick={() => fileInput.current?.click()}><Paperclip className="icon" /></button>
-                    <button type="button" className="chip" title="选择助手使用的模型和思考强度" onClick={() => void openSettings()}>
+                    <button type="button" className="icon-btn" aria-label="添加图片或文件" data-tooltip="添加图片、PDF 或文本；也可拖入或粘贴截图" disabled={sending || files.length >= 4} onClick={() => fileInput.current?.click()}><Paperclip className="icon" /></button>
+                    <button type="button" className="chip" data-tooltip="选择助手使用的模型和思考强度" onClick={() => void openSettings()}>
                       <Sparkles className="icon sm" />
                       <span className="chip-text">{modelName || "选择模型"}</span>
                       {modelName && <span className="chip-auto">{EFFORT_SHORT[state?.preferences.effort || "medium"] ?? state?.preferences.effort}</span>}
@@ -581,12 +581,12 @@ export function AgentWindow() {
                     <span className="composer-spacer" />
                     {current && usage && <ContextMeter usage={usage} window={contextWindow} />}
                     {running
-                      ? <button type="button" className="composer-send is-stop" aria-label="停止" title="停止（已经完成的修改会保留）" onClick={() => { if (current) void agentCancel(current); }}><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor" stroke="none" /></svg></button>
-                      : <button type="submit" className="composer-send" aria-label="发送" title="发送（Enter）" disabled={(!input.trim() && !files.length) || sending}>{sending ? <span className="spinner" aria-hidden="true" /> : <ArrowUp className="icon" />}</button>}
+                      ? <button type="button" className="composer-send is-stop" aria-label="停止" data-tooltip="停止（已经完成的修改会保留）" onClick={() => { if (current) void agentCancel(current); }}><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor" stroke="none" /></svg></button>
+                      : <button type="submit" className="composer-send" aria-label="发送" data-tooltip="发送（Enter）" disabled={(!input.trim() && !files.length) || sending}>{sending ? <span className="spinner" aria-hidden="true" /> : <ArrowUp className="icon" />}</button>}
                   </div>
                 </form>
                 {!current && !files.length && <div className="chat-suggestions" role="group" aria-label="开场示例">
-                  {SUGGESTIONS.map(({ icon: Icon, label, text }) => <button key={label} type="button" className="suggestion" title={text} onClick={() => { setInput(text); inputRef.current?.focus(); }}>
+                  {SUGGESTIONS.map(({ icon: Icon, label, text }) => <button key={label} type="button" className="suggestion" data-tooltip={text} onClick={() => { setInput(text); inputRef.current?.focus(); }}>
                     <Icon className="icon" aria-hidden="true" />{label}
                   </button>)}
                 </div>}

@@ -89,7 +89,7 @@ function Entry({ mark, current, canSave, close }: {
   const jump = () => { close(); void jumpBookmark(mark); };
   return <div className="r-bookmark-entry" data-current={current} data-editing={editing}>
     {editing ? <><Cover mark={mark} /><Rename mark={mark} /></> : <>
-      <button type="button" className="r-bookmark-link" title={[mark.name, location, time.toLocaleString("zh-CN")].join("\n")}
+      <button type="button" className="r-bookmark-link" data-tooltip={[mark.name, location, time.toLocaleString("zh-CN")].join("\n")}
         aria-current={current ? "location" : undefined} disabled={busy} onClick={jump}>
         <Cover mark={mark} />
         <span className="r-bookmark-info">
@@ -103,7 +103,7 @@ function Entry({ mark, current, canSave, close }: {
         {(!current || !canSave) && <time dateTime={time.toISOString()}>{modified(mark.time)}</time>}
       </button>
       {current && canSave && <Button variant="ghost" size="sm" className="r-bookmark-move"
-        onClick={move} title={"将「" + mark.name + "」移到当前位置"}>移到这里</Button>}
+        onClick={move} data-tooltip={"将「" + mark.name + "」移到当前位置"}>移到这里</Button>}
       <Menu trigger={<Button variant="ghost" size="icon" aria-label={"管理书签 " + mark.name}><Ellipsis size={16} /></Button>}
         items={[
           ...(!current && canSave ? [{ label: "移动到当前位置", action: move }] : []),

@@ -90,13 +90,13 @@ export function SideBySide({ initialTab = "positive", sample, target, relation, 
   return <>
     <div className="rc-side">
       <header className="compare-toolbar">
-        <button ref={backButton} className="back" onClick={onBack} title="返回结果（Esc）"><ArrowLeft size={16} />返回结果</button>
+        <button ref={backButton} className="back" onClick={onBack} data-tooltip="返回结果（Esc）"><ArrowLeft size={16} />返回结果</button>
         <div className="comparison-context"><strong>{relation}</strong><span>{navigation?.group ?? "固定样本 A · 切换目标 B"}</span></div>
         <nav className="target-navigation" aria-label="切换对比目标">
           <button type="button" className="btn" onClick={onChooseTarget}>手动选择 B</button>
           {navigation && <><span className="target-position" role="status" aria-live="polite">{navigation.loading ? "正在读取…" : `${formatCount(navigation.position)} / ${formatCount(navigation.total)}`}</span>
-          <button className="icon-button" disabled={navigation.loading || !navigation.previous} aria-label="上一张目标" title="上一张目标（←）" onClick={() => move(-1)}><ChevronLeft size={18} /></button>
-          <button className="icon-button" disabled={navigation.loading || !navigation.next} aria-label="下一张目标" title="下一张目标（→）" onClick={() => move(1)}><ChevronRight size={18} /></button></>}
+          <button className="icon-button" disabled={navigation.loading || !navigation.previous} aria-label="上一张目标" data-tooltip="上一张目标（←）" onClick={() => move(-1)}><ChevronLeft size={18} /></button>
+          <button className="icon-button" disabled={navigation.loading || !navigation.next} aria-label="下一张目标" data-tooltip="下一张目标（→）" onClick={() => move(1)}><ChevronRight size={18} /></button></>}
         </nav>
       </header>
       {navigation?.error && <div className="navigation-error" role="alert"><span>读取目标失败：{navigation.error}</span><button disabled={navigation.loading} onClick={() => move(lastDirection)}>重新加载</button></div>}
@@ -108,13 +108,13 @@ export function SideBySide({ initialTab = "positive", sample, target, relation, 
             return <CompareRowContextMenu row={pane.row} key={pane.mark}><figure className={`pane ${pane.mark === "B" ? "target" : ""}`}>
               <figcaption><span className="mark">{pane.mark}</span><strong>{pane.label}</strong><span className="resolution">{rowResolution(pane.row) || "尺寸未知"}</span></figcaption>
               <div className="pane-media"><PaneImage key={pane.row.id} row={pane.row} />{badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}<button className="image-open" disabled={!hasImage} onClick={() => setOriginalRow(pane.row)} aria-label={`查看${pane.mark === "A" ? "样本" : "目标"}原图`}>{hasImage && <span className="original-hint"><Maximize2 size={13} />查看原图</span>}</button></div>
-              <div className="pane-footer"><p title={pane.row.imagePath || undefined}>{pane.row.note?.trim() || rowFileName(pane.row) || `#${pane.row.id}`}</p><button onClick={() => void locate(pane.row.id)} title="在主画廊定位" aria-label={`在主画廊定位${pane.mark === "A" ? "样本" : "目标"}`}><Crosshair size={13} />定位</button></div>
+              <div className="pane-footer"><p data-tooltip={pane.row.imagePath || undefined}>{pane.row.note?.trim() || rowFileName(pane.row) || `#${pane.row.id}`}</p><button onClick={() => void locate(pane.row.id)} data-tooltip="在主画廊定位" aria-label={`在主画廊定位${pane.mark === "A" ? "样本" : "目标"}`}><Crosshair size={13} />定位</button></div>
             </figure></CompareRowContextMenu>;
           })}</div>
           {film && film.rows.length > 1 && <CompareFilmstrip rows={film.rows} currentId={target.id} more={film.more} onPick={onPick} onNearEnd={onLoadMore} />}
           <footer className="stage-note"><span>点击图片查看原图</span><span>{navigation && <>← → 切换 B<span className="shortcut-divider">·</span></>}Esc 返回</span></footer>
         </main>
-        <div className="inspector-resize" role="separator" tabIndex={0} aria-label="调整差异面板宽度" aria-orientation="vertical" aria-controls="compare-inspector" aria-valuenow={inspectorWidth} aria-valuemin={300} aria-valuemax={maximumWidth} title="拖动调整宽度；聚焦后使用左右键"
+        <div className="inspector-resize" role="separator" tabIndex={0} aria-label="调整差异面板宽度" aria-orientation="vertical" aria-controls="compare-inspector" aria-valuenow={inspectorWidth} aria-valuemin={300} aria-valuemax={maximumWidth} data-tooltip="拖动调整宽度；聚焦后使用左右键"
           onPointerDown={event => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); setDragging(true); }}
           onPointerMove={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId) || !layout.current) return; setInspectorWidth(Math.max(300, Math.min(maximumWidth, Math.round(layout.current.getBoundingClientRect().right - event.clientX)))); }}
           onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); setDragging(false); }}
@@ -125,7 +125,7 @@ export function SideBySide({ initialTab = "positive", sample, target, relation, 
           <nav className="diff-tabs" aria-label="差异类别">{([['positive', '正向提示词'], ['character', '角色提示词'], ['negative', '负向提示词'], ['params', '生成参数']] as const).map(([key, label]) => <button key={key} className={tab === key ? "active" : ""} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}{key === "params" && changedParams > 0 && <span>{changedParams}</span>}</button>)}</nav>
           <div className="inspector-scroll">{tab === "params" ? <>
             <div className="diff-summary"><div><strong>{changedParams} 项参数不同</strong>{missingParams > 0 && <small>{missingParams} 项缺少记录</small>}</div><button className="filter-toggle" onClick={() => setOnlyChangedParams(!onlyChangedParams)}>{onlyChangedParams ? "显示全部" : "只看不同"}</button></div>
-            {visibleParams.length ? <table className="parameter-table"><thead><tr><th scope="col">参数</th><th scope="col">A 样本</th><th scope="col">B 目标</th></tr></thead><tbody>{visibleParams.map(row => <tr key={row.label} className={row.changed ? "changed" : row.missing ? "missing" : ""}><th scope="row" title={row.help}>{row.label}{row.changed ? <small>不同</small> : row.missing ? <small>缺少记录</small> : null}</th><td data-side="A">{row.a}</td><td data-side="B">{row.b}</td></tr>)}</tbody></table> : <p className="same-note">两张图片的生成参数完全一致。</p>}
+            {visibleParams.length ? <table className="parameter-table"><thead><tr><th scope="col">参数</th><th scope="col">A 样本</th><th scope="col">B 目标</th></tr></thead><tbody>{visibleParams.map(row => <tr key={row.label} className={row.changed ? "changed" : row.missing ? "missing" : ""}><th scope="row" data-tooltip={row.help}>{row.label}{row.changed ? <small>不同</small> : row.missing ? <small>缺少记录</small> : null}</th><td data-side="A">{row.a}</td><td data-side="B">{row.b}</td></tr>)}</tbody></table> : <p className="same-note">两张图片的生成参数完全一致。</p>}
             {missingParams > 0 && <p className="quality-note">未记录的参数无法判断是否一致，不计入“不同”数量。</p>}
           </> : <>
             <div className="diff-summary"><strong>{changes ? `${changes} 项提示词不同` : "提示词一致"}</strong><span>{diff.shared.length} 项共有</span></div>

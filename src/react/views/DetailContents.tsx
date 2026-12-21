@@ -50,7 +50,7 @@ export function DetailContents({ row }: { row: RowRecord }) {
   return <><div className="r-detail-scroll rd-contents">
     <div className="rd-preview">
       <div className="rd-preview-frame" data-compact={ratio > 3.8 || ratio < .4} style={{ "--preview-ratio": ratio } as CSSProperties}>
-        <button className="rd-preview-button" type="button" aria-label={`放大预览：图片 #${row.id}`} title={hasImage ? "查看原图" : undefined} disabled={!hasImage}
+        <button className="rd-preview-button" type="button" aria-label={`放大预览：图片 #${row.id}`} data-tooltip={hasImage ? "查看原图" : undefined} disabled={!hasImage}
           onMouseDown={event => {
             if (hasImage) beginFileDrag(event.nativeEvent, row.id, () => { drag.current = true; }, () => { setTimeout(() => { drag.current = false; }, 0); });
           }}
@@ -61,13 +61,13 @@ export function DetailContents({ row }: { row: RowRecord }) {
             : <span className="rd-preview-empty">{!hasImage ? <><ImageOff size={22} />无图片</> : image.error || !decoded ? <><ImageOff size={22} />图片不可用</> : "正在加载图片…"}</span>}
           <span className="rd-preview-badges">
             {row.originalMissing && <OriginalMissingBadge />}
-            {!!vibeCount && <span className="vibe-badge" title={`原图元数据包含 ${vibeCount} 个 VIBE 引用，拖到 NovelAI 可一并导入`}>VIBE ×{vibeCount}</span>}
-            {badge && <span className={`version-badge ${badge.className}`} title={`作画模型：${row.generationModel}`}>{badge.label}</span>}
+            {!!vibeCount && <span className="vibe-badge" data-tooltip={`原图元数据包含 ${vibeCount} 个 VIBE 引用，拖到 NovelAI 可一并导入`}>VIBE ×{vibeCount}</span>}
+            {badge && <span className={`version-badge ${badge.className}`} data-tooltip={`作画模型：${row.generationModel}`}>{badge.label}</span>}
           </span>
         </button>
         <FavoriteButton row={row} />
         <button type="button" className="rd-representative" aria-pressed={row.artistRepresentative} aria-label={row.artistRepresentative ? "取消代表图" : "设为代表图"}
-          title={row.artists?.trim() ? (row.artistRepresentative ? "取消代表图" : "设为代表图，按画师串去重时优先显示") : "此图片暂无画师串"}
+          data-tooltip={row.artists?.trim() ? (row.artistRepresentative ? "取消代表图" : "设为代表图，按画师串去重时优先显示") : "此图片暂无画师串"}
           disabled={busy || !row.artists?.trim()} onClick={() => void markArtistRepresentative(row, !row.artistRepresentative)}>
           <Bookmark size={15} strokeWidth={1.7} fill={row.artistRepresentative ? "currentColor" : "none"} />
         </button>

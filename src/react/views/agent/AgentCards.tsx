@@ -97,7 +97,7 @@ function samplesAsGroups(samples: AgentSample[]): AgentChangeGroup[] {
 function TagChips({ tags, kind }: { tags: string[]; kind: "del" | "ins" }) {
   const tally = tallyTags(tags);
   return <>
-    {tally.slice(0, CHIPS_SHOWN).map(({ tag, count }) => <span key={`${kind}-${tag}`} className={`ag-tag is-${kind}`} title={tag}>{kind === "del" ? "−" : "+"} {clip(tag, 48)}{count > 1 && <small> ×{count}</small>}</span>)}
+    {tally.slice(0, CHIPS_SHOWN).map(({ tag, count }) => <span key={`${kind}-${tag}`} className={`ag-tag is-${kind}`} data-tooltip={tag}>{kind === "del" ? "−" : "+"} {clip(tag, 48)}{count > 1 && <small> ×{count}</small>}</span>)}
     {tally.length > CHIPS_SHOWN && <span className="ag-tag">还有 {tally.length - CHIPS_SHOWN} 个</span>}
   </>;
 }
@@ -369,7 +369,7 @@ function ContentCard({ content, title, warnings, operation, onApply, onChanged }
         : <ContentText text={diff.after ?? diff.before ?? ""} />}
     </div>)}
     <div className="ag-card-actions">
-      {!operation && <Button variant="primary" size="sm" disabled={!onApply || applying} title={onApply ? undefined : "助手正在处理，等它停下来再执行"} onClick={() => void apply()}>
+      {!operation && <Button variant="primary" size="sm" disabled={!onApply || applying} data-tooltip={onApply ? undefined : "助手正在处理，等它停下来再执行"} onClick={() => void apply()}>
         <Check size={14} />{applying ? "执行中…" : "确认执行"}
       </Button>}
       {operation && !undone && <Button size="sm" disabled={undoing} onClick={() => void undo()}><Undo2 size={14} />{undoing ? "撤销中…" : undoLabel}</Button>}
@@ -435,7 +435,7 @@ function RowPreviewCard({ report, applied, onApply, onChanged }: {
     {extras.length > 0 && !applied && <p className="ag-note">{extras.join("；")}</p>}
     <ChangeGroups groups={groups} otherRows={report.otherRows} source={source} compact={!!applied} legacy={!report.changeGroups} />
     <div className="ag-card-actions">
-      {canApply && <Button variant="primary" size="sm" disabled={!onApply || applying} title={onApply ? undefined : "助手正在处理，等它停下来再执行"} onClick={() => void apply()}>
+      {canApply && <Button variant="primary" size="sm" disabled={!onApply || applying} data-tooltip={onApply ? undefined : "助手正在处理，等它停下来再执行"} onClick={() => void apply()}>
         <Check size={14} />{applying ? "执行中…" : report.changedRows > 0 ? `确认执行（${formatCount(report.changedRows)} 张）` : "确认执行"}
       </Button>}
       {applied && !undone && <Button size="sm" disabled={undoing} onClick={() => void undo()}><Undo2 size={14} />{undoing ? "撤销中…" : "撤销这次修改"}</Button>}

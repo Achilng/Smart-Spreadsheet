@@ -220,18 +220,30 @@ button.r-input:focus-visible { outline: 1px solid var(--text-3); outline-offset:
 /* ---- Tooltip ---- */
 .r-tooltip {
   z-index: 1100;
-  max-width: min(280px, calc(100vw - 16px));
-  padding: 5px 9px;
-  border-radius: var(--radius-xs);
-  background: #1f2329;
-  box-shadow: var(--elev-3);
+  max-width: min(360px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  background: rgb(30 36 48 / 95%);
+  box-shadow: 0 2px 5px rgb(16 24 40 / 12%), 0 6px 20px rgb(16 24 40 / 14%);
   color: #fff;
   font-size: var(--font-xs);
   line-height: 1.5;
+  overflow-wrap: anywhere;
   pointer-events: none;
-  transform-origin: var(--radix-tooltip-content-transform-origin);
+  transform-origin: var(--radix-tooltip-content-transform-origin, center);
   animation: r-pop-in var(--dur-fast) var(--ease-emphasized);
 }
+.r-tooltip-global {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: max-content;
+  max-height: min(360px, 45vh);
+  white-space: pre-line;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.r-tooltip-global[data-scrollable] { pointer-events: auto; user-select: text; }
+.r-tooltip-global::-webkit-scrollbar-thumb { background-color: rgb(255 255 255 / 45%); }
 
 /* ---- Dropdown / context menu ---- */
 .r-menu-trigger .r-caret { flex: none; color: var(--text-3); transition: transform var(--dur-base) var(--ease-emphasized); }

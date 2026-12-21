@@ -98,7 +98,7 @@ export function MultiWindow() {
       <div data-tauri-drag-region><Grid2X2 size={18} /><strong>多维对比</strong>
         {batch && <span>{batch.source} · {formatCount(batch.rows.length)} 张</span>}
       </div>
-      {!progress && (stale || message) && <span className="md-warning" title={message}>{message || "主窗口的选择变了"}</span>}
+      {!progress && (stale || message) && <span className="md-warning" data-tooltip={message}>{message || "主窗口的选择变了"}</span>}
       <Button size="sm" variant={stale ? "primary" : "ghost"} disabled={!!progress} onClick={load}><RefreshCw size={14} />{stale ? "改用主窗口现在的选择" : "刷新"}</Button>
       <Help />
       <WindowControls />
@@ -209,8 +209,8 @@ function Results({ settings, calculated, change: update, matrix, data, busy }: S
     <nav className="md-nav">
       <Segmented<View> value={view} onChange={show} options={modes} label="看法" />
       {table && <div className="md-line md-right">
-        <Button size="sm" variant="ghost" aria-pressed={active === JSON.stringify(compact)} onClick={() => preset(compact)} title="按采样器和提示词强度排列">切换着看</Button>
-        <Button size="sm" variant="ghost" aria-pressed={active === JSON.stringify(spread)} onClick={() => preset(spread)} title="把所有参数放到表头">全部铺开</Button>
+        <Button size="sm" variant="ghost" aria-pressed={active === JSON.stringify(compact)} onClick={() => preset(compact)} data-tooltip="按采样器和提示词强度排列">切换着看</Button>
+        <Button size="sm" variant="ghost" aria-pressed={active === JSON.stringify(spread)} onClick={() => preset(spread)} data-tooltip="把所有参数放到表头">全部铺开</Button>
         <Arrangement {...control} />
       </div>}
       {view === "star" && center !== null && <Size {...{ size, setSize, toggleOverview }} />}
@@ -234,7 +234,7 @@ function Results({ settings, calculated, change: update, matrix, data, busy }: S
           setExpanded(next === "open");
           resetStacks(previous => previous + 1);
         }} options={[{ value: "stack", label: "叠放" }, { value: "open", label: "展开图片" }]} />
-        <label title="取消勾选后，整行会和图片最多的格子一样高"><input type="checkbox" checked={limited} onChange={() => setLimited(!limited)} />限制格子高度</label>
+        <label data-tooltip="取消勾选后，整行会和图片最多的格子一样高"><input type="checkbox" checked={limited} onChange={() => setLimited(!limited)} />限制格子高度</label>
         <Button size="sm" variant="ghost" aria-pressed={selecting} onClick={() => setSelecting(!selecting)}><Expand size={15} />{selecting ? "取消框选" : "框选放大"}</Button>
         <span className="md-count" aria-busy={busy}>{busy && "正在更新… "}{formatCount(matrix.visible)} 张 · {formatCount(matrix.rows.items.length)} 行 × {formatCount(matrix.cols.items.length)} 列{matrix.facets.dims.length ? ` × ${formatCount(matrix.facets.items.length)} 表` : ""}</span>
         <Size {...{ size, setSize, toggleOverview }} />
@@ -250,7 +250,7 @@ function Results({ settings, calculated, change: update, matrix, data, busy }: S
       {artists && <span>正向按画师串分组</span>}{diff && <span>只显示不同的部分</span>}
       {hidden ? <>
         {!matrix.visible && <strong>没有符合条件的图片</strong>}
-        <span title={hidden}>{hidden}</span><Button size="sm" onClick={restore}><RotateCcw size={14} />显示全部</Button>
+        <span data-tooltip={hidden}>{hidden}</span><Button size="sm" onClick={restore}><RotateCcw size={14} />显示全部</Button>
       </> : <span>{selecting ? "按住鼠标左键拖过想看的格子，再点「放大对比」。" : expanded
         ? limited ? "在格子里滚动看更多图片，点「叠放」收起全部。" : "已解除高度限制，勾选「限制格子高度」可恢复。"
         : size < 48 ? "蓝点表示这里有多张图。鼠标移上去，点右下角展开。"

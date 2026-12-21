@@ -60,7 +60,7 @@ export function FavoriteButton({ row }: { row: RowRecord }) {
       setSaving(false);
     }
   };
-  return <button type="button" className="r-card-favorite" aria-label={`${row.favorite ? "取消收藏" : "收藏"}图片 #${row.id}`} title={row.favorite ? "取消收藏" : "收藏"} aria-pressed={row.favorite} disabled={saving} onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void toggleFavorite(event.detail ? event.currentTarget : undefined); }}>
+  return <button type="button" className="r-card-favorite" aria-label={`${row.favorite ? "取消收藏" : "收藏"}图片 #${row.id}`} data-tooltip={row.favorite ? "取消收藏" : "收藏"} aria-pressed={row.favorite} disabled={saving} onMouseDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void toggleFavorite(event.detail ? event.currentTarget : undefined); }}>
     <Star size={16} strokeWidth={1.65} fill={row.favorite ? "currentColor" : "none"} aria-hidden="true" />
   </button>;
 }

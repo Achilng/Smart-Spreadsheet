@@ -143,7 +143,7 @@ const Photo = memo(function Photo({ ids, index, data, open }: { ids: number[]; i
     const position = data.index.get(id)!;
     return keys.map(dim => `${dimensions[dim]}：${data.choices[dim][data.values[dim][position]]?.label ?? "未知"}`).join("\n");
   }, [data, id]);
-  return <button type="button" className="mdg-photo" title={description} aria-label={`查看大图 #${id}，${description}`} onClick={() => open(ids, index)}>
+  return <button type="button" className="mdg-photo" data-tooltip={description} aria-label={`查看大图 #${id}，${description}`} onClick={() => open(ids, index)}>
     <Picture key={id} id={id} loader={loader} />
   </button>;
 });
@@ -168,7 +168,7 @@ function Stack({ state, ids, name, top, bottom }: { state: GridState; ids: numbe
     </div>);
   }
   return <>
-    <button type="button" className="mdg-collapse" title={`${ids.length.toLocaleString()} 张 · 收起这一叠`} onClick={() => state.toggle(name)}>
+    <button type="button" className="mdg-collapse" data-tooltip={`${ids.length.toLocaleString()} 张 · 收起这一叠`} onClick={() => state.toggle(name)}>
       {size < 80 ? "收起" : `${ids.length.toLocaleString()} 张 · 收起`} <ChevronUp size={14} />
     </button>
     {limited
@@ -196,7 +196,7 @@ function headers(axis: Axis, offsets: Float64Array, shift: number, levelSize: nu
         : { left: from, width: length, height: levelSize, top: levelSize * level };
       const choice = state.data.choices[dim][value];
       const label = state.label(dim, value);
-      nodes.push(<div key={`${level}:${start}`} className="mdg-header" style={style} title={`${dimensions[dim]}：${choice.text || choice.label}`}>
+      nodes.push(<div key={`${level}:${start}`} className="mdg-header" style={style} data-tooltip={`${dimensions[dim]}：${choice.text || choice.label}`}>
         {vertical && levelSize >= 78 && length >= 60 && <small>{dimensions[dim]}</small>}
         <span className={label !== choice.label ? "mdg-diff" : undefined}>{label}</span>
       </div>);
@@ -242,7 +242,7 @@ const Cells = memo(function Cells({ state, layout, facet, startRow, endRow, star
           ? <Stack key={`${ids[0]}:${state.limited}`} state={state} ids={ids} name={name} top={clipped} bottom={clipBottom - cellTop} />
           : cellTop + size + inset > clipTop && <div className="mdg-cover" style={{ width: size, height: size }}>
             <Photo ids={ids} index={0} data={state.data} open={state.open} />
-            {ids.length > 1 && <button type="button" title={`展开这一叠 · ${ids.length.toLocaleString()} 张`} className="mdg-expand" onClick={() => state.toggle(name)}>
+            {ids.length > 1 && <button type="button" aria-label={`展开这一叠 · ${ids.length.toLocaleString()} 张`} data-tooltip={`展开这一叠 · ${ids.length.toLocaleString()} 张`} className="mdg-expand" onClick={() => state.toggle(name)}>
               {size < 80 && ids.length.toLocaleString().length * 7 + 10 > size ? <ChevronDown size={12} /> : `×${ids.length.toLocaleString()}`}
               {size >= 80 && <ChevronDown size={14} />}
             </button>}
@@ -294,7 +294,7 @@ const Sheet = memo(function Sheet({ state, layout, facet, positions, area }: She
     <div style={{ width: Math.min(maxLength, tableWidth), height: Math.min(maxLength, tableHeight) }}>
       <div className="mdg-plane" style={{ width, height }}>
         <div className="mdg-corner" style={{ width: side, height: head }}>
-          {matrix.cols.dims.map(dim => <div key={dim} title={dimensions[dim]}>{dimensions[dim]} →</div>)}
+          {matrix.cols.dims.map(dim => <div key={dim} data-tooltip={dimensions[dim]}>{dimensions[dim]} →</div>)}
         </div>
         <div className="mdg-axis" style={{ left: side, top: 0, right: 0, height: head }}>
           {headers(matrix.cols, cols, left, headerHeight, viewWidth, first.col, false, state)}
@@ -329,7 +329,7 @@ const Sheet = memo(function Sheet({ state, layout, facet, positions, area }: She
 function FacetTitle({ state, facet }: { state: GridState; facet: number }) {
   const { dims, items } = state.matrix.facets;
   const title = dims.map((dim, level) => `${dimensions[dim]}：${state.data.choices[dim][items[facet][level]].text}`).join("\n");
-  return <div className="mdg-title" title={title}>{dims.map((dim, level) => {
+  return <div className="mdg-title" data-tooltip={title}>{dims.map((dim, level) => {
     const value = items[facet][level], label = state.label(dim, value);
     return <span key={dim}>{dimensions[dim]} <strong className={label !== state.data.choices[dim][value].label ? "mdg-diff" : undefined}>{label}</strong></span>;
   })}</div>;

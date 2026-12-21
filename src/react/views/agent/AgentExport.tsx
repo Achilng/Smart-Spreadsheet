@@ -147,7 +147,7 @@ export function ExportCard({ display, conversationId, exported, busy }: {
     {running && progress && progress.total > 0 && <p className="ag-note">正在导出 {formatCount(progress.processed)} / {formatCount(progress.total)}</p>}
     <div className="ag-card-actions">
       <Button variant={done && !failed ? "default" : "primary"} size="sm" disabled={running || busy || !ids.length}
-        title={busy ? "助手正在处理，等它停下来再导出" : undefined} onClick={() => void start()}>
+        data-tooltip={busy ? "助手正在处理，等它停下来再导出" : undefined} onClick={() => void start()}>
         <FolderOutput size={14} />{running ? "导出中…" : done && !failed ? "再导出一份" : "选择位置并导出"}
       </Button>
     </div>

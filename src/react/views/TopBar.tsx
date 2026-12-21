@@ -61,9 +61,9 @@ export function TopBar() {
       </div>
     </div>
     {view === "promptDocs" ? <div data-tauri-drag-region /> : <SearchField placeholder={materialMode ? "搜索素材名称 / 文本内容…" : "搜索编号 / 文件名 / 提示词 / 画师…"} aria-label={materialMode ? "搜索素材名称和文本" : "搜索编号、文件名、提示词和画师"} value={input}
-      title={materialMode ? undefined : "输入数字优先显示同编号图片，输入 #202 只查编号。按回车在画廊中定位。"}
+      data-tooltip={materialMode ? undefined : "输入数字优先显示同编号图片，输入 #202 只查编号。按回车在画廊中定位。"}
       endAction={hit && <button className="r-search-locate" type="button" disabled={navigation.restoring}
-        title={`${hit.outside ? `#${hit.id} 不在当前筛选范围内，` : ""}在完整画廊中定位 #${hit.id}（Enter）`}
+        data-tooltip={`${hit.outside ? `#${hit.id} 不在当前筛选范围内，` : ""}在完整画廊中定位 #${hit.id}（Enter）`}
         aria-label={`在画廊中定位 #${hit.id}`} onMouseDown={event => event.preventDefault()} onClick={() => void locateImage(hit.id)}>
         <Crosshair size={14} /><span>{hit.outside ? "在图库中定位" : `定位 #${hit.id}`}</span><CornerDownLeft size={12} />
       </button>}
@@ -79,7 +79,7 @@ export function TopBar() {
         if (id !== null) void locateImage(id, () => field.isConnected && field.value === input);
       }}
       onClear={() => { setInput(""); commit(""); }} />}
-    <div className="r-topbar-end" data-tauri-drag-region>{llm && (llm.running || llm.message) && <span className="r-llm-status" role="status" title={llm.message || `正在进行 ${llm.inFlight} 个请求；详细任务在工具箱 → LLM提取`}>
+    <div className="r-topbar-end" data-tauri-drag-region>{llm && (llm.running || llm.message) && <span className="r-llm-status" role="status" data-tooltip={llm.message || `正在进行 ${llm.inFlight} 个请求；详细任务在工具箱 → LLM提取`}>
       {llm.running ? `画风提取 ${llm.done} / ${llm.total}${llm.failed ? ` · 失败 ${llm.failed}` : ""}` : "LLM提取需要处理"}
     </span>}
       {!materialMode && view !== "promptDocs" && <Hint text={selected ? `用勾选的 ${formatCount(selected)} 张图做多维对比` : "没有勾选图片，将用当前筛选出的全部图片做多维对比"}>

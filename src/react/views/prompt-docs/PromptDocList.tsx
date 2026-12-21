@@ -56,7 +56,7 @@ export function PromptDocList({ confirmDiscard }: { confirmDiscard: () => Promis
       <div className="r-pd-virtual" style={{ height: virtual.getTotalSize() }}>
         {items.map(item => { const doc = docs[item.index]; return <div key={item.key} data-index={item.index} ref={virtual.measureElement} role="listitem" aria-posinset={item.index + 1} aria-setsize={docs.length} className="r-pd-virtual-row" style={{ transform: `translateY(${item.start}px)` }}>
           <button data-doc-index={item.index} type="button" className={`r-pd-item ${state.activeId === doc.id ? "is-active" : ""}`} aria-current={state.activeId === doc.id ? "page" : undefined} disabled={locked} tabIndex={item.index === tabIndex ? 0 : -1} onFocus={() => setFocusedId(doc.id)} onClick={() => void switchPromptDoc(doc.id, confirmDiscard)}>
-            <span className="r-pd-name" title={doc.title}>{doc.title}</span><time>{doc.updatedAt}</time>{doc.plainText.trim() && <span className="r-pd-snippet">{doc.plainText.trim().slice(0, 240)}</span>}
+            <span className="r-pd-name" data-tooltip={doc.title}>{doc.title}</span><time>{doc.updatedAt}</time>{doc.plainText.trim() && <span className="r-pd-snippet">{doc.plainText.trim().slice(0, 240)}</span>}
           </button>
         </div>; })}
       </div>

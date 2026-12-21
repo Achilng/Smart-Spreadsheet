@@ -88,7 +88,7 @@ function ChoiceList({ data, dim, label, counts, current, choose, allowed, apply 
           const count = counts?.[index] ?? item.count;
           const text = label(dim, index);
           const active = apply ? checked.has(index) : current === index;
-          return <button key={index} title={item.text} style={{ top: (start + offset) * 46 }} aria-pressed={active}
+          return <button key={index} data-tooltip={item.text} style={{ top: (start + offset) * 46 }} aria-pressed={active}
             onClick={() => apply ? check([index], !active) : choose?.(index)} className={count ? "" : "md-zero"}>
             {apply ? <input type="checkbox" tabIndex={-1} readOnly checked={active} /> : active && <Check size={15} />}
             <span><b className={text !== item.label ? "md-diff" : ""}>{text}</b>{item.text !== text && <small>{item.text}</small>}</span>
@@ -195,11 +195,11 @@ function Switch({ data, label, settings, matrix, change, dim }: ControlsProps & 
     <strong>{name}</strong>
     {inline ? <>
       <button aria-pressed={!selected} onClick={() => choose()}>{text()}</button>
-      {choices.map((item, index) => <button key={index} title={item.text} className={counts[index] ? "" : "md-zero"} aria-pressed={current === index} onClick={() => choose(index)}>{text(index)}</button>)}
+      {choices.map((item, index) => <button key={index} data-tooltip={item.text} className={counts[index] ? "" : "md-zero"} aria-pressed={current === index} onClick={() => choose(index)}>{text(index)}</button>)}
     </> : <>
       <button aria-label={`上一种${name}`} onClick={() => step(-1)}><ChevronLeft size={15} /></button>
       <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger asChild><button className="md-trigger" aria-pressed={!!selected} title={selected?.text ?? `搜索 ${formatCount(choices.length)} 种${name}`}>{text(current)}<ChevronDown size={14} /></button></Popover.Trigger>
+        <Popover.Trigger asChild><button className="md-trigger" aria-pressed={!!selected} data-tooltip={selected?.text ?? `搜索 ${formatCount(choices.length)} 种${name}`}>{text(current)}<ChevronDown size={14} /></button></Popover.Trigger>
         <Popover.Portal><Popover.Content className="md-popup" sideOffset={8} collisionPadding={12}>
           <h3>{name} · {formatCount(choices.length)} 种</h3>
           <ChoiceList {...{ data, dim, label, counts, choose, current }} />

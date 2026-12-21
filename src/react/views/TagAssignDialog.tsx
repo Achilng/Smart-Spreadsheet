@@ -79,7 +79,7 @@ export function TagAssignDialog({ selection, count, onClose }: { selection: RowS
   const rest = matching.filter(name => !recentNames.includes(name));
   const renderTags = (items: string[]) => items.map(name => <label key={name} className="r-tag-pick" data-staged={staged.has(name)}>
     <Checkbox checked={displayed(name) === "partial" ? "indeterminate" : displayed(name) === "all"} disabled={busy || loading} onCheckedChange={() => cycle(name)} />
-    <span title={name}>{name}</span><small>{staged.get(name) === "add" ? "待添加" : staged.get(name) === "remove" ? "待移除" : `${coverage.get(name) ?? 0} / ${count}`}</small>
+    <span data-tooltip={name}>{name}</span><small>{staged.get(name) === "add" ? "待添加" : staged.get(name) === "remove" ? "待移除" : `${coverage.get(name) ?? 0} / ${count}`}</small>
   </label>);
   return <><Modal open onClose={close} title={`编辑 Tag（${formatCount(count)} 张）`} busy={busy} width={440}
     footer={<><span className="r-muted r-footer-summary">{staged.size ? `${staged.size} 项待应用` : "修改将在应用后保存"}</span><Button disabled={busy} onClick={close}>关闭</Button><Button variant="primary" disabled={busy || loading || !!loadError || !staged.size} onClick={() => void apply()}>{busy ? "应用中…" : "应用"}</Button></>}>

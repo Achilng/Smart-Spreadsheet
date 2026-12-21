@@ -35,7 +35,7 @@ export function CompareFilmstrip({ rows, currentId, more, onPick, onNearEnd }: {
         if (!row) return <span key="more" className="film-item is-more" style={style}><span className="rc-image-loading" /></span>;
         const current = row.id === currentId;
         return <button key={row.id} type="button" className={`film-item${current ? " is-current" : ""}`} style={style} aria-current={current || undefined}
-          title={rowDetails(row)} aria-label={`第 ${item.index + 1} 张`} onClick={() => onPick(row)}>
+          data-tooltip={rowDetails(row)} aria-label={`第 ${item.index + 1} 张`} onClick={() => onPick(row)}>
           <PaneImage row={row} tier="thumbnail" />
         </button>;
       })}

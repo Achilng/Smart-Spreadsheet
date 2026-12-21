@@ -55,7 +55,7 @@ function summary(data: Dataset, id: number) {
 function Details({ id, data, row }: { id: number; data: Dataset; row?: RowRecord | null }) {
   return <div className="mdv-info">
     <dl className="mdv-params">
-      {parameters(data, id, row).map(item => <div key={item.name} title={item.detail}>
+      {parameters(data, id, row).map(item => <div key={item.name} data-tooltip={item.detail}>
         <dt>{item.name}</dt>
         <dd>{item.value}</dd>
       </div>)}
@@ -86,14 +86,14 @@ export function Panel({ ids, index, close, data, open, locate, center, base, pin
   }, [open, ids, index, multiple, original]);
   return <Modal open onClose={close} title={`图片 #${id}`} className="mdv-panel" width={1320}>
     <section className="mdv-preview">
-      <button className="mdv-original" disabled={!row} title="查看原图，可滚轮放大" onClick={() => setOriginal(true)}>
+      <button className="mdv-original" disabled={!row} aria-label="查看原图" data-tooltip="查看原图，可滚轮放大" onClick={() => setOriginal(true)}>
         <Photo id={id} />
         {row && <span className="mdv-tag"><Maximize2 size={14} />查看原图</span>}
       </button>
       {multiple && <div className="mdv-flip">
-        <Button disabled={index === 0} title="上一张（←）" onClick={() => open(ids, index - 1)}><ChevronLeft size={17} />上一张</Button>
+        <Button disabled={index === 0} data-tooltip="上一张（←）" onClick={() => open(ids, index - 1)}><ChevronLeft size={17} />上一张</Button>
         <span role="status">第 {index + 1} / {ids.length} 张</span>
-        <Button disabled={index + 1 === ids.length} title="下一张（→）" onClick={() => open(ids, index + 1)}>下一张<ChevronRight size={17} /></Button>
+        <Button disabled={index + 1 === ids.length} data-tooltip="下一张（→）" onClick={() => open(ids, index + 1)}>下一张<ChevronRight size={17} /></Button>
       </div>}
     </section>
     <aside className="mdv-side">
@@ -129,13 +129,13 @@ export function Base({ id, data, pin, open }: BaseProps) {
   return <>
     <aside ref={panel} className="mdv-base" aria-label="基准图" style={{ width: actual }}>
       <header><strong><Pin size={15} />基准图 #{id}</strong>
-        <Button variant="ghost" size="icon" aria-label="取消基准图" title="取消基准图" onClick={() => pin(null)}><PinOff size={16} /></Button>
+        <Button variant="ghost" size="icon" aria-label="取消基准图" data-tooltip="取消基准图" onClick={() => pin(null)}><PinOff size={16} /></Button>
       </header>
-      <button className="mdv-original" title="打开基准图" onClick={() => open([id], 0)}><Photo id={id} /></button>
+      <button className="mdv-original" aria-label="打开基准图" data-tooltip="打开基准图" onClick={() => open([id], 0)}><Photo id={id} /></button>
       <p className="mdv-note">选另一张图对比或替换基准图。</p>
       <Details key={id} id={id} data={data} row={row} />
     </aside>
-    <div className="mdv-grip" role="separator" aria-label="调整基准图宽度" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maximum} aria-valuenow={actual} tabIndex={0} title="左右拖动，调整宽度"
+    <div className="mdv-grip" role="separator" aria-label="调整基准图宽度" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={maximum} aria-valuenow={actual} tabIndex={0} data-tooltip="左右拖动，调整宽度"
       onPointerDown={event => { if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId); }}
       onPointerMove={event => {
         if (panel.current && event.currentTarget.hasPointerCapture(event.pointerId)) resize(event.clientX - panel.current.getBoundingClientRect().left);
@@ -196,8 +196,8 @@ function StarLine({ data, id, center, dim, size, stacks, label, open }: StarProp
       <strong>{dimensions[dim]}</strong>
       <span>{ordered.length} / {choices.length} 种有图</span>
       <div>
-        <Button size="icon" title="上一种有图的取值" aria-label="上一种有图的取值" onClick={() => jump(-1)}><ChevronLeft size={16} /></Button>
-        <Button size="icon" title="下一种有图的取值" aria-label="下一种有图的取值" onClick={() => jump(1)}><ChevronRight size={16} /></Button>
+        <Button size="icon" data-tooltip="上一种有图的取值" aria-label="上一种有图的取值" onClick={() => jump(-1)}><ChevronLeft size={16} /></Button>
+        <Button size="icon" data-tooltip="下一种有图的取值" aria-label="下一种有图的取值" onClick={() => jump(1)}><ChevronRight size={16} /></Button>
       </div>
     </div>
     <div className="mdv-star-strip" ref={strip} tabIndex={0}>
@@ -208,12 +208,12 @@ function StarLine({ data, id, center, dim, size, stacks, label, open }: StarProp
           const current = value === selected;
           const image = current ? id : stack?.[0];
           return <div className="mdv-star-card" data-current={current} key={value} style={{ left: item.start, width: size }}>
-            <span title={choices[value].text}>{label(dim, value)}</span>
+            <span data-tooltip={choices[value].text}>{label(dim, value)}</span>
             {image !== undefined && stack && <>
-              <button className="mdv-star-photo" title={`${current ? "点开中心图" : `改用图片 #${image} 做中心`}\n${summary(data, image)}`} onClick={() => current ? open(stack, stack.indexOf(id)) : center(image)}>
+              <button className="mdv-star-photo" aria-label={current ? "点开中心图" : `改用图片 #${image} 做中心`} data-tooltip={`${current ? "点开中心图" : `改用图片 #${image} 做中心`}\n${summary(data, image)}`} onClick={() => current ? open(stack, stack.indexOf(id)) : center(image)}>
                 {onScreen && <Photo id={image} small />}
               </button>
-              <button className="mdv-tag" title={`打开大图，逐张查看 · ${stack.length} 张`} onClick={() => open(stack, current ? stack.indexOf(id) : 0)}>
+              <button className="mdv-tag" aria-label={`打开大图，逐张查看 · ${stack.length} 张`} data-tooltip={`打开大图，逐张查看 · ${stack.length} 张`} onClick={() => open(stack, current ? stack.indexOf(id) : 0)}>
                 <Maximize2 size={12} />{!small && (stack.length > 1 ? `×${stack.length}` : "大图")}
               </button>
             </>}
@@ -231,7 +231,7 @@ export function Star(props: StarProps) {
   const group = stacks[keys[0]].get(data.values[keys[0]][data.index.get(id)!]) ?? [id];
   return <section className="mdv-star">
     <header className="mdv-star-head">
-      <button className="mdv-star-center" onClick={() => open(group, group.indexOf(id))} title={`查看中心图\n${summary(data, id)}`}><Photo id={id} /><strong>中心图 #{id}</strong></button>
+      <button className="mdv-star-center" onClick={() => open(group, group.indexOf(id))} data-tooltip={`查看中心图\n${summary(data, id)}`}><Photo id={id} /><strong>中心图 #{id}</strong></button>
       <p>每行仅变一个参数。点击图片切换中心。</p>
       <Button onClick={back}><ArrowLeft size={15} />返回表格</Button>
     </header>
@@ -258,7 +258,7 @@ function Differences({ data, first, second }: { data: Dataset; first: number; se
           <tr key={item.name} data-different={changed[index]}>
             <th scope="row">{item.name}</th>
             {[item, rightValues[index]].map((field, side) => <td key={side}>
-              {field.detail && field.detail !== field.value ? <details><summary title={field.detail}>{field.value}</summary>{field.detail}</details> : field.value}
+              {field.detail && field.detail !== field.value ? <details><summary data-tooltip={field.detail}>{field.value}</summary>{field.detail}</details> : field.value}
             </td>)}
           </tr>)}</tbody>
       </table>

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { initializeLibrary, useLibrary, useRows } from "./state/library";
-import { Tooltip } from "./ui/controls";
 import { TopBar } from "./views/TopBar";
 import { TagSidebar } from "./views/TagSidebar";
 import { CanvasHeader, FilterLayout } from "./views/CanvasHeader";
@@ -43,7 +42,7 @@ export function App() {
   const expandedGroups = useGroups(state => state.expanded);
   const duplicateDetails = useDuplicates(state => state.layout === "list" || state.expanded.length > 0);
   useEffect(() => { void initializeLibrary().then(runStartupMaintenance); }, []);
-  return <Tooltip.Provider delayDuration={550} skipDelayDuration={150}>
+  return <>
     {!loaded || error || !configured ? <StartupScreen />
       : <div className="r-workspace"><TopBar />
         <div className="r-workspace-body"><AlbumNavigation onUpdateImport={() => setDialog("update")} /><MaterialsView active={view === "materials"} />{view === "promptDocs" ? <DeferredPromptDocs /> : view !== "materials" && <><div className="r-library-filter-panel" data-open={imageFilters} inert={!imageFilters}><TagSidebar onFilter={() => setDialog("过滤")} /></div><main className="r-main-area">
@@ -53,5 +52,5 @@ export function App() {
       </div>}
     {dialog === "过滤" && <FilterPanel onClose={() => setDialog(null)} />}{dialog === "update" && <UpdateImportDialog onClose={() => setDialog(null)} />}
     <RowActionDialogs /><JsonExportDialog /><TaskProgress /><LlmSetupReminder /><UpdateReminder /><Notices />
-  </Tooltip.Provider>;
+  </>;
 }

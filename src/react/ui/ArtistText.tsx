@@ -72,7 +72,7 @@ export function ArtistText({ text }: { text: string }) {
     return () => { active = false; };
   }, [text, revision]);
   const content = loaded?.text !== text || loaded.revision !== revision ? text : loaded.parts.map((part, index) => part.ignored
-    ? <Hint key={index} text="这些tag会在比较画师串时被忽略"><mark className="r-artist-ignored" tabIndex={0} title="">{part.text}</mark></Hint>
+    ? <Hint key={index} text="这些tag会在比较画师串时被忽略"><mark className="r-artist-ignored" tabIndex={0}>{part.text}</mark></Hint>
     : <Fragment key={index}>{part.text}</Fragment>);
   return <ArtistWhitelistMenu text={text} revision={revision} onChanged={invalidateArtistHighlights}>{content}</ArtistWhitelistMenu>;
 }

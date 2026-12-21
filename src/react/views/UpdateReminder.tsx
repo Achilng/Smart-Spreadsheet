@@ -56,9 +56,9 @@ export function UpdateReminder() {
         <strong>发现新版本</strong>
         <span className="r-update-version">v{release.version}</span>
       </span>
-      <span className="r-update-headline" title={release.headline}>{release.headline}</span>
+      <span className="r-update-headline" data-tooltip={release.headline}>{release.headline}</span>
       <span className="r-update-action">{opening ? "正在打开…" : <>查看更新 <ArrowRight size={16} aria-hidden /></>}</span>
     </button>
-    <Button variant="ghost" size="icon" aria-label="关闭更新提示" title="关闭更新提示" onClick={() => setRelease(null)}><X size={17} /></Button>
+    <Button variant="ghost" size="icon" aria-label="关闭更新提示" data-tooltip="关闭更新提示" onClick={() => setRelease(null)}><X size={17} /></Button>
   </div>;
 }

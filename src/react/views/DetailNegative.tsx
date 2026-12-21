@@ -33,7 +33,7 @@ export function DetailNegative({ row }: { row: RowRecord }) {
   return <DetailFold name="negativePrompt" label="负向提示词" summary={preset ? `@${preset.name}` : row.negativePrompt || "未填写"}>
     <div className="rn-bar">
       {preset
-        ? <><span className="rn-chip" title="这张图的负面和这段登记的负面一字不差">@{preset.name}</span>
+        ? <><span className="rn-chip" data-tooltip="这张图的负面和这段登记的负面一字不差">@{preset.name}</span>
           <Hint text={`复制 @${preset.name} 的全文`}><Button size="icon" variant="ghost" aria-label={`复制 @${preset.name}`} onClick={() => void copy("preset", preset.text, ` @${preset.name}`)}>{copied ? <Check size={13} /> : <Copy size={13} />}</Button></Hint>
           <Hint text="只看负面和这段一样的图"><Button size="icon" variant="ghost" aria-label={`只看 @${preset.name} 的图`} onClick={() => showNegativePresetRows(preset)}><Filter size={13} /></Button></Hint></>
         : hasText && !registering && <Button size="sm" variant="ghost" onClick={() => setRegistering(true)}><BookmarkPlus size={13} />登记这段负面</Button>}

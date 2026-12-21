@@ -38,7 +38,7 @@ export function DeleteCard({ display, conversationId, result, busy }: {
     <ThumbStrip ids={ids} max={12} size={56} onOpen={index => view({ title: display.title || "要删除的图片", ids, index })} />
     {result && <p className="ag-op-line">{result}</p>}
     {!result && <div className="ag-card-actions">
-      <Button variant="primary" size="sm" disabled={busy || !conversationId || !ids.length} title={busy ? "助手正在处理，等它停下来再操作" : undefined} onClick={() => void request()}>
+      <Button variant="primary" size="sm" disabled={busy || !conversationId || !ids.length} data-tooltip={busy ? "助手正在处理，等它停下来再操作" : undefined} onClick={() => void request()}>
         <MonitorUp size={14} />{sent ? "再次打开删除确认" : "在主窗口确认删除"}
       </Button>
     </div>}
@@ -77,8 +77,8 @@ export function ImportCard({ display, conversationId, result, busy }: {
     <p className="ag-lede">把一个{archive ? "压缩包（zip / 7z / rar）" : "文件夹"}里的图片追加进资料库</p>
     {result && <p className="ag-op-line">{result}</p>}
     <div className="ag-card-actions">
-      <Button variant={archive || imported ? "default" : "primary"} size="sm" disabled={disabled} title={title} onClick={() => void choose("folder")}><FolderOpen size={14} />选择文件夹</Button>
-      <Button variant={archive && !imported ? "primary" : "default"} size="sm" disabled={disabled} title={title} onClick={() => void choose("archive")}><Archive size={14} />选择压缩包</Button>
+      <Button variant={archive || imported ? "default" : "primary"} size="sm" disabled={disabled} data-tooltip={title} onClick={() => void choose("folder")}><FolderOpen size={14} />选择文件夹</Button>
+      <Button variant={archive && !imported ? "primary" : "default"} size="sm" disabled={disabled} data-tooltip={title} onClick={() => void choose("archive")}><Archive size={14} />选择压缩包</Button>
     </div>
     <p className="ag-hint">跳过已有图片。可在主窗口按 Ctrl+Z 撤销导入。</p>
   </section>;

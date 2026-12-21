@@ -48,14 +48,14 @@ export function DetailOrganization({ row }: { row: RowRecord }) {
   };
   return <><div className="rd-organize">
     <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) { setQuery(""); void loadGroups(); } }}>
-      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-group-trigger" title={row.groupName || "未分组"}><span>分组</span><span>{row.groupName || "未分组"}</span><ChevronDown size={12} /></Button></Popover.Trigger>
+      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-group-trigger" data-tooltip={row.groupName || "未分组"}><span>分组</span><span>{row.groupName || "未分组"}</span><ChevronDown size={12} /></Button></Popover.Trigger>
       <Popover.Portal><Popover.Content className="rd-picker" align="start" sideOffset={6} collisionPadding={12} aria-label="选择分组">
         <Input aria-label="搜索分组" placeholder="搜索分组…" value={query} onChange={event => setQuery(event.target.value)} />
         <div className="rd-picker-list"><button type="button" disabled={busy} onClick={() => void assign(null)}>未分组{!row.groupId && " · 当前"}</button>{groups.filter(group => group.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(group => <button type="button" key={group.id} disabled={busy} onClick={() => void assign(group)}>{group.name}{row.groupId === group.id && " · 当前"}</button>)}</div>
         {loading && <p className="r-muted">正在加载…</p>}{loadError && <p role="alert">{loadError}<Button size="sm" onClick={() => void loadGroups()}>重试</Button></p>}{error && <p role="alert">{error}</p>}
       </Popover.Content></Popover.Portal>
     </Popover.Root>
-    <Button variant="ghost" size="sm" title={row.note || "添加备注"} aria-expanded={noteOpen} aria-controls={id} onClick={() => toggleFold("note")}>{row.note ? "备注" : "添加备注"}<ChevronDown size={12} /></Button>
+    <Button variant="ghost" size="sm" data-tooltip={row.note || "添加备注"} aria-expanded={noteOpen} aria-controls={id} onClick={() => toggleFold("note")}>{row.note ? "备注" : "添加备注"}<ChevronDown size={12} /></Button>
   </div><div id={id} hidden={!noteOpen} className="rd-note"><FieldEditor row={row} label="备注" field="note" /></div></>;
 }
 
@@ -107,10 +107,10 @@ export function DetailTags({ row }: { row: RowRecord }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <div className="rd-tag-rail" ref={rail}>
         {row.tags.slice(0, visible).map(tag => <button type="button" className="rd-tag-token" data-colored key={tag}
-          style={tagStyle(tag)} title={tag} aria-label={`编辑标签：${tag}`} onClick={() => setOpen(true)}>{tag}</button>)}
+          style={tagStyle(tag)} data-tooltip={tag} aria-label={`编辑标签：${tag}`} onClick={() => setOpen(true)}>{tag}</button>)}
         {visible < row.tags.length && <button className="rd-tag-token" type="button" aria-label={`查看全部 ${row.tags.length} 个标签`} onClick={() => setOpen(true)}>+{row.tags.length - visible}</button>}
         <Popover.Trigger asChild>
-          <Button size="sm" variant="ghost" className="rd-tag-add" aria-label="添加标签" title="添加标签">
+          <Button size="sm" variant="ghost" className="rd-tag-add" aria-label="添加标签" data-tooltip="添加标签">
             <Plus size={14} />{!row.tags.length && "添加标签"}
           </Button>
         </Popover.Trigger>

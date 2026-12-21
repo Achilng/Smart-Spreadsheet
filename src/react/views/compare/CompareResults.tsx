@@ -32,7 +32,7 @@ export function Badges({ row }: { row: RowRecord }) {
 
 /** B's difference from A: green tokens B added, struck-through red ones it dropped, clamped with an ellipsis. */
 function ChangeLine({ change }: { change: ChangeSummary }) {
-  return <p className="card-diff" title={change.full}>
+  return <p className="card-diff" data-tooltip={change.full}>
     {change.tokens.length ? change.tokens.slice(0, MAX_CHIPS).map((token, index) => <span key={index} className={`diff-chip is-${token.kind}${token.quality ? " is-quality" : ""}`}>{token.text}</span>)
       : <span className="diff-text">{change.text}</span>}
   </p>;
@@ -46,10 +46,10 @@ const CompareCard = memo(function CompareCard({ row, sample, field, group }: {
     <div className="thumb-wrap"><div className="thumb">
       <PaneImage row={row} tier="gallery" lazy />
       <div className="card-badges"><Badges row={row} /></div>
-      <button type="button" className="card-open" data-compare-id={row.id} aria-label={`和 A 并排对比：${rowFileName(row) || `#${row.id}`}`} title={rowDetails(row)} onClick={() => openSideBySide(row)}>
+      <button type="button" className="card-open" data-compare-id={row.id} aria-label={`和 A 并排对比：${rowFileName(row) || `#${row.id}`}`} data-tooltip={rowDetails(row)} onClick={() => openSideBySide(row)}>
         <span className="open-hint"><ArrowUpRight size={14} />对比这张</span>
       </button>
-      {group && <button type="button" className="stack-count" data-stack-id={row.id} aria-haspopup="dialog" title={`差别相同的 ${group.length} 张，点开查看`} onClick={() => setExpandedGroup(group)}>
+      {group && <button type="button" className="stack-count" data-stack-id={row.id} aria-haspopup="dialog" data-tooltip={`差别相同的 ${group.length} 张，点开查看`} onClick={() => setExpandedGroup(group)}>
         <Layers size={12} />共 {formatCount(group.length)} 张
       </button>}
     </div></div>
@@ -82,7 +82,7 @@ function GroupDialog({ ids, field, focusId }: { ids: number[]; field: CompareFie
     {error ? <p className="group-error" role="alert">{error}<Button size="sm" onClick={() => setAttempt(attempt + 1)}>重试</Button></p>
       : !rows ? <p className="group-loading" role="status"><span className="rc-image-loading" />正在读取这一组…</p>
         : <div className="group-grid" ref={grid}>{rows.map(row => <CompareRowContextMenu row={row} key={row.id}>
-          <button type="button" className="group-thumb" data-compare-id={row.id} title={rowDetails(row)} aria-label={`和 A 并排对比：${rowFileName(row) || `#${row.id}`}`} onClick={() => openSideBySide(row, false, rows)}>
+          <button type="button" className="group-thumb" data-compare-id={row.id} data-tooltip={rowDetails(row)} aria-label={`和 A 并排对比：${rowFileName(row) || `#${row.id}`}`} onClick={() => openSideBySide(row, false, rows)}>
             <PaneImage row={row} tier="gallery" lazy />
             <span className="card-badges"><Badges row={row} /></span>
           </button>
@@ -128,7 +128,7 @@ export function CompareSection({ section, scrollRef, reveal }: { section: Compar
           <h1>{title}{state.loaded && <span className="section-count">{grouped ? `${formatCount(state.total)} 组 · 共 ${formatCount(imageCount ?? 0)} 张` : `${formatCount(state.total)} 张`}</span>}</h1>
           {!custom && <p>{RELATION_COPY[section].description}</p>}
         </div>
-        {!custom && <Button size="sm" onClick={() => setCompareOptions(startingConditions(section))} title="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>}
+        {!custom && <Button size="sm" onClick={() => setCompareOptions(startingConditions(section))} data-tooltip="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>}
       </div>
       {custom && <CompareConditionsBar options={options} />}
     </header>
@@ -159,7 +159,7 @@ export function ModelSection({ scrollRef, reveal }: { scrollRef: RefObject<HTMLE
         <div className="section-copy">
           <h1>相同提示词 · 不同模型{!modelsLoading && <span className="section-count">{formatCount(total)} 张</span>}</h1>
         </div>
-        <Button size="sm" onClick={() => setCompareOptions(startingConditions("models"))} title="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>
+        <Button size="sm" onClick={() => setCompareOptions(startingConditions("models"))} data-tooltip="以这个关系为起点，自己调整比较条件"><SlidersHorizontal size={15} />自定义条件</Button>
       </div>
     </header>
     {models.truncated && <div className="truncate-note">仅比较最新 500 张同画风图片。</div>}

@@ -128,8 +128,8 @@ export function PromptDocEditor({ confirmDiscard }: { confirmDiscard: () => Prom
         <Input className="r-pd-title" aria-label="文档标题" value={state.title} placeholder="未命名文档" disabled={!state.activeId || locked} onChange={event => editPromptDoc({ title: event.target.value })} />
         <span className={`r-pd-status ${state.saveState === "error" ? "is-error" : ""}`} role="status">{state.saveState === "saving" ? <LoaderCircle className="r-pd-spin" size={12} /> : state.saveState === "saved" ? <Check size={12} /> : null}{status}</span>
         {state.saveState === "error" && <Button size="sm" onClick={() => void flushPromptDocSave()} disabled={locked}>重试保存</Button>}
-        <Button disabled={!state.activeId || locked} onClick={() => void copy()} title="复制全文纯文本" aria-label="复制全文纯文本">{copied ? <Check size={14} /> : <Copy size={14} />}<span className="r-pd-copy-label">复制全文纯文本</span></Button>
-        <Button variant="danger" disabled={!state.activeId || locked} onClick={() => setDeleteOpen(true)} title="删除文档" aria-label="删除文档"><Trash2 size={14} /><span className="r-pd-delete-label">删除</span></Button>
+        <Button disabled={!state.activeId || locked} onClick={() => void copy()} data-tooltip="复制全文纯文本" aria-label="复制全文纯文本">{copied ? <Check size={14} /> : <Copy size={14} />}<span className="r-pd-copy-label">复制全文纯文本</span></Button>
+        <Button variant="danger" disabled={!state.activeId || locked} onClick={() => setDeleteOpen(true)} data-tooltip="删除文档" aria-label="删除文档"><Trash2 size={14} /><span className="r-pd-delete-label">删除</span></Button>
       </div>
       <PromptDocToolbar editor={editor} disabled={!state.activeId || locked} onChooseImages={chooseImages} />
       <div className="r-pd-shell"><div className={`r-pd-surface ${!state.activeId ? "is-disabled" : ""}`}>

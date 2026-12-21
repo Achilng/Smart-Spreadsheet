@@ -30,7 +30,7 @@ export function SectionToolbar() {
 export function SectionHeader({ albumKey, label, count, expanded, onToggle, items, suffix }: { albumKey: string; label: string; count?: number; expanded: boolean; onToggle: () => void; items?: MenuItem[]; suffix?: string }) {
   const bookmark = useBookmarkActions({ key: albumKey });
   const actions = [...bookmark.actions, ...(items ?? [])];
-  const content = <div className="r-section-header" data-album-key={albumKey}><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span title={label}>{label}</span>{suffix && <small title={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button><BookmarkButton bookmark={bookmark} />{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={actions} />}</div>;
+  const content = <div className="r-section-header" data-album-key={albumKey}><button type="button" aria-expanded={expanded} onClick={onToggle}><ChevronRight size={14} className={expanded ? "is-expanded" : ""} /><span data-tooltip={label}>{label}</span>{suffix && <small data-tooltip={suffix}>{suffix}</small>}{count !== undefined && <em>{count.toLocaleString()} 张</em>}</button><BookmarkButton bookmark={bookmark} />{items && <Menu label={<><MoreHorizontal size={15} /><span className="sr-only">{label}操作</span></>} items={actions} />}</div>;
   return <RightClickMenu items={actions}>{content}</RightClickMenu>;
 }
 export function SectionList({ positionKey, loading, version, children }: { positionKey: string; loading: boolean; version: number; children: ReactNode }) {
@@ -60,7 +60,7 @@ function PendingCard({ section, page }: { section: BrowseSection; page: number }
   useEffect(() => {
     if (!error && !section.data?.stale) section.onLoad(page);
   }, [section, page, error]);
-  return error ? <Button title={error} onClick={() => section.onLoad(failedPage)}>重试加载</Button>
+  return error ? <Button data-tooltip={error} onClick={() => section.onLoad(failedPage)}>重试加载</Button>
     : <div className="r-image-placeholder" aria-label="正在加载图片" />;
 }
 

@@ -45,7 +45,7 @@ export function DraftAttachment({ file, onRemove, disabled }: { file: File; onRe
     setSrc(url);
     return () => URL.revokeObjectURL(url);
   }, [file]);
-  return <span className="ag-file-chip" title={file.name}>
+  return <span className="ag-file-chip" data-tooltip={file.name}>
     {src ? <img src={src} alt="" /> : <FileText className="icon sm" />}<span>{file.name}</span>
     <button type="button" onClick={onRemove} disabled={disabled} aria-label={`移除 ${file.name}`}><X className="icon sm" /></button>
   </span>;
@@ -89,7 +89,7 @@ export function SentImage({ conversationId, messageId, number, name }: { convers
   const { url, failed } = usePreview(conversationId, messageId, number, false);
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className={`ag-thumb ag-sent-image${url ? "" : " is-empty"}`} title={name} aria-label={`查看图片 ${name}`} onClick={() => setOpen(true)}>
+    <button type="button" className={`ag-thumb ag-sent-image${url ? "" : " is-empty"}`} data-tooltip={name} aria-label={`查看图片 ${name}`} onClick={() => setOpen(true)}>
       {url ? <img src={url} alt="" draggable={false} /> : failed ? <ImageOff className="icon sm" aria-hidden="true" /> : null}
     </button>
     <Dialog.Root open={open} onOpenChange={setOpen}><Dialog.Portal>

@@ -6,7 +6,7 @@ import type { RowRecord } from "../../../lib/api";
 import { rowFileName, rowResolution } from "../../../lib/utils/row-display";
 import { clearProgressiveImages } from "../../../lib/images/progressive-images";
 import { thumbnails } from "../../ui/use-image";
-import { Button, Tooltip } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import { Notices } from "../../ui/Notices";
 import { WindowControls } from "../../ui/WindowControls";
 import { useRevealWindow } from "../../ui/reveal-window";
@@ -133,8 +133,8 @@ export function CompareWindow() {
   const list = compareList(state);
   const relation = state.manualTarget ? "自选图片对比" : state.activeTab === "custom" ? "自定义对比" : tabs.find(tab => tab.key === state.activeTab)!.label;
   const tabButton = (key: (typeof tabs)[number]["key"] | "custom", label: string, hint: string, Icon: typeof Palette, onClick: () => void) =>
-    <button key={key} type="button" className={state.activeTab === key ? "active" : ""} aria-pressed={state.activeTab === key} title={hint} onClick={onClick}><Icon size={16} /><span>{label}</span></button>;
-  return <Tooltip.Provider delayDuration={350}>
+    <button key={key} type="button" className={state.activeTab === key ? "active" : ""} aria-pressed={state.activeTab === key} data-tooltip={hint} onClick={onClick}><Icon size={16} /><span>{label}</span></button>;
+  return <>
     <div className="rc-window" onContextMenu={event => { if (!(event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']"))) event.preventDefault(); }}>
       <header className="titlebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region><Images size={17} /><strong data-tauri-drag-region>图片对比</strong></div>
@@ -147,12 +147,12 @@ export function CompareWindow() {
               : <>
                 <div className="workspace" hidden={Boolean(state.target)}>
                   <aside className="sidebar" aria-label="对比样本与关系">
-                    <div className="sidebar-label"><span className="mark">A</span><strong>参考样本</strong><span>#{sample.row.id}</span><button className="icon-button" aria-label="刷新样本与关联结果" title="刷新样本与关联结果" onClick={() => void refreshCompare()}><RefreshCw size={14} /></button></div>
+                    <div className="sidebar-label"><span className="mark">A</span><strong>参考样本</strong><span>#{sample.row.id}</span><button className="icon-button" aria-label="刷新样本与关联结果" data-tooltip="刷新样本与关联结果" onClick={() => void refreshCompare()}><RefreshCw size={14} /></button></div>
                     <SampleCard row={sample.row} onOpen={() => setOriginal(sample.row)} />
                     <nav className="relation-nav" aria-label="对比关系">
                       {tabs.map(tab => tabButton(tab.key, tab.label, tab.hint, tab.icon, () => void selectCompareTab(tab.key)))}
                       {tabButton("custom", "自定义对比", "自己选要比较哪一项、哪些条件要和 A 一致", ListFilter, () => void selectCompareTab("custom"))}
-                      <button type="button" className="relation-manual" title="到主画廊挑一张图作为 B" onClick={() => void chooseTarget()}><MousePointer2 size={16} /><span>手动选择 B</span></button>
+                      <button type="button" className="relation-manual" data-tooltip="到主画廊挑一张图作为 B" onClick={() => void chooseTarget()}><MousePointer2 size={16} /><span>手动选择 B</span></button>
                     </nav>
                     <SamplePrompts key={sample.row.id} row={sample.row} />
                   </aside>
@@ -165,7 +165,7 @@ export function CompareWindow() {
     </div>
     {original && <OriginalLightbox key={original.id} row={original} onClose={() => setOriginal(null)} />}
     <DeleteRowsDialog afterDelete={afterCompareDelete} /><Notices />
-  </Tooltip.Provider>;
+  </>;
 }
 
 async function copy(text: string) { try { await navigator.clipboard.writeText(text); notify("已复制到剪贴板。"); } catch { notify("复制失败，请重试。", "error"); } }
@@ -173,14 +173,14 @@ async function copy(text: string) { try { await navigator.clipboard.writeText(te
 function SampleCard({ row, onOpen }: { row: RowRecord; onOpen: () => void }) {
   const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
   return <CompareRowContextMenu row={row}><section className="rc-sample">
-    <button type="button" className="sample-media" disabled={!hasImage} onClick={onOpen} aria-label="查看 A 的原图" title={hasImage ? "查看原图" : undefined}>
+    <button type="button" className="sample-media" disabled={!hasImage} onClick={onOpen} aria-label="查看 A 的原图" data-tooltip={hasImage ? "查看原图" : undefined}>
       <PaneImage row={row} tier="gallery" />
       <span className="card-badges"><Badges row={row} /></span>
       {hasImage && <span className="original-hint"><Maximize2 size={13} />原图</span>}
     </button>
-    <h2 title={row.imagePath || undefined}>{rowTitle(row)}</h2>
+    <h2 data-tooltip={row.imagePath || undefined}>{rowTitle(row)}</h2>
     <p className="facts">{[rowResolution(row) || "尺寸未知", row.time?.split(" ")[0] || "时间未知"].join(" · ")}</p>
-    {row.artists?.trim() && <div className="artists"><span title={row.artists.trim()}><ArtistText text={row.artists.trim()} /></span><button className="icon-button" aria-label="复制画师串" title="复制画师串" onClick={() => void copy(row.artists!.trim())}><Copy size={13} /></button></div>}
+    {row.artists?.trim() && <div className="artists"><span data-tooltip={row.artists.trim()}><ArtistText text={row.artists.trim()} /></span><button className="icon-button" aria-label="复制画师串" data-tooltip="复制画师串" onClick={() => void copy(row.artists!.trim())}><Copy size={13} /></button></div>}
   </section></CompareRowContextMenu>;
 }
 

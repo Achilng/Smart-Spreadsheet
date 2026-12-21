@@ -20,7 +20,7 @@ const FilterChip = forwardRef<HTMLSpanElement, { chip: Chip; reducedMotion: bool
   return <motion.span ref={ref} layout="position" className="r-filter-chip" inert={!present} aria-hidden={!present}
     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
     transition={{ ...galleryTransition, duration: reducedMotion ? 0 : galleryTransition.duration }}>
-    <span title={chip.label}>{chip.label}</span><Button variant="ghost" size="icon" aria-label={`移除筛选 ${chip.label}`} onClick={chip.remove}><X size={12} /></Button>
+    <span data-tooltip={chip.label}>{chip.label}</span><Button variant="ghost" size="icon" aria-label={`移除筛选 ${chip.label}`} onClick={chip.remove}><X size={12} /></Button>
   </motion.span>;
 });
 

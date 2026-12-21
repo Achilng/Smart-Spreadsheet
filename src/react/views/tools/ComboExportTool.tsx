@@ -195,7 +195,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
       </div>
       {!presetsLoaded ? <p className="ce-note">正在读取登记的负面…</p>
         : !presets.length ? <p className="ce-note">请先登记负面。</p>
-          : <div className="ce-presets">{presets.map(preset => <label key={preset.id} className="ce-preset" title={preset.text}>
+          : <div className="ce-presets">{presets.map(preset => <label key={preset.id} className="ce-preset" data-tooltip={preset.text}>
             <Checkbox checked={chosenIds.includes(preset.id)} onCheckedChange={value => togglePreset(preset.id, value === true)} />
             <span><strong>@{preset.name}</strong><small>{preset.text}</small></span>
           </label>)}</div>}
@@ -214,7 +214,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
         : <div className="ce-table" ref={scroller}>
           <div className="ce-grid ce-head" style={{ gridTemplateColumns, width: gridWidth }}>
             <div className="ce-head-image">图片（{formatCount(rows.length)} 张）</div>
-            {columns.map((column, index) => <label key={column.id} className="ce-head-cell" title={`整列勾选：@${column.name}\n\n${column.text}`}>
+            {columns.map((column, index) => <label key={column.id} className="ce-head-cell" data-tooltip={`整列勾选：@${column.name}\n\n${column.text}`}>
               <Checkbox checked={stateOf(columnCounts[index], rows.length)} onCheckedChange={() => toggleColumn(column, columnCounts[index] !== rows.length)} />
               <span>@{column.name}</span>
             </label>)}
@@ -226,12 +226,12 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
               return <div key={row.id} className="ce-grid ce-row" style={{ gridTemplateColumns, width: gridWidth, height: item.size, transform: `translateY(${item.start}px)` }}>
                 <div className="ce-image">
                   <Checkbox aria-label={`整行勾选 #${row.id}`} checked={stateOf(count, columns.length)} onCheckedChange={() => toggleRow(row.id, count !== columns.length)} />
-                  <button type="button" className="ce-thumb" title="在主窗口里找到这张图" onClick={() => void openRowInMainWindow(row.id).catch(cause => notify(`无法定位图片：${errorText(cause)}`, "error"))}><Thumbnail rowId={row.id} alt={`#${row.id}`} /></button>
-                  <div className="ce-prompt"><strong>#{row.id}</strong><span title={positive}>{positive}</span></div>
+                  <button type="button" className="ce-thumb" data-tooltip="在主窗口里找到这张图" onClick={() => void openRowInMainWindow(row.id).catch(cause => notify(`无法定位图片：${errorText(cause)}`, "error"))}><Thumbnail rowId={row.id} alt={`#${row.id}`} /></button>
+                  <div className="ce-prompt"><strong>#{row.id}</strong><span data-tooltip={positive}>{positive}</span></div>
                 </div>
                 {columns.map(column => {
                   const key = comboCellKey(row.id, column.id), on = checked.has(key), duplicate = plan.duplicateOf.get(key);
-                  return <label key={column.id} className={`ce-cell${duplicate !== undefined ? " is-duplicate" : ""}`} title={duplicate !== undefined ? `和 #${duplicate} 的组合一模一样（正向、负面都相同），不会重复导出` : `#${row.id} 配 @${column.name}`}>
+                  return <label key={column.id} className={`ce-cell${duplicate !== undefined ? " is-duplicate" : ""}`} data-tooltip={duplicate !== undefined ? `和 #${duplicate} 的组合一模一样（正向、负面都相同），不会重复导出` : `#${row.id} 配 @${column.name}`}>
                     <Checkbox aria-label={`#${row.id} 配 @${column.name}`} checked={on} onCheckedChange={value => toggleCell(key, value === true)} />
                     {duplicate !== undefined && <small>重复</small>}
                   </label>;

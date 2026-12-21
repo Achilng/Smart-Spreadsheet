@@ -48,7 +48,7 @@ export function DuplicateBrowseView({ filtersOpen, onFilters }: { filtersOpen: b
   }
   return <div ref={motion.root} className={`r-section-view${albumOpen ? " r-group-album-detail" : ""}`}>
     {albumOpen ? <header className="r-page-head r-group-detail-header">
-      <div className="r-group-detail-title"><Button variant="ghost" size="icon" aria-label="返回所有重复项" title="返回所有重复项" onClick={() => setLayout("shelf")}><ArrowLeft size={20} /></Button><h1 className="r-page-title" title={currentCluster ? clusterLabel(currentCluster) : opened}>{currentCluster ? clusterLabel(currentCluster) : opened}</h1>{currentCluster && <span className="r-page-count">{currentCluster.memberCount.toLocaleString()} 张</span>}</div>
+      <div className="r-group-detail-title"><Button variant="ghost" size="icon" aria-label="返回所有重复项" data-tooltip="返回所有重复项" onClick={() => setLayout("shelf")}><ArrowLeft size={20} /></Button><h1 className="r-page-title" data-tooltip={currentCluster ? clusterLabel(currentCluster) : opened}>{currentCluster ? clusterLabel(currentCluster) : opened}</h1>{currentCluster && <span className="r-page-count">{currentCluster.memberCount.toLocaleString()} 张</span>}</div>
       <div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />{currentCluster && <Menu label="重复项操作" items={clusterActions(currentCluster)} />}</div>
     </header> : <>
       <header className="r-page-head"><h1 className="r-page-title">重复项<span className="r-page-count" aria-label={`${state.clusters.length.toLocaleString()} 组重复项`}>{state.clusters.length.toLocaleString()}</span></h1><div className="r-page-actions"><ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} /></div></header>

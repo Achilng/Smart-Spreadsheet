@@ -64,13 +64,13 @@ export const MaterialCard = memo(function MaterialCard({ material, active, open 
   return <article ref={root} className={`rm-album-card${open ? " is-open" : ""}`} aria-label={material.title}
     onKeyDown={event => { if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); close(true); } }}>
     <button ref={hit} type="button" className="r-album-trigger" aria-label={`选择素材 ${material.title}，当前版本 ${version.name}`} aria-pressed={active}
-      title="单击选中，双击复制当前版本"
+      data-tooltip="单击选中，双击复制当前版本"
       onClick={() => { if (open) close(); useMaterials.setState({ selected: material }); }}
       onDoubleClick={copyCurrentVersion}
       onContextMenu={event => { event.preventDefault(); toggle(); }}
       onKeyDown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); toggle(); } }}>
       <AlbumStack images={previews.map(image => <MaterialImage passive key={`${image.kind}-${image.id}`} id={image.id} loader={image.kind === "cover" ? materialThumbnails : materialCardVersionImages} alt={`${material.title} · ${image.label}`} />)} />
-      <span className="r-album-title">{material.title}</span><span className="rm-album-tags" title={material.tags.join(" · ")}>{material.tags.join(" · ") || "无 Tag"}</span>
+      <span className="r-album-title">{material.title}</span><span className="rm-album-tags" data-tooltip={material.tags.join(" · ")}>{material.tags.join(" · ") || "无 Tag"}</span>
     </button>
     <div className="rm-album-meta"><span><Images size={14} />{images.length} 张图片</span><button type="button" aria-expanded={open} aria-controls={panelId} aria-label={`选择 ${material.title} 的版本`} onClick={toggle}><Layers size={14} />{versions.length} 个版本</button><Hint text="查看详情"><button type="button" className="rm-card-details" aria-label={`查看 ${material.title} 的详情`} onClick={() => useMaterials.setState({ selected: material, detailOpen: true, openCardId: null })}><Eye size={14} aria-hidden="true" /></button></Hint></div>
     <AnimatePresence>{copied && <motion.span className="rm-copy-feedback" role="status"
