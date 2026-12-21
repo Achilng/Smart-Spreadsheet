@@ -13,15 +13,19 @@ interface GalleryAnchor extends SavedAnchor {
 
 // Slide-out panels resize the flex canvas every frame. Lay out the gallery
 // once against their destination widths and let the panels expose the cells.
-function galleryWidth(node: HTMLElement, panels: HTMLElement[]) {
-  let width = node.clientWidth;
+function galleryWidth(contentWidth: number, panels: HTMLElement[]) {
+  let width = contentWidth;
   for (const panel of panels) {
     const transition = panel.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === "width");
     if (!(transition?.effect instanceof KeyframeEffect)) continue;
     const end = transition.effect.getKeyframes().at(-1)?.width;
-    if (typeof end === "string" && end.endsWith("px")) width += panel.offsetWidth - Math.round(parseFloat(end));
+    if (typeof end === "string" && end.endsWith("px")) {
+      width += parseFloat(getComputedStyle(panel).width) - parseFloat(end);
+    }
   }
-  return Math.max(1, width);
+  // Rounding the gallery and panel separately makes their sum oscillate by
+  // one pixel mid-transition. That can move an image into a different row.
+  return Math.max(1, Math.round(width));
 }
 
 /** A fixed virtual spacer is committed before position is restored in layout effect. */
@@ -58,13 +62,13 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
     const node = viewport.current;
     if (!node) return;
     const panels = Array.from(node.closest(".r-workspace-body")?.querySelectorAll<HTMLElement>(":scope > .r-library-filter-panel, :scope > .r-detail") ?? []);
-    const measure = () => {
+    const measure = (contentWidth: number) => {
       // Table columns resize in CSS; width changes do not affect its virtual rows.
-      const width = key !== "table" ? galleryWidth(node, panels) : 0, height = node.clientHeight;
+      const width = key !== "table" ? galleryWidth(contentWidth, panels) : 0, height = node.clientHeight;
       setSize(previous => previous.width === width && previous.height === height ? previous : { ...previous, width, height });
     };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node); measure();
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width));
+    observer.observe(node); measure(node.clientWidth);
     return () => observer.disconnect();
   }, [key]);
   useLayoutEffect(() => {
