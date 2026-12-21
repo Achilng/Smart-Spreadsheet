@@ -15,6 +15,8 @@ import { GalleryBookmark } from "./BookmarkActions";
 import { RowContextMenu } from "./RowContextMenu";
 import { Thumbnail } from "./Thumbnail";
 import { Checkbox } from "./controls";
+import { ImageNumber } from "./ImageNumber";
+import { useNavigation } from "../state/navigation";
 
 const savingFavorites = new Set<string>();
 
@@ -71,6 +73,7 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
   const checked = useSelection(state => !pickingImage && isSelected(row.id, state));
   const selecting = useSelection(state => !pickingImage && selectedCount(state) > 0);
   const active = useRows(state => state.activeRow?.id === row.id);
+  const located = useNavigation(state => state.arrival?.id === row.id);
   const hasImage = Boolean(row.imagePath?.trim() || row.storedImagePath?.trim());
   const [fallback, setFallback] = useState<number | null>(null);
   useEffect(() => {
@@ -87,7 +90,7 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
   const dragged = useRef(false);
   const badge = modelVersionBadge(row.generationModel);
   const tagCount = row.tags.length + Number(!!row.originalMissing) + Number(!!row.artistRepresentative) + Number(!!vibeCount);
-  return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting}>
+  return <div role="listitem" className="r-card" data-bookmark-group={albumKey} data-bookmark-row={row.id} data-bookmark-index={localIndex ?? index} data-active={active} data-checked={checked} data-selecting={selecting} data-located={located && active}>
     <RowContextMenu row={row} index={localIndex ?? index} albumKey={albumKey}><div className="r-card-content" onContextMenu={() => useRows.setState({ activeRow: row })}>
       {!pickingImage && <Checkbox aria-label={`选择图片 #${row.id}`} className="r-card-checkbox" checked={checked} onClick={event => toggle(event.shiftKey)} />}
       <FavoriteButton row={row} />
@@ -98,22 +101,22 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
         else useRows.setState({ activeRow: row });
       }}>
         <Thumbnail enhanced hasImage={hasImage} rowId={row.id} alt={`图片 #${row.id} 缩略图`} />
-        <span className="r-card-meta">
-          <span className="r-card-number">#{row.id}</span>
-          {tagCount > 0 && <span className="r-card-tags">
-            {row.originalMissing && <OriginalMissingBadge />}
-            {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
-            {!!vibeCount && <span className="vibe-badge">VIBE ×{vibeCount}</span>}
-            {row.tags.slice(0, 2).map(tag => (
-              <span key={tag} className="r-card-tag" style={{ "--tag-color": tagColorFor(tag, tags).background } as CSSProperties}>{tag}</span>
-            ))}
-            {row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}
-            {tagCount > 1 && <span className="r-tag-more r-tag-rest">+{tagCount - 1}</span>}
-            {tagCount > 1 && <span className="r-tag-more r-tag-total">+{tagCount}</span>}
-          </span>}
-          {badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}
-        </span>
       </button>
+      <span className="r-card-meta">
+        <ImageNumber id={row.id} card />
+        {tagCount > 0 && <span className="r-card-tags">
+          {row.originalMissing && <OriginalMissingBadge />}
+          {row.artistRepresentative && <span className="r-representative-label">代表图</span>}
+          {!!vibeCount && <span className="vibe-badge">VIBE ×{vibeCount}</span>}
+          {row.tags.slice(0, 2).map(tag => (
+            <span key={tag} className="r-card-tag" style={{ "--tag-color": tagColorFor(tag, tags).background } as CSSProperties}>{tag}</span>
+          ))}
+          {row.tags.length > 2 && <span className="r-tag-more">+{row.tags.length - 2}</span>}
+          {tagCount > 1 && <span className="r-tag-more r-tag-rest">+{tagCount - 1}</span>}
+          {tagCount > 1 && <span className="r-tag-more r-tag-total">+{tagCount}</span>}
+        </span>}
+        {badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}
+      </span>
     </div></RowContextMenu>
   </div>;
 });

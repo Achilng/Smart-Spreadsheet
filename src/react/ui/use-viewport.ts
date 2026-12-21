@@ -1,13 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
-import { rememberVisibleRange, savedGalleryAnchor, savedScrollPosition, saveScrollPosition } from "../../lib/stores/view-state";
+import { rememberVisibleRange, savedGalleryAnchor, savedScrollPosition, saveScrollPosition, type GalleryAnchor as SavedAnchor } from "../../lib/stores/view-state";
 import { PAGE_SIZE, useRows } from "../state/library";
 import { justifiedLayout } from "../../lib/images/justified-layout";
 import type { RowRecord } from "../../lib/api";
 
-interface GalleryAnchor {
+interface GalleryAnchor extends SavedAnchor {
   key: string;
-  index: number;
-  offset: number;
   top: number;
   atEnd: boolean;
   resetToken: number;
@@ -47,7 +45,8 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   const target = layout && total && previous ? layout.cell(Math.min(previous.index, total - 1)) : null;
   const top = !loading && target && previous && layout
     ? Math.max(0, current?.atEnd ? layout.spacerHeight - size.height
-      : Math.min(layout.spacerHeight - size.height, target.y + Math.min(previous.offset, target.height - 1)))
+      : Math.min(layout.spacerHeight - size.height, target.y + (previous.center
+        ? (target.height - size.height) / 2 : Math.min(previous.offset, target.height - 1))))
     : !loading && (size.resetToken !== resetToken || (gallery && !current)) ? savedScrollPosition(key) : size.top;
   const captureAnchor = (position: number) => {
     if (!layout || !total || loading) { anchor.current = null; return; }
@@ -85,7 +84,10 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
     if (current && total && !current.atEnd && current.top === top) return;
     node.scrollTop = top;
     const applied = node.scrollTop;
-    if (!current || current.atEnd || !total) captureAnchor(applied);
+    if (!current && previous?.center && total) {
+      // Re-center as neighbouring pages supply their actual aspect ratios, until the user scrolls.
+      anchor.current = { ...previous, key, top: applied, atEnd: false, resetToken };
+    } else if (!current || current.atEnd || !total) captureAnchor(applied);
     else current.top = applied;
     setSize(previous => previous.top === applied && previous.resetToken === resetToken ? previous : { ...previous, top: applied, resetToken });
     saveScrollPosition(key, applied);
@@ -100,7 +102,7 @@ export function useViewport(key: string, gallery?: { cardSize: number; total: nu
   };
   const rememberRange = (first: number, last: number) => {
     const saved = anchor.current;
-    if (!loading) rememberVisibleRange(key, first, last, saved ? { index: saved.index, offset: saved.offset } : undefined);
+    if (!loading) rememberVisibleRange(key, first, last, saved ? { index: saved.index, offset: saved.offset, center: saved.center } : undefined);
   };
   return { viewport, layout, size: { ...size, top }, onScroll, rememberRange };
 }

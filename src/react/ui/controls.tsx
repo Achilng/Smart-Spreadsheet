@@ -22,10 +22,11 @@ export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea className={cn("r-input r-textarea", className)} {...props} />;
 }
 
-export function SearchField({ className, value, onClear, clearLabel = "清除搜索", ...props }: ComponentProps<"input"> & { onClear?: () => void; clearLabel?: string }) {
+export function SearchField({ className, value, onClear, clearLabel = "清除搜索", endAction, ...props }: ComponentProps<"input"> & { onClear?: () => void; clearLabel?: string; endAction?: ReactNode }) {
   return <div className={cn("r-search-field", className)}>
     <Search size={15} aria-hidden="true" />
     <input type="text" className="r-input is-pill" value={value} {...props} />
+    {endAction}
     {value && onClear && <Button variant="ghost" size="icon" aria-label={clearLabel} onClick={onClear}><X size={13} /></Button>}
   </div>;
 }

@@ -5,6 +5,7 @@ import { Button, Hint, Menu } from "../ui/controls";
 import { DetailContents } from "./DetailContents";
 import { requestDelete } from "../state/row-actions";
 import { useTasks } from "../state/tasks";
+import { ImageNumber } from "../ui/ImageNumber";
 
 export function DetailPanel() {
   const row = useRows(state => state.activeRow);
@@ -15,7 +16,7 @@ export function DetailPanel() {
   return <aside className="r-detail" data-open={open}>
     {!open ? <button type="button" className="r-detail-strip" aria-label="展开详情面板" onClick={() => setOpen(true)}><ChevronsLeft size={14} /></button> : <div className="r-detail-inner">
       <header className="r-detail-header">
-        <h3>{row ? `#${row.id}` : "详情"}</h3>
+        <h3>{row ? <ImageNumber id={row.id} /> : "详情"}</h3>
         <div className="rd-header-actions">
           {row && <Menu trigger={<Button variant="ghost" size="icon" aria-label="图片操作"><MoreHorizontal size={17} /></Button>}
             items={[{ label: "删除图片", danger: true, disabled: busy, action: () => requestDelete({ kind: "explicit", rowIds: [row.id] }, 1) }]} />}

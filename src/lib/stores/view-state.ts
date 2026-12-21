@@ -5,7 +5,7 @@
  * 仅视图切换（如 画廊 ↔ 分组）不清空。
  */
 const scrollPositions = new Map<string, number>();
-export interface GalleryAnchor { index: number; offset: number }
+export interface GalleryAnchor { index: number; offset: number; center?: boolean }
 interface VisibleRange { first: number; last: number; anchor?: GalleryAnchor }
 const visibleRanges = new Map<string, VisibleRange>();
 let unfilteredRanges: Map<string, VisibleRange> | null = null;

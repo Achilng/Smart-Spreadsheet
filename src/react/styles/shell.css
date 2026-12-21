@@ -31,6 +31,31 @@
 .r-history { display: flex; flex: none; gap: 2px; }
 .r-history .btn-icon { width: 30px; height: 30px; min-height: 30px; }
 .r-topbar .r-search-field > .r-input { height: 34px; }
+.r-topbar .r-search-field { container-type: inline-size; }
+.r-topbar .r-input:has(+ .r-search-locate) { padding-right: 168px; }
+.r-search-locate {
+  position: absolute;
+  right: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 132px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+.r-search-locate span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.r-search-locate svg { flex: none; }
+.r-search-locate:hover { background: var(--accent); color: white; }
+@container (width < 288px) {
+  .r-topbar .r-input:has(+ .r-search-locate) { padding-right: 66px; }
+  .r-search-locate :is(span, svg:last-child) { display: none; }
+}
 
 .r-window-controls { display: flex; flex: none; align-self: stretch; }
 .r-window-controls button {

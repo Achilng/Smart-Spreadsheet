@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { ORIGINAL_MISSING_HINT } from "../ui/OriginalMissingBadge";
-import { ensureVisibleRowPages, PAGE_SIZE, reloadRows, clearFilters, useRows } from "../state/library";
+import { ensureVisibleRowPages, PAGE_SIZE, reloadRows, useRows } from "../state/library";
+import { EmptyRowResults, ImageNumber } from "../ui/ImageNumber";
 import { isSelected, toggleRow, useSelection } from "../state/selection";
 import { useWorkspace } from "../state/workspace";
 import { useViewport } from "../ui/use-viewport";
@@ -32,7 +33,7 @@ export function Table() {
   const indices = Array.from({ length: Math.max(0, last - first) }, (_, index) => first + index);
   const pageKey = [...new Set(indices.map(index => Math.floor(index / PAGE_SIZE)))].join(",");
   const thumbWidth = Math.max(52, Math.round(height * 1.15));
-  const columns = `36px ${thumbWidth}px 64px 150px minmax(0,1.8fr) minmax(0,1.8fr) minmax(0,1.1fr) minmax(0,1.3fr)`;
+  const columns = `36px ${thumbWidth}px 86px 150px minmax(0,1.8fr) minmax(0,1.8fr) minmax(0,1.1fr) minmax(0,1.3fr)`;
   useEffect(() => {
     if (!loading && pageKey) ensureVisibleRowPages(pageKey.split(",").map(Number));
   }, [pageKey, loading]);
@@ -40,8 +41,8 @@ export function Table() {
   const visibleIds = indices.map(index => pages.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE]?.id).filter((id): id is number => id !== undefined).join(",");
   useEffect(() => { thumbnails.retain(new Set(visibleIds ? visibleIds.split(",").map(Number) : [])); }, [visibleIds]);
   return <div className="r-table" ref={viewport} onScroll={onScroll} role="table" aria-label="图片表格" aria-rowcount={total + 1} aria-colcount={8} tabIndex={0} style={{ "--table-columns": columns } as CSSProperties}>
-    {error ? <div className="r-state-message"><p>加载失败：{error}</p><Button onClick={() => void reloadRows()}>重试</Button></div> : total === 0 ? <div className="r-state-message"><p>{loading ? "正在加载…" : "没有符合条件的图片"}</p>{!loading && <Button onClick={clearFilters}>清除全部筛选</Button>}</div> : <>
-      <div className="r-table-head" role="row">{["", "图片", "行号", "时间", "正向提示词", "角色提示词", "画师串", "Tags"].map((label, index) => <span key={index} role="columnheader">{label}</span>)}</div>
+    {error ? <div className="r-state-message"><p>加载失败：{error}</p><Button onClick={() => void reloadRows()}>重试</Button></div> : total === 0 ? loading ? <div className="r-state-message">正在加载…</div> : <EmptyRowResults /> : <>
+      <div className="r-table-head" role="row">{["", "图片", "编号", "时间", "正向提示词", "角色提示词", "画师串", "Tags"].map((label, index) => <span key={index} role="columnheader">{label}</span>)}</div>
       <div className="r-table-spacer" role="rowgroup" style={{ height: total * height }}>{indices.map(index => {
         const row = pages.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
         if (!row) return <div className="r-table-row r-image-placeholder" key={`placeholder-${index}`} style={{ top: index * height, height }} />;
@@ -51,7 +52,7 @@ export function Table() {
           onKeyDown={event => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); show(); } }}>
           <div role="cell" className="r-table-check"><Checkbox aria-label={`选择第 ${row.sourceOrdinal} 行`} checked={isSelected(row.id, selection)} onClick={event => { event.stopPropagation(); toggleRow(row.id, index, event.shiftKey); }} /></div>
           <div role="cell" onMouseDown={event => { dragged.current = false; if (row.imagePath || row.storedImagePath) beginFileDrag(event.nativeEvent, row.id, () => { dragged.current = true; }); }} className="r-table-thumb" style={{ height: Math.max(24, height - 16), width: thumbWidth - 12 }}><Thumbnail hasImage={Boolean(row.imagePath || row.storedImagePath)} rowId={row.id} alt={`第 ${row.sourceOrdinal} 行缩略图`} /><RowBookmark rowId={row.id} /></div>
-          <div role="cell" className="r-muted">#{row.sourceOrdinal}{row.originalMissing && <span className="r-table-missing" title={ORIGINAL_MISSING_HINT}>原图找不到</span>}</div>
+          <div role="cell" className="r-muted"><ImageNumber id={row.id} sourceOrdinal={row.sourceOrdinal} />{row.originalMissing && <span className="r-table-missing" title={ORIGINAL_MISSING_HINT}>原图找不到</span>}</div>
           <div role="cell" title={row.time ?? ""}>{row.time ?? "—"}</div>
           <div role="cell" title={row.positivePrompt ?? ""}>{row.positivePrompt ?? "—"}</div>
           <div role="cell" title={row.characterPrompt ?? ""}>{row.characterPrompt ?? "—"}</div>

@@ -1,11 +1,11 @@
 import { create } from "zustand";
-import { getRowsByIds } from "../../lib/api";
+import { getRowIndex, getRowsByIds } from "../../lib/api";
 import { createNavigationHistory } from "../../lib/utils/navigation-history";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { errorText } from "../../lib/utils/format";
-import { hasActiveFilters, browsingScrollSnapshot, registerQueryNavigation, reloadRows, switchViewQuery, useLibrary, useRows } from "./library";
+import { defaultFilters, hasActiveFilters, browsingScrollSnapshot, registerQueryNavigation, reloadRows, switchViewQuery, useLibrary, useRows } from "./library";
 import { useWorkspace } from "./workspace";
-import { clearSelection } from "./selection";
+import { clearSelection, selectedCount, useSelection } from "./selection";
 import { notify } from "./notices";
 import { loadGroupMembers, syncGroups, useGroups } from "./groups";
 import { loadClusterMembers, syncDuplicates, useDuplicates } from "./duplicates";
@@ -17,11 +17,23 @@ export type BrowseRoute = ReturnType<typeof route>;
 type Route = BrowseRoute;
 type Entry = { route: Route; position: ReturnType<typeof position> };
 const history = createNavigationHistory<Route, ReturnType<typeof position>>();
-export const useNavigation = create<{ back: string; forward: string; restoring: boolean; token: number }>(() => ({ back: "", forward: "", restoring: false, token: 0 }));
+type Arrival = { id: number; returnLabel: string };
+export const useNavigation = create<{ back: string; forward: string; restoring: boolean; token: number; arrival: Arrival | null }>(() => ({ back: "", forward: "", restoring: false, token: 0, arrival: null }));
 let serial = 0;
 let applyingRoute = false;
 const label = (value: Route) => [viewLabel(value.view), value.query.search && `搜索：${value.query.search}`, value.query.tags.length && `Tag：${value.query.tags.join("、")}`].filter(Boolean).join(" · ");
-const sync = () => useNavigation.setState({ back: history.back ? label(history.back.route) : "", forward: history.forward ? label(history.forward.route) : "" });
+// A checked set belongs to its original filters. Keep at most one return trip,
+// never a copy of every large selection in the browser history.
+let returnSelection: {
+  selection: ReturnType<typeof useSelection.getState>;
+  snapshot: ReturnType<typeof useLibrary.getState>["snapshot"];
+  resetToken: number;
+  version: number;
+} | undefined;
+const sync = () => {
+  returnSelection = undefined;
+  useNavigation.setState({ back: history.back ? label(history.back.route) : "", forward: history.forward ? label(history.forward.route) : "", arrival: null });
+};
 
 export function installNavigation(): () => void {
   history.reset({ route: route(), position: position() }); sync();
@@ -59,8 +71,56 @@ export function installNavigation(): () => void {
 export async function navigateHistory(direction: -1 | 1): Promise<void> {
   if (useNavigation.getState().restoring || document.querySelector('[role="dialog"]')) return;
   if (!(direction === -1 ? history.back : history.forward)) return;
+  const saved = direction === -1 ? returnSelection : undefined;
+  const restoreChecks = saved && saved.version === useSelection.getState().version && saved.resetToken === useRows.getState().resetToken;
   history.save(position());
-  await restoreEntry(history.go(direction)!);
+  const restored = await restoreEntry(history.go(direction)!);
+  if (restored && restoreChecks && saved.snapshot === useLibrary.getState().snapshot && !useRows.getState().error && !selectedCount(useSelection.getState())) {
+    useSelection.setState(state => ({ ...saved.selection, version: state.version + 1 }));
+  }
+}
+
+let locating = 0;
+export async function locateImage(id: number, inputStillCurrent?: () => boolean) {
+  if (useNavigation.getState().restoring) return;
+  const request = ++locating;
+  const origin = serial;
+  const current = () => request === locating && origin === serial && (inputStillCurrent?.() ?? true);
+  const source = route();
+  const { sort, search } = source.query;
+  try {
+    // Enter can precede the debounced search. A missing number stays a normal text search.
+    if (inputStillCurrent && useRows.getState().numberHit?.id !== id) {
+      if (!(await getRowsByIds([id])).length || !current()) return;
+    }
+    const index = await getRowIndex(id, sort);
+    if (!current()) return;
+    if (index < 0) throw new Error("图片已不存在");
+    const next = position();
+    if (inputStillCurrent && useRows.getState().refreshing) next.activeId = null;
+    const selection = useSelection.getState();
+    const snapshot = useLibrary.getState().snapshot;
+    history.save(next);
+    const entry: Entry = {
+      route: { ...source, view: "gallery", query: { ...defaultFilters, sort } },
+      position: { ...next, activeId: id, detailOpen: true, scroll: {
+        positions: [], filtered: false, unfilteredPositions: null, unfilteredRanges: null,
+        ranges: [["gallery", { first: index, last: index, anchor: { index, offset: 0, center: true } }]],
+      } },
+    };
+    history.record(entry, undefined, true);
+    if (!await restoreEntry(entry) || useRows.getState().error) return;
+    if (selectedCount(selection) && !selectedCount(useSelection.getState())) {
+      returnSelection = { selection, snapshot, resetToken: useRows.getState().resetToken, version: useSelection.getState().version };
+    }
+    const arrival = { id, returnLabel: search.trim() ? "返回搜索结果" : hasActiveFilters(source.query) ? "返回筛选结果" : "返回原位置" };
+    useNavigation.setState({ arrival });
+    setTimeout(() => {
+      if (useNavigation.getState().arrival === arrival) useNavigation.setState({ arrival: null });
+    }, 5000);
+  } catch (error) {
+    if (current()) notify(`无法定位 #${id}，${errorText(error)}`, "error");
+  }
 }
 
 // A bookmark can move within the same query. Keep the origin as a separate

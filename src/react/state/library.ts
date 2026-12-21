@@ -8,6 +8,7 @@ import { applyScrollSnapshot, captureScrollSnapshot, clearScrollPositions, prepa
 import { useWorkspace } from "./workspace";
 import type { ViewMode } from "../../lib/utils/view-modes";
 import { notify } from "./notices";
+import { searchRowId } from "../../lib/utils/library-query";
 
 interface LibraryState {
   snapshot: AppSnapshot | null;
@@ -27,6 +28,7 @@ export const defaultFilters: Filters = {
 
 interface RowsState {
   query: Filters;
+  numberHit: { id: number; outside: boolean } | null;
   pages: ReadonlyMap<number, RowRecord[]>;
   total: number;
   loading: boolean;
@@ -46,7 +48,7 @@ function readSort(): Filters["sort"] {
 
 export const useRows = create<RowsState>(() => ({
   query: { ...defaultFilters, sort: readSort() }, pages: new Map(), total: 0, loading: true, refreshing: false,
-  error: null, activeRow: null, resetToken: 0,
+  error: null, activeRow: null, resetToken: 0, numberHit: null,
 }));
 let generation = 0;
 let initialized: Promise<void> | null = null;
@@ -138,7 +140,7 @@ export function resetLibraryRows(): void {
   generation++; pending = new Set(); incoming = new Map(); replacing = false; pendingScroll = null;
   visitedRowIds = new Map(); visiblePages = new Set([0]);
   clearScrollPositions();
-  useRows.setState(state => ({ query: { ...defaultFilters, sort: state.query.sort }, pages: new Map(), total: 0, loading: false, refreshing: false, error: null, activeRow: null, resetToken: state.resetToken + 1 }));
+  useRows.setState(state => ({ query: { ...defaultFilters, sort: state.query.sort }, pages: new Map(), total: 0, loading: false, refreshing: false, error: null, activeRow: null, resetToken: state.resetToken + 1, numberHit: null }));
 }
 
 let tagsGeneration = 0;
@@ -197,7 +199,7 @@ export async function reloadRows(options: ReloadOptions = {}): Promise<void> {
   const last = range ? Math.max(first, Math.floor(range.last / PAGE_SIZE)) : 0;
   requiredPages = new Set(Array.from({ length: last - first + 1 }, (_, index) => first + index));
   const state = useRows.getState();
-  useRows.setState({ loading: state.pages.size === 0, refreshing: state.pages.size > 0, error: null });
+  useRows.setState({ loading: state.pages.size === 0, refreshing: state.pages.size > 0, error: null, numberHit: null });
   await Promise.all([...requiredPages].map(ensurePage));
 }
 
@@ -235,7 +237,19 @@ export async function ensurePage(page: number): Promise<void> {
     }
     trimPageCache(pages, visiblePages, pageLimit());
     const activeRow = replacing && !keepActive ? null : current.activeRow;
+    const id = replacing ? searchRowId(query.search) : null;
+    const first = pages.get(0)?.[0]?.id;
+    // Normally the pinned result confirms existence. Probe the full library only
+    // for filtered-out images or when history reopened a later page.
+    if (id !== null && first !== id) {
+      void getRowsByIds([id]).then(rows => {
+        if (requestGeneration === generation && rows.length) {
+          useRows.setState({ numberHit: { id, outside: pages.has(0) } });
+        }
+      }).catch(() => { /* The text search remains usable if the lookup fails. */ });
+    }
     useRows.setState({ pages, total: result.totalCount, loading: false, refreshing: false, error: null,
+      numberHit: id !== null && first === id ? { id, outside: false } : current.numberHit,
       resetToken: current.resetToken + (replacing ? 1 : 0), activeRow });
     replacing = false;
   } catch (error) {

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { GalleryCell } from "../ui/GalleryMotion";
 import { GalleryCard } from "../ui/GalleryCard";
 import { usePressure } from "../../lib/images/memory-pressure";
-import { clearFilters, ensureVisibleRowPages, PAGE_SIZE, reloadRows, useRows } from "../state/library";
+import { ensureVisibleRowPages, PAGE_SIZE, reloadRows, useRows } from "../state/library";
+import { EmptyRowResults } from "../ui/ImageNumber";
 import { useGalleryPick } from "../state/gallery-pick";
 import { useWorkspace } from "../state/workspace";
 import { Button } from "../ui/controls";
@@ -83,7 +84,7 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
   }, [visibleIds]);
   return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图片画廊"} aria-busy={loading || refreshing} onScroll={onScroll}>
     {loading ? <div className="r-state-message" role="status">正在加载图片…</div> : error && total === 0 ? <div className="r-state-message"><p>{error}</p><Button onClick={retryPage}>重试</Button></div>
-      : total === 0 ? <div className="r-state-message"><p>没有符合条件的图片</p><Button variant="ghost" onClick={clearFilters}>清除筛选</Button></div>
+      : total === 0 ? <EmptyRowResults />
       : layout && <div className="r-gallery-spacer" style={{ height: layout.spacerHeight }}>{indices.map(index => {
         const row = pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
         const position = layout.cell(index);
