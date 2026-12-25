@@ -100,6 +100,8 @@ impl View {
     pub fn extend(&mut self, incoming: Vec<Message>) {
         for message in incoming {
             self.cursor = message.id;
+            // Keep pending/rejected diffs out of model replay, summaries and tool batches.
+            if message.kind == "memory" { continue; }
             if message.kind == "compaction" {
                 let first = message.content["firstKeptId"].as_i64().unwrap_or(message.id + 1);
                 self.messages.retain(|m| m.id >= first);

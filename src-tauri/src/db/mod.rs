@@ -99,6 +99,8 @@ pub enum DatabaseError {
     LegacySchemaVersion { found: u32, minimum: u32 },
     #[error("数据库完整性检查失败: {0}")]
     IntegrityCheckFailed(String),
+    #[error("{0}")]
+    AgentMemory(String),
     #[error("导入行数超出 SQLite 可表示范围")]
     RowCountOverflow,
     #[error("分页大小 {requested} 无效，允许范围为 1..={maximum}")]

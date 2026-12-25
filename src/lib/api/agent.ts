@@ -12,8 +12,12 @@ export const DEFAULT_CONTEXT_WINDOW = 200_000;
  * `input` / `cached`: that request's input tokens and how many of them the site served from its prompt cache (when reported). */
 export interface AgentContextUsage { used: number; window: number; source: "api" | "estimate"; compactions?: number; input?: number; cached?: number }
 export interface AgentChannel { id: string; name: string; model: string; hasKey: boolean; catalogRevision: string }
-export interface AgentMemoryBook { revision: number; automatic: boolean; rules: string[] }
-export interface AgentMemoryProposal { before: string[]; after: string; quote: string }
+export interface AgentMemoryBook { revision: string; generation: number; automatic: boolean; autoApprove: boolean; markdown: string }
+export interface AgentMemoryProposal {
+  revision: string; quote: string; edits: { before: string; after: string; line: number }[];
+  status: "pending" | "approved" | "rejected" | "automatic";
+}
+export type MemoryDecision = "approve" | "reject" | "always";
 export interface AgentState { memory: AgentMemoryBook; libraryId: string; conversations: AgentConversation[]; running: string[]; preferences: AgentPreferences; channels: AgentChannel[] }
 
 export function selectedAgentModel(preferences: AgentPreferences, channelId: string): string {
@@ -102,8 +106,10 @@ export interface AgentEvent {
   reason?: "network" | "too-long" | "compact"; attempt?: number; message?: string;
 }
 
-export const reviewAgentMemory = (libraryId: string, revision: number, message: string | null) =>
-  invoke<AgentMemoryProposal[]>("agent_review_memory", { libraryId, revision, message });
+export const reviewAgentMemory = (libraryId: string, conversationId: string | null, message: string | null) =>
+  invoke<string | null>("agent_review_memory", { libraryId, conversationId, message });
+export const decideAgentMemory = (libraryId: string, conversationId: string, messageId: number, decision: MemoryDecision) =>
+  invoke<{ book: AgentMemoryBook; status: AgentMemoryProposal["status"] }>("agent_decide_memory", { libraryId, conversationId, messageId, decision });
 export const saveAgentMemory = (libraryId: string, book: AgentMemoryBook) =>
   invoke<AgentMemoryBook>("agent_save_memory", { libraryId, book });
 export const agentState = () => invoke<AgentState>("agent_state");

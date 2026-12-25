@@ -103,9 +103,18 @@ pub(crate) async fn agent_state(app: tauri::AppHandle) -> Result<AgentState, Str
 
 #[tauri::command]
 pub(crate) async fn agent_review_memory(
-    library_id: String, revision: u64, message: Option<String>, app: tauri::AppHandle,
-) -> Result<Vec<agent::memory::Proposal>, String> {
-    agent::memory::review(&app.state::<AppRuntime>(), &library_id, revision, message).await
+    library_id: String, conversation_id: Option<String>, message: Option<String>, app: tauri::AppHandle,
+) -> Result<Option<String>, String> {
+    agent::memory::review(&app.state::<AppRuntime>(), &library_id, conversation_id, message).await
+}
+
+#[tauri::command]
+pub(crate) async fn agent_decide_memory(
+    library_id: String, conversation_id: String, message_id: i64, decision: agent::memory::Decision, app: tauri::AppHandle,
+) -> Result<agent::memory::Outcome, String> {
+    blocking(app, move |runtime| runtime.llm_db(&library_id, |db| {
+        agent::memory::decide(db, &conversation_id, message_id, decision)
+    })).await
 }
 
 #[tauri::command]

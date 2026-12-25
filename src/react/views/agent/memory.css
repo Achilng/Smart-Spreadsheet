@@ -1,5 +1,5 @@
 .agent-doc {
-  .memory-trigger, .memory-heading, .memory-entry, .memory-actions, .memory-preference, .memory-question {
+  .memory-trigger, .memory-toolbar, .memory-policy, .memory-details, .memory-card label {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -13,46 +13,40 @@
     font-size: 13px;
   }
   .memory-trigger:hover { color: var(--text); background: var(--chat-hover); }
-  .memory-trigger span { background: var(--brand); color: var(--surface); padding: 0 5px; border-radius: 12px; font-size: 11px; }
-  #agent-memory-prompt { flex: none; }
-  .memory-question {
-    width: min(calc(100% - 48px), 760px);
-    margin: 4px auto 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-lg);
-    background: var(--surface);
-    font-size: 13px;
-  }
-  .memory-question > svg, .memory-empty > svg { color: var(--accent-text); }
-  .memory-question > div { flex: 1; min-width: 0; }
-  .memory-question p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); }
-  .memory-question p.is-full { white-space: normal; overflow-wrap: anywhere; }
   .memory-dialog { font-size: 14px; line-height: 1.6; }
-  .memory-dialog .r-dialog-body { display: flex; flex-direction: column; gap: 14px; }
+  .memory-dialog .r-dialog-body { display: flex; flex-direction: column; gap: 12px; }
   .memory-dialog .r-dialog-body > * { flex: none; }
-  .memory-dialog p { margin: 0; overflow-wrap: anywhere; }
-  .memory-preference { justify-content: space-between; gap: 24px; padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius-m); }
-  .memory-preference p, .memory-note, .memory-quote, .memory-heading span, .memory-empty p, .memory-actions small {
-    color: var(--text-3); font-size: 12.5px; line-height: 1.65;
+  .memory-toolbar strong, .memory-card label { margin-right: auto; }
+  .memory-toolbar > svg { color: var(--accent-text); }
+  .memory-dialog .memory-paper {
+    width: 100%; height: clamp(166px, 42vh, 480px); max-height: none; overflow: auto;
+    border-radius: var(--r); border: 1px solid var(--border); padding: 14px 16px;
+    background: var(--surface); color: var(--text); user-select: text;
   }
-  .memory-heading { margin-bottom: 8px; }
-  .memory-heading strong, .memory-actions small { margin-right: auto; }
-  .memory-suggestion { border: 1px solid var(--border); padding: 12px 14px; border-radius: var(--radius-m); background: var(--selected-wash); }
-  .memory-suggestion + .memory-suggestion { margin-top: 10px; }
-  .memory-suggestion .memory-heading strong { color: var(--accent-text); font-size: 13px; }
-  .memory-before, .memory-after { display: flex; align-items: baseline; gap: 12px; margin: 4px 0; }
-  .memory-before { color: var(--text-2); }
-  .memory-before span, .memory-after span { flex: none; color: var(--text-3); font-size: 12px; }
-  .memory-suggestion .memory-quote { margin-top: 8px; }
-  .memory-actions { justify-content: flex-end; margin-top: 10px; }
-  .memory-entry { padding: 9px 0; border-top: 1px solid var(--border); }
-  .memory-entry > span { flex: none; width: 20px; font-size: 12px; color: var(--text-3); text-align: center; }
-  .memory-entry > p { flex: 1; min-width: 0; }
-  .memory-editor { width: 100%; padding: 6px 0; }
-  .memory-editor textarea { width: 100%; max-height: 120px; }
-  .memory-empty { padding: 24px 12px; text-align: center; border-radius: var(--radius-m); border: 1px dashed var(--border); }
-  .memory-empty strong { display: block; margin: 6px 0 4px; }
+  .memory-dialog textarea.memory-paper {
+    resize: none; font: 14px/1.8 "Cascadia Code", Consolas, "Microsoft YaHei UI", monospace;
+    tab-size: 2; white-space: pre-wrap;
+  }
+  .memory-dialog textarea.memory-paper:focus { border-color: var(--accent); }
+  .memory-policy { justify-content: space-between; gap: 20px; padding: 10px 12px; background: var(--surface-2); border-radius: var(--radius-m); }
+  .memory-policy .r-select { flex: none; width: 166px; }
+  .memory-policy p, .memory-note, .memory-quote, .memory-file, .memory-location {
+    margin: 0; color: var(--text-3); font-size: 12.5px; line-height: 1.65;
+  }
   .memory-error { color: var(--bad); font-size: 13px; }
   .memory-dialog .r-dialog-footer > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .memory-card .memory-details { margin-left: auto; font-size: 13px; color: var(--text-2); }
+  .memory-details[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+  .memory-details svg:first-child:not(:last-child) { color: var(--ok); }
+  .memory-card label { font-size: 13px; color: var(--text-2); cursor: pointer; }
+  .memory-quote { color: var(--text-2); }
+  .memory-diffs { border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); max-height: 42vh; overflow: auto; user-select: text; }
+  .memory-diffs > div { padding: 10px 12px; }
+  .memory-diffs > div + div { border-top: 1px solid var(--border); }
+  .memory-location { margin-bottom: 5px; }
+  .memory-add, .memory-remove { display: flex; gap: 8px; padding: 5px 8px; border-radius: 6px; white-space: pre-wrap; }
+  .memory-add { background: var(--ok-bg); color: var(--ok); }
+  .memory-remove { background: var(--bad-bg); color: var(--bad); }
+  .memory-diffs :is(.ag-diff-line, .memory-add, .memory-remove) { font-size: 14px; line-height: 1.75; }
+  .memory-diffs .ag-diff-text { max-height: none; overflow: visible; }
 }

@@ -139,6 +139,11 @@ function createHistory(id: string | null) {
         break;
     }
   }
+  function setMemoryStatus(id: number, status: string) {
+    const latest = page.get();
+    page.set({ ...latest, messages: latest.messages.map(m => m.id === id && m.kind === "memory"
+      ? { ...m, content: { ...m.content, status } } : m) });
+  }
   async function dismiss(messageId: number) {
     if (!id) return;
     try {
@@ -156,7 +161,7 @@ function createHistory(id: string | null) {
       clearTimeout(fetchTimer);
     };
   }
-  return { page, stream, older, refresh, event, dismiss, mount };
+  return { page, stream, older, refresh, event, dismiss, setMemoryStatus, mount };
 }
 
 export type AgentHistory = ReturnType<typeof createHistory>;

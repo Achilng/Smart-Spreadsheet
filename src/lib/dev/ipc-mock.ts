@@ -251,7 +251,7 @@ export function installIpcMock(): void {
   const negativePresets: NegativePreset[] = [{ id: 1, name: "低质量A", text: "lowres, worst quality", rowCount: 0, createdAt: now(), updatedAt: now() }];
   let nextNegativeId = 2;
   const withNegativeCount = (preset: NegativePreset): NegativePreset => ({ ...preset, rowCount: libraryRows.filter(row => negativeKey(row.negativePrompt) === preset.text).length });
-  let memory = { revision: 0, automatic: true, rules: [] as string[] };
+  let memory = { revision: "0", generation: 0, automatic: true, autoApprove: false, markdown: "" };
   const mockModelLabel = (model: string | null | undefined) => modelVersionBadge(model)?.label ?? (model?.trim() || "未知模型");
   const docs: PromptDocDetail[] = ["风景提示词笔记", "角色与服装参考", "空白文档"].map((title, index) => ({
     id: `mock-doc-${index + 1}`, title, createdAt: "2026-09-20T08:00:00Z", updatedAt: `2026-09-20T0${9 - index}:00:00Z`,
@@ -538,11 +538,11 @@ export function installIpcMock(): void {
         }
         case "multi_cancel": return null;
         case "open_multi_window": return window.open("?mock=1&window=multi") && null;
-        case "agent_review_memory": return [];
+        case "agent_review_memory": return null;
         case "agent_save_memory": {
           const book = payload.book as typeof memory;
           if (book.revision !== memory.revision) throw new Error("记忆本已变更");
-          memory = { ...book, revision: memory.revision + 1 };
+          memory = { ...book, generation: memory.generation + 1, revision: String(memory.generation + 1) };
           return memory;
         }
         case "agent_state": return { memory, libraryId: "mock", conversations: [], running: [], preferences: { channelId: "", model: "", effort: "medium", channelModels: {} }, channels: [] };

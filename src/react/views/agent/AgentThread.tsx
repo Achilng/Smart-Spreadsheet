@@ -5,13 +5,14 @@ import { ArrowDown, Check, ChevronDown, Copy, FileText, Images, X } from "lucide
 import { SentImage, sentAttachments, type SentAttachment } from "./AgentAttachments";
 import { Streamdown, defaultRemarkPlugins, type StreamdownProps } from "streamdown";
 import { GalleryLink, isGalleryLink, remarkGalleryImages } from "./AgentGalleryLinks";
-import { applyAgentPreview, type AgentMessage, type AgentOperation, type AgentPreviewReport } from "../../../lib/api/agent";
+import { applyAgentPreview, type AgentMemoryProposal, type AgentMessage, type AgentOperation, type AgentPreviewReport } from "../../../lib/api/agent";
 import { notify } from "../../state/notices";
 import { Button } from "../../ui/controls";
 import { OperationCard, PreviewCard } from "./AgentCards";
 import { ExportCard, type ExportDisplay } from "./AgentExport";
 import { DeleteCard, ImportCard, type DeleteDisplay, type ImportDisplay } from "./AgentFileCards";
 import { ThumbStrip, useImageViewer } from "./AgentMedia";
+import { MemoryCard, type MemoryApproval } from "./AgentMemory";
 import { ThoughtLine, type ThoughtStep } from "./ThoughtLine";
 import { TOOL_LABELS, describeStepDisplay } from "./agent-format";
 import type { AgentHistory } from "./useAgentHistory";
@@ -23,6 +24,7 @@ type Page = ReturnType<AgentHistory["page"]["get"]>;
 type StepItem = { type: "step"; id: number; at: number; doneAt: number | null; name: string; args: string; output: string | null; ok: boolean; display: Record<string, unknown> | null };
 type ReasoningItem = { type: "reasoning"; id: number; at: number; text: string };
 type Item =
+  | { type: "memory"; id: number; at: number; card: AgentMemoryProposal }
   | { type: "user"; id: number; at: number; text: string; files: SentAttachment[] }
   | { type: "assistant"; id: number; at: number; text: string }
   | { type: "error"; id: number; at: number; text: string; stopped: boolean }
@@ -74,6 +76,7 @@ function parseMessage(message: AgentMessage, result?: AgentMessage): Item[] {
   const reasoning = reasoningText(content.reasoning);
   if (reasoning) items.push({ type: "reasoning", id: message.id, at, text: reasoning });
   if (message.kind === "user") items.push({ type: "user", id: message.id, at, text: String(content.text ?? ""), files: sentAttachments(content.attachments) });
+  else if (message.kind === "memory") items.push({ type: "memory", id: message.id, at, card: content as unknown as AgentMemoryProposal });
   else if (message.kind === "assistant") items.push({ type: "assistant", id: message.id, at, text: String(content.text ?? "") });
   else if (message.kind === "user_action") items.push({
     type: "action", id: message.id, at, action: String(content.action ?? ""), title: String(content.title ?? ""),
@@ -243,8 +246,8 @@ const MessageRow = memo(function MessageRow({ block, last, render, live }: {
   return a.render === b.render && a.last === b.last && a.live === b.live;
 });
 
-export function AgentThread({ current, history, thread, running, operations, reloadOperations, pending, retry, edit }: {
-  current: string | null; history: AgentHistory; thread: Page; running: boolean;
+export function AgentThread({ approval, current, history, thread, running, operations, reloadOperations, pending, retry, edit }: {
+  approval: MemoryApproval; current: string | null; history: AgentHistory; thread: Page; running: boolean;
   operations: AgentOperation[]; reloadOperations(): Promise<void>;
   pending: Outgoing | null; retry(): void; edit(): void;
 }) {
@@ -352,6 +355,7 @@ export function AgentThread({ current, history, thread, running, operations, rel
             {block.text}
             {current && <button type="button" className="msg-error__close" data-tooltip="关闭这条报错" aria-label="关闭这条报错" onClick={() => void history.dismiss(block.id)}><X className="icon sm" aria-hidden="true" /></button>}
           </div>;
+        case "memory": return <div className="msg msg-card"><MemoryCard card={block.card} id={block.id} approval={approval} /></div>;
         case "step": return renderCard(block);
         case "thought": return renderThought(block, last, live);
         case "compaction": return <details key={block.id} className="msg msg-compaction">
@@ -362,7 +366,7 @@ export function AgentThread({ current, history, thread, running, operations, rel
     };
 
     return renderBlock;
-  }, [current, history, running, thinking, reloadOperations, appliedByPreview, operationById, exportResults]);
+  }, [approval, current, history, running, thinking, reloadOperations, appliedByPreview, operationById, exportResults]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const tail = pending ? "pending" : live.text ? "stream" : null;

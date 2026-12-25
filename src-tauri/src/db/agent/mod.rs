@@ -121,6 +121,22 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn agent_memory_card(&self, id: &str, message: i64) -> Result<String, super::DatabaseError> {
+        Ok(self.connection.query_row(
+            "SELECT content FROM agent_messages WHERE conversation_id = ?1 AND id = ?2 AND kind = 'memory'",
+            params![id, message], |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn agent_set_memory_status(&self, id: &str, message: i64, status: &str) -> Result<(), super::DatabaseError> {
+        self.connection.execute(
+            "UPDATE agent_messages SET content = json_set(content, '$.status', ?3)
+             WHERE conversation_id = ?1 AND id = ?2 AND kind = 'memory'",
+            params![id, message, status],
+        )?;
+        Ok(())
+    }
+
     /// Remove an error notice the user closed. Errors are never sent to the model, so nothing else changes.
     pub fn agent_dismiss_error(&self, conversation_id: &str, message_id: i64) -> Res<()> {
         self.connection

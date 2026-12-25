@@ -3,7 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { PanelLeft, Paperclip, Sparkles, SquarePen } from "lucide-react";
 import { clearAttachmentPreviews, encodeAttachment, validateFiles } from "./AgentAttachments";
 import {
-  agentOperations, agentSend, agentState, deleteAgentConversation, renameAgentConversation, selectedAgentModel,
+  decideAgentMemory, reviewAgentMemory, type AgentMemoryBook, agentOperations, agentSend, agentState, deleteAgentConversation, renameAgentConversation, selectedAgentModel,
   DEFAULT_CONTEXT_WINDOW, type AgentContextUsage, type AgentEvent, type AgentMessage, type AgentOperation, type AgentState,
 } from "../../../lib/api/agent";
 import { errorText } from "../../../lib/utils/format";
@@ -18,7 +18,7 @@ import { OperationCard } from "./AgentCards";
 import { AgentPreferencesDialog } from "./AgentPreferencesDialog";
 import { ImageViewerProvider } from "./AgentMedia";
 import { AgentComposer, type ComposerHandle } from "./AgentComposer";
-import { AgentMemory, type MemoryHandle } from "./AgentMemory";
+import { AgentMemory, type MemoryApproval } from "./AgentMemory";
 import { AgentSidebar } from "./AgentSidebar";
 import { AgentThread, type Outgoing } from "./AgentThread";
 import { useAgentHistory } from "./useAgentHistory";
@@ -70,8 +70,6 @@ export function AgentWindow() {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const draftText = useRef("");
   const currentRef = useRef<string | null>(null);
-  const [memorySlot, setMemorySlot] = useState<HTMLDivElement | null>(null);
-  const memoryRef = useRef<MemoryHandle>(null);
   const stateRequest = useRef(0);
   currentRef.current = current;
 
@@ -132,6 +130,31 @@ export function AgentWindow() {
   };
   const conversation = state?.conversations.find(item => item.id === current);
 
+  const libraryId = state?.libraryId;
+  const onSaved = useCallback((memory: AgentMemoryBook) => {
+    setState(previous => previous && previous.libraryId === libraryId ? { ...previous, memory } : previous);
+  }, [libraryId]);
+  const approval = useMemo<MemoryApproval>(() => ({
+    revision: state?.memory.revision ?? "",
+    async decide(id, decision) {
+      if (!current || !libraryId) return;
+      try {
+        const outcome = await decideAgentMemory(libraryId, current, id, decision);
+        history.setMemoryStatus(id, outcome.status);
+        onSaved(outcome.book);
+      } catch (reason) { void reloadState(); throw reason; }
+    },
+  }), [current, libraryId, state?.memory.revision, history, onSaved, reloadState]);
+  const review = async (id: string | null, message: string | null) => {
+    if (!libraryId) return false;
+    const target = await reviewAgentMemory(libraryId, id, message);
+    if (!target) return false;
+    if (message === null && currentRef.current === id) { setCurrent(target); setPage("chat"); }
+    if (currentRef.current === target) historyRef.current.refresh();
+    void reloadState();
+    return true;
+  };
+
   const send = (text: string, retry?: Outgoing) => {
     const attachments = retry?.files ?? files;
     const value = text.trim();
@@ -143,7 +166,10 @@ export function AgentWindow() {
     setFiles([]);
     void Promise.all(attachments.map(encodeAttachment)).then(encoded => agentSend(current, value, encoded))
       .then(id => {
-        if (value && state?.memory.automatic) memoryRef.current?.suggest(state.libraryId, id, value);
+        if (value && state?.memory.automatic) void review(id, value).catch(reason => {
+          void reloadState();
+          notify("记忆维护失败，当前对话不受影响。" + errorText(reason), "error");
+        });
         if (currentRef.current !== current) return;
         if (id !== current) {
           setOutgoing({ ...draft, id });
@@ -156,7 +182,7 @@ export function AgentWindow() {
     return true;
   };
   const remove = useCallback(async (id: string) => {
-    try { await deleteAgentConversation(id); memoryRef.current?.forgetSuggestions(id); if (currentRef.current === id) setCurrent(null); await reloadState(); }
+    try { await deleteAgentConversation(id); if (currentRef.current === id) setCurrent(null); await reloadState(); }
     catch (error) { notify(errorText(error), "error"); }
   }, [reloadState]);
   const rename = async () => {
@@ -193,11 +219,8 @@ export function AgentWindow() {
             <button type="button" className="icon-btn" data-tooltip="新对话" aria-label="新对话" onClick={newChat}><SquarePen className="icon" /></button>
           </>}
           <h1 className="chat-title" data-tauri-drag-region>{title}</h1>
-          {state && <AgentMemory key={state.libraryId} ref={memoryRef} slot={memorySlot} current={current} libraryId={state.libraryId} book={state.memory}
-            onSaved={memory => {
-              setState(previous => previous?.libraryId === state.libraryId ? { ...previous, memory } : previous);
-              void reloadState();
-            }} />}
+          {state && <AgentMemory key={state.libraryId} libraryId={state.libraryId} book={state.memory}
+            onSaved={onSaved} onTidy={() => review(current, null)} />}
           <WindowControls />
         </header>
 
@@ -214,13 +237,12 @@ export function AgentWindow() {
                 </div>
               </div></div></div> : !thread.loaded && (!pending || thread.error) ? <div className="chat-scroll-box">
                 {thread.error && <div className="chat-fail">{thread.error}<Button onClick={() => void history.older()}>重试</Button></div>}
-              </div> : <AgentThread key={current ?? "draft"} {...{ current, history, thread, running, operations, reloadOperations, pending }}
+              </div> : <AgentThread key={current ?? "draft"} {...{ approval, current, history, thread, running, operations, reloadOperations, pending }}
                 retry={() => { if (pending) send(pending.text, pending); }}
                 edit={() => { if (pending) { setFiles(pending.files); inputRef.current?.edit(pending.text); setOutgoing(null); } }} />}
               {thread.syncError && <div className="chat-sync-error" role="alert">
                 读取新消息失败，已发送的内容无需重发。{thread.syncError}<Button onClick={history.refresh}>重新读取</Button>
               </div>}
-              <div ref={setMemorySlot} id="agent-memory-prompt" />
               <AgentComposer ref={inputRef} draftText={draftText} {...{ current, running, files, setFiles, addFiles, modelName, usage, contextWindow, openSettings }}
                 sending={sending || !thread.loaded} effort={state?.preferences.effort} submit={send} pending={!!pending} />
             </>}
