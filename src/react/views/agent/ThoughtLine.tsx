@@ -43,7 +43,7 @@ export function ThoughtLine({ working, startedAt, endedAt, steps, doneLabel = "å
     <span className="sr-only" role="status">{label}</span>
     <div className="thought-line__trace" data-open={expanded ? "" : undefined} aria-hidden={!expanded} inert={!expanded}>
       <div className="thought-line__fold"><div className="thought-line__steps">
-        {steps.map(step => <div key={step.key} className="thought-line__step" data-state={step.state}>
+        {expanded && steps.map(step => <div key={step.key} className="thought-line__step" data-state={step.state}>
           <span className="thought-line__mark" aria-hidden="true">
             {step.state === "done" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m3 8 3 3 7-7" /></svg>
               : step.state === "failed" ? <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m4 4 8 8M12 4l-8 8" /></svg>

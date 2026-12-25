@@ -101,6 +101,12 @@
   .chat-scroll-box { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .chat-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; display: flex; flex-direction: column; }
   .chat-thread { flex: none; width: min(100%, 808px); margin: 0 auto; padding: 12px 24px 24px; display: flex; flex-direction: column; gap: 24px; }
+  .chat-sync-error { align-self: center; padding: 8px; color: var(--bad); }
+  .msg-user .msg-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; max-width: 100%; }
+  .chat-history { overflow-anchor: none; }
+  .chat-thread.is-virtual { position: relative; padding: 0; }
+  .chat-row { position: absolute; inset-inline: 24px; display: flex; flex-direction: column; gap: 24px; padding-bottom: 24px; }
+  .chat-older { align-self: center; padding: 8px; color: var(--text-3); font-size: 12px; }
   .chat-main.is-empty .chat-thread { margin-top: auto; padding-bottom: 28px; }
   .chat-thread.is-list { gap: 0; }
   .chat-thread.is-list .chat-lede { margin-bottom: 6px; }

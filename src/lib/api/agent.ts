@@ -95,7 +95,7 @@ export interface AgentOperation {
 export interface AgentUndoOutcome { operationId: number; restoredRows: number; skippedRows: number; message: string }
 export interface AgentEvent {
   conversationId: string; kind: "run-start" | "text-delta" | "reasoning-delta" | "tool-start" | "tool-end" | "messages-changed" | "run-end" | "retry";
-  delta?: string; name?: string;
+  delta?: string; name?: string; messageId?: number; messageKind?: string;
   /** Retry events: why the request is being sent again (or the older conversation summarized first), and which attempt this is. */
   reason?: "network" | "too-long" | "compact"; attempt?: number; message?: string;
 }
@@ -105,7 +105,8 @@ export const saveAgentPreferences = (libraryId: string, preferences: AgentPrefer
   invoke<void>("agent_save_preferences", { libraryId, preferences });
 export const agentModels = (libraryId: string, channel: AgentChannel) =>
   invoke<string[]>("agent_models", { libraryId, channelId: channel.id, revision: channel.catalogRevision });
-export const agentMessages = (conversationId: string) => invoke<AgentMessage[]>("agent_messages", { conversationId });
+export const agentMessages = (conversationId: string, range: { before?: number; after?: number; limit: number }) =>
+  invoke<AgentMessage[]>("agent_messages", { conversationId, ...range });
 export interface AgentAttachment { name: string; mime: string; data: string }
 export const agentSend = (conversationId: string | null, text: string, attachments: AgentAttachment[] = []) => invoke<string>("agent_send", { conversationId, text, attachments });
 /** JPEG data URL of an image the user attached; `large` for the viewer, otherwise a small thumbnail. */
