@@ -89,6 +89,13 @@ pub struct View {
     pub ratio: f64,
 }
 
+pub fn calibration(message: &Message) -> Option<f64> {
+    let usage = &message.content["usage"];
+    let input = usage["input"].as_u64()?;
+    let estimate = usage["estimate"].as_u64().filter(|n| *n > 0)?;
+    Some((input as f64 / estimate as f64).clamp(0.25, 2.5))
+}
+
 impl View {
     pub fn extend(&mut self, incoming: Vec<Message>) {
         for message in incoming {
@@ -100,10 +107,8 @@ impl View {
                 self.count = message.content["usage"]["compactions"].as_u64().unwrap_or(self.count + 1);
                 self.ratio = message.content["calibration"].as_f64().unwrap_or(self.ratio);
             } else {
-                let usage = &message.content["usage"];
-                if let (Some(input), Some(estimate)) = (usage["input"].as_u64(), usage["estimate"].as_u64())
-                    && estimate > 0 {
-                    self.ratio = (input as f64 / estimate as f64).clamp(0.25, 2.5);
+                if let Some(ratio) = calibration(&message) {
+                    self.ratio = ratio;
                 }
                 self.messages.push(message);
             }

@@ -199,8 +199,17 @@ struct MainState {
     info: Value,
 }
 
+struct LegacyContext {
+    library: String,
+    conversation: String,
+    first: i64,
+    tools: HashSet<String>,
+    ratio: f64,
+}
+
 #[derive(Default)]
 pub struct Engine {
+    legacy: Mutex<Option<LegacyContext>>,
     main: Mutex<MainState>,
     /// What the image comparison window last reported (sample A, B, open tab).
     compare: Mutex<Value>,
@@ -209,6 +218,26 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// A legacy prefix is immutable. Cache only the last one's small derived
+    /// state, never message text, and keep it scoped to the library and cut.
+    fn restore_prefix(&self, db: &Database, library: &str, id: &str, first: i64) -> Result<(HashSet<String>, f64), String> {
+        if let Ok(cache) = self.legacy.lock()
+            && let Some(entry) = cache.as_ref()
+            && entry.library == library && entry.conversation == id && entry.first == first {
+            return Ok((entry.tools.clone(), entry.ratio));
+        }
+        let metadata = db.agent_legacy_metadata(id, first)?;
+        let mut tools = HashSet::new();
+        tools::extend_active_tools(&mut tools, &metadata);
+        let ratio = metadata.iter().rev().find_map(compaction::calibration).unwrap_or(1.0);
+        if let Ok(mut cache) = self.legacy.lock() {
+            *cache = Some(LegacyContext {
+                library: library.to_owned(), conversation: id.to_owned(), first, tools: tools.clone(), ratio,
+            });
+        }
+        Ok((tools, ratio))
+    }
+
     pub fn report_main_view(&self, selection: Option<RowSelection>, filtered: Option<RowSelection>, info: Value) {
         if let Ok(mut main) = self.main.lock() {
             *main = MainState { selection, filtered, info };
@@ -735,8 +764,14 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
             return Err("资料库已切换，这轮对话已停止".into());
         }
         let incoming = runtime.agent_db(false, |db| {
-            if view.cursor == 0 { db.agent_context(conversation_id) }
-            else { db.agent_messages(conversation_id, Some(view.cursor), None, -1) }
+            if view.cursor == 0 {
+                let (first, has_tools) = db.agent_context_cut(conversation_id)?;
+                if first > 1 && !has_tools {
+                    (active, view.ratio) = app.state::<Engine>().restore_prefix(db, &library, conversation_id, first)?;
+                }
+                view.cursor = first.saturating_sub(1);
+            }
+            db.agent_messages(conversation_id, Some(view.cursor), None, -1)
         })?;
         tools::extend_active_tools(&mut active, &incoming);
         view.extend(incoming);

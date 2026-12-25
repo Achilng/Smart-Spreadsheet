@@ -165,18 +165,40 @@ impl Database {
         Ok(rows)
     }
 
-    /// New summaries carry the tools that were active at the cut. For legacy
-    /// summaries replay once at run start so earlier tool groups are preserved.
-    pub(crate) fn agent_context(&self, conversation_id: &str) -> Res<Vec<Message>> {
-        let first = self.connection.query_row(
-            "SELECT CASE WHEN json_valid(content) THEN
-                CASE WHEN json_type(content, '$.activeTools') = 'array'
-                     THEN json_extract(content, '$.firstKeptId') END END
-             FROM agent_messages WHERE conversation_id = ?1 AND kind = 'compaction'
+    /// Return the replay boundary and whether the summary already records active tools.
+    pub(crate) fn agent_context_cut(&self, conversation_id: &str) -> Res<(i64, bool)> {
+        self.connection.query_row(
+            "SELECT json_extract(content, '$.firstKeptId'),
+                    json_type(content, '$.activeTools') IS 'array'
+             FROM agent_messages WHERE conversation_id = ?1 AND kind = 'compaction' AND json_valid(content)
              ORDER BY id DESC LIMIT 1",
-            [conversation_id], |row| row.get::<_, Option<i64>>(0),
-        ).optional().map_err(s)?.flatten().unwrap_or(1);
-        self.agent_messages(conversation_id, Some(first.saturating_sub(1)), None, -1)
+            [conversation_id], |row| Ok((row.get::<_, Option<i64>>(0)?.unwrap_or(1), row.get(1)?)),
+        ).optional().map(|cut| cut.unwrap_or((1, false))).map_err(s)
+    }
+
+    /// Older releases did not put tool names or token calibration into summaries.
+    /// Project metadata only, without copying old prompts, results or document bytes.
+    pub(crate) fn agent_legacy_metadata(&self, conversation_id: &str, before: i64) -> Res<Vec<Message>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, kind, CASE kind
+                WHEN 'user' THEN json_object('attachments', json_extract(content, '$.attachments'))
+                WHEN 'tool_result' THEN json_object('name', 'load_tools', 'ok', json('true'),
+                    'display', json_extract(content, '$.display'))
+                ELSE json_object('name', json_extract(content, '$.name'), 'usage', json_extract(content, '$.usage'))
+             END
+             FROM agent_messages WHERE conversation_id = ?1 AND id < ?2
+                AND kind IN ('user','tool_call','tool_result','assistant') AND json_valid(content)
+                AND (kind != 'tool_result' OR (json_extract(content, '$.name') = 'load_tools'
+                    AND json_extract(content, '$.ok') = 1))
+             ORDER BY id"
+        ).map_err(s)?;
+        statement.query_map(params![conversation_id, before], |row| {
+            let content: String = row.get(2)?;
+            Ok(Message {
+                id: row.get(0)?, kind: row.get(1)?, created_at: String::new(),
+                content: serde_json::from_str(&content).unwrap_or(Value::Null),
+            })
+        }).map_err(s)?.collect::<Result<Vec<_>, _>>().map_err(s)
     }
 
     /// Fetch only replayable slots, even in a mixed legacy message with inline images.
