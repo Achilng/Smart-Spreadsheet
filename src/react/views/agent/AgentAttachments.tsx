@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useThumbnailVisibility } from "./AgentMedia";
 import { Dialog } from "radix-ui";
 import { FileText, ImageOff, X } from "lucide-react";
 import { agentAttachmentPreview, type AgentAttachment } from "../../../lib/api/agent";
@@ -58,14 +59,17 @@ export function sentAttachments(value: unknown): SentAttachment[] {
 }
 
 const previews = new Map<string, Promise<string>>();
+export function clearAttachmentPreviews() { previews.clear(); }
 function loadPreview(conversationId: string, messageId: number, number: number, large: boolean): Promise<string> {
   const key = `${conversationId}:${messageId}:${number}:${large ? "l" : "s"}`;
   let pending = previews.get(key);
   if (!pending) {
     pending = agentAttachmentPreview(conversationId, messageId, number, large);
-    pending.catch(() => previews.delete(key));
+    const release = () => { if (previews.get(key) === pending) previews.delete(key); };
+    // Share in-flight requests but release large data URLs when the viewer closes.
+    void pending.then(large ? release : undefined, release);
     previews.set(key, pending);
-    if (previews.size > 200) previews.delete(previews.keys().next().value!);
+    if (previews.size > 64) previews.delete(previews.keys().next().value!);
   }
   return pending;
 }
@@ -81,15 +85,16 @@ function usePreview(conversationId: string, messageId: number, number: number, l
       .catch(() => { if (alive) setState({ key, url: null, failed: true }); });
     return () => { alive = false; };
   }, [conversationId, messageId, number, large, enabled, key]);
-  return state.key === key ? state : { url: null, failed: false };
+  return enabled && state.key === key ? state : { url: null, failed: false };
 }
 
 /** An image the user sent in a message, shown as a thumbnail that opens a larger view. */
 export function SentImage({ conversationId, messageId, number, name }: { conversationId: string; messageId: number; number: number; name: string }) {
-  const { url, failed } = usePreview(conversationId, messageId, number, false);
+  const { ref, visible } = useThumbnailVisibility();
+  const { url, failed } = usePreview(conversationId, messageId, number, false, visible);
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className={`ag-thumb ag-sent-image${url ? "" : " is-empty"}`} data-tooltip={name} aria-label={`查看图片 ${name}`} onClick={() => setOpen(true)}>
+    <button ref={ref} type="button" className={`ag-thumb ag-sent-image${url ? "" : " is-empty"}`} data-tooltip={name} aria-label={`查看图片 ${name}`} onClick={() => setOpen(true)}>
       {url ? <img src={url} alt="" draggable={false} /> : failed ? <ImageOff className="icon sm" aria-hidden="true" /> : null}
     </button>
     <Dialog.Root open={open} onOpenChange={setOpen}><Dialog.Portal>

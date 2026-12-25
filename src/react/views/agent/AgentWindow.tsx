@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { PanelLeft, Paperclip, Sparkles, SquarePen } from "lucide-react";
-import { encodeAttachment, validateFiles } from "./AgentAttachments";
+import { clearAttachmentPreviews, encodeAttachment, validateFiles } from "./AgentAttachments";
 import {
   agentOperations, agentSend, agentState, deleteAgentConversation, renameAgentConversation, selectedAgentModel,
   DEFAULT_CONTEXT_WINDOW, type AgentContextUsage, type AgentEvent, type AgentMessage, type AgentOperation, type AgentState,
@@ -67,6 +67,7 @@ export function AgentWindow() {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const draftText = useRef("");
   const currentRef = useRef<string | null>(null);
   const stateRequest = useRef(0);
   currentRef.current = current;
@@ -97,7 +98,7 @@ export function AgentWindow() {
         historyRef.current.event(payload);
       }),
       listen("agent://operations-changed", () => void reloadOperations()),
-      listen("main://library-reset", () => { thumbnails.clear(); clearProgressiveImages(); setSettingsOpen(false); setState(null); setCurrent(null); setOutgoing(null); setFiles([]); inputRef.current?.edit(""); void reloadState(); void reloadOperations(); }),
+      listen("main://library-reset", () => { thumbnails.clear(); clearProgressiveImages(); clearAttachmentPreviews(); setSettingsOpen(false); setState(null); setCurrent(null); setOutgoing(null); setFiles([]); draftText.current = ""; inputRef.current?.edit(""); void reloadState(); void reloadOperations(); }),
     ];
     return () => { stops.forEach(stop => void stop.then(fn => fn()).catch(() => {})); };
   }, [reloadOperations, reloadState]);
@@ -128,9 +129,10 @@ export function AgentWindow() {
   };
   const conversation = state?.conversations.find(item => item.id === current);
 
-  const send = (text: string, attachments = files) => {
+  const send = (text: string, retry?: Outgoing) => {
+    const attachments = retry?.files ?? files;
     const value = text.trim();
-    if ((!value && !attachments.length) || sending || running || !thread.loaded || (pending && attachments !== pending.files)) return false;
+    if ((!value && !attachments.length) || sending || running || !thread.loaded || (pending && !retry)) return false;
     if (!modelName) { void openSettings(); notify("请先选择助手使用的模型", "error"); return false; }
     const draft: Outgoing = { id: current, text: value, files: attachments, after: thread.messages.at(-1)?.id ?? 0 };
     setSending(true);
@@ -159,7 +161,7 @@ export function AgentWindow() {
     catch (error) { notify(errorText(error), "error"); }
   };
   const newChat = useCallback(() => {
-    setFiles([]); setOutgoing(null); setCurrent(null); setPage("chat"); inputRef.current?.edit("");
+    setFiles([]); setOutgoing(null); setCurrent(null); setPage("chat"); draftText.current = ""; inputRef.current?.edit("");
   }, []);
   const toggleSidebar = useCallback(() => {
     const next = !collapsed;
@@ -204,12 +206,12 @@ export function AgentWindow() {
               </div></div></div> : !thread.loaded && (!pending || thread.error) ? <div className="chat-scroll-box">
                 {thread.error && <div className="chat-fail">{thread.error}<Button onClick={() => void history.older()}>重试</Button></div>}
               </div> : <AgentThread key={current ?? "draft"} {...{ current, history, thread, running, operations, reloadOperations, pending }}
-                retry={() => { if (pending) send(pending.text, pending.files); }}
+                retry={() => { if (pending) send(pending.text, pending); }}
                 edit={() => { if (pending) { setFiles(pending.files); inputRef.current?.edit(pending.text); setOutgoing(null); } }} />}
               {thread.syncError && <div className="chat-sync-error" role="alert">
                 读取新消息失败，已发送的内容无需重发。{thread.syncError}<Button onClick={history.refresh}>重新读取</Button>
               </div>}
-              <AgentComposer ref={inputRef} {...{ current, running, files, setFiles, addFiles, modelName, usage, contextWindow, openSettings }}
+              <AgentComposer ref={inputRef} draftText={draftText} {...{ current, running, files, setFiles, addFiles, modelName, usage, contextWindow, openSettings }}
                 sending={sending || !thread.loaded} effort={state?.preferences.effort} submit={send} pending={!!pending} />
             </>}
       </div>

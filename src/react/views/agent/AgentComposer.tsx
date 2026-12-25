@@ -14,13 +14,16 @@ const SUGGESTIONS = [
 
 export type ComposerHandle = { focus(): void; edit(text: string): void };
 
-export function AgentComposer({ ref, current, running, sending, files, setFiles, addFiles, modelName, effort, usage, contextWindow, openSettings, submit, pending }: {
-  ref: Ref<ComposerHandle>; current: string | null; running: boolean; sending: boolean; pending: boolean;
+export function AgentComposer({ ref, draftText, current, running, sending, files, setFiles, addFiles, modelName, effort, usage, contextWindow, openSettings, submit, pending }: {
+  ref: Ref<ComposerHandle>; draftText: React.RefObject<string>; current: string | null; running: boolean; sending: boolean; pending: boolean;
   files: File[]; setFiles: React.Dispatch<React.SetStateAction<File[]>>; addFiles(files: FileList): void;
   modelName: string; effort?: string; usage: AgentContextUsage | null; contextWindow: number;
   openSettings(): void; submit(text: string): boolean;
 }) {
-  const [input, setInput] = useState("");
+  // Keep the text across a temporary switch to the operations page without
+  // subscribing the rest of the window to each keystroke.
+  const [input, setValue] = useState(draftText.current);
+  const setInput = (text: string) => { draftText.current = text; setValue(text); };
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => ({

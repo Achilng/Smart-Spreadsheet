@@ -53,7 +53,34 @@ function RowImageMenu({ id, children }: { id: number; children: ReactElement }) 
   return <RightClickMenu items={items}>{children}</RightClickMenu>;
 }
 
-/** Object URL of a row image, loaded while the component is mounted. */
+/** Overscan and long tool traces can mount many thumbnails outside the viewport.
+ * Share one observer per scroll pane and release pins when an image leaves it. */
+const observers = new WeakMap<Element, IntersectionObserver>();
+const visibility = new WeakMap<Element, (visible: boolean) => void>();
+
+export function useThumbnailVisibility() {
+  const [visible, setVisible] = useState(false);
+  const ref = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    const root = element.closest(".chat-scroll, .ag-viewer-film") ?? document.documentElement;
+    let observer = observers.get(root);
+    if (!observer) {
+      observer = new IntersectionObserver(entries => {
+        for (const entry of entries) visibility.get(entry.target)?.(entry.isIntersecting);
+      }, { root, rootMargin: "160px" });
+      observers.set(root, observer);
+    }
+    visibility.set(element, setVisible);
+    observer.observe(element);
+    return () => {
+      observer.unobserve(element);
+      visibility.delete(element);
+    };
+  }, []);
+  return { ref, visible };
+}
+
+/** Object URL is pinned only while the thumbnail is in or near the viewport. */
 function useRowImage(loader: ImageLoader, id: number, enabled = true): { url: string | null; failed: boolean } {
   const [state, setState] = useState(() => ({ id, url: loader.cached(id), failed: false }));
   const current = state.id === id ? state : { id, url: loader.cached(id), failed: false };
@@ -68,16 +95,17 @@ function useRowImage(loader: ImageLoader, id: number, enabled = true): { url: st
       .catch(error => { if (!isImageLoadCancelled(error)) setState({ id, url: null, failed: true }); });
     return () => { controller.abort(); release(); };
   }, [loader, id, enabled]);
-  return current;
+  return enabled ? current : { url: null, failed: false };
 }
 
 export function RowThumb({ id, size = 56, onOpen, label }: { id: number; size?: number; onOpen?: () => void; label?: string }) {
-  const { url, failed } = useRowImage(thumbnails, id);
+  const { ref, visible } = useThumbnailVisibility();
+  const { url, failed } = useRowImage(thumbnails, id, visible);
   const content = url ? <img src={url} alt="" draggable={false} /> : failed ? <ImageOff className="icon sm" aria-hidden="true" /> : null;
   const style = { width: size, height: size };
   const title = label ?? `#${id}`;
-  if (!onOpen) return <RowImageMenu id={id}><span className={`ag-thumb${url ? "" : " is-empty"}`} style={style} data-tooltip={title}>{content}</span></RowImageMenu>;
-  return <RowImageMenu id={id}><button type="button" className={`ag-thumb${url ? "" : " is-empty"}`} style={style} data-tooltip={title} aria-label={`查看图片 ${title}`} onClick={onOpen}>{content}</button></RowImageMenu>;
+  if (!onOpen) return <RowImageMenu id={id}><span ref={ref} className={`ag-thumb${url ? "" : " is-empty"}`} style={style} data-tooltip={title}>{content}</span></RowImageMenu>;
+  return <RowImageMenu id={id}><button ref={ref} type="button" className={`ag-thumb${url ? "" : " is-empty"}`} style={style} data-tooltip={title} aria-label={`查看图片 ${title}`} onClick={onOpen}>{content}</button></RowImageMenu>;
 }
 
 /** A row of thumbnails; the last tile turns into "+N" when there are more than fit. */

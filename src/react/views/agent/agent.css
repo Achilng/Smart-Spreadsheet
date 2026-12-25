@@ -406,6 +406,7 @@
 
   @media (max-width: 860px) {
     .chat-thread { padding: 8px 16px 24px; }
+    .chat-row { inset-inline: 16px; }
     .chat-dock { padding: 0 16px 12px; }
     .chat-hero h2 { font-size: 24px; }
     .chat-suggestions { gap: 4px; }
