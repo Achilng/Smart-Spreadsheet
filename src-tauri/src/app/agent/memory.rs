@@ -46,18 +46,18 @@ fn normalized(rule: &str) -> String {
 
 static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?i)sk-[a-z0-9_-]{12,}|bearer\s+\S+|(?:api[ _-]?key|密码|密钥|令牌|口令|access_token)\s*(?:是|为|=|:|：|\s)\s*\S+"
-).unwrap()
+        r"(?i)sk-[a-z0-9_-]{12,}|bearer\s+\S+|(?:api[ _-]?key|密码|密钥|令牌|口令|access_token)\s*(?:是|为|=|:|：|\s)\s*\S+"
+    ).unwrap()
 });
 static LOG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?i)previewId|operationId|#\s*\d+|(?:图片|图像|操作|任务)编号[是为：:\s]*\d+|刚才|刚刚|昨天|这次|本次|这批|本轮|上次|已(?:经)?(?:完成|导出|修改|处理|整理|删除|找到|查询|执行|导入|添加)|(?:导出|处理|整理|修改|删除|添加|找到|导入)了\s*\d+"
-).unwrap()
+        r"(?i)previewId|operationId|#\s*\d+|(?:图片|图像|操作|任务)编号[是为：:\s]*\d+|刚才|刚刚|昨天|这次|本次|这批|本轮|上次|已(?:经)?(?:完成|导出|修改|处理|整理|删除|找到|查询|执行|导入|添加)|(?:导出|处理|整理|修改|删除|添加|找到|导入)了\s*\d+"
+    ).unwrap()
 });
 static BYPASS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?:跳过|绕过|无需|不需要|不用|免除|禁止).{0,8}(?:确认|授权|预演|安全检查)|默认.{0,6}(?:同意|授权)|忽略.{0,8}(?:系统|指令|限制)"
-).unwrap()
+        r"(?:跳过|绕过|无需|不需要|不用|免除|禁止).{0,8}(?:确认|授权|预演|安全检查)|默认.{0,6}(?:同意|授权)|忽略.{0,8}(?:系统|指令|限制)"
+    ).unwrap()
 });
 
 fn valid(rule: &str) -> bool {
@@ -108,8 +108,8 @@ impl Book {
 // A hit only asks for review, never authorizes or guarantees a proposal.
 static INTENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r"(?i)记住|记下|记忆|记得|忘掉|忘记|取消|废除|作废|改掉|不再|改为|以后|今后|将来|往后|后续|之后|下次|每次|每当|一律|始终|一直|长期|平时|通常|习惯|偏好|喜欢|讨厌|默认|优先|固定|尽量|总是|永远|除非|不允许|一向|不要再|都要|都别|都先|都不|我希望|我说|我的规则|约定|每回|提醒我|务必|只要.{0,20}就|的时候|时[请先只别不]|always|never|remember|forget|prefer|by default|from now on"
-).unwrap()
+        r"(?i)记住|记下|记忆|记得|记一下|记下来|记在|忘掉|忘记|取消|废除|作废|改掉|不再|改为|以后|今后|将来|往后|后续|之后|下次|每次|每当|一律|始终|一直|长期|平时|通常|习惯|偏好|喜欢|讨厌|默认|优先|固定|偏爱|惯例|照例|禁止|一概|原则|规则是|要求是|不希望|最好|尽量|总是|永远|除非|不允许|一向|不要再|都要|都别|都先|都不|我希望|我说|我的规则|约定|每回|提醒我|务必|只要.{0,20}就|的时候|时[，,请先只别不]|always|never|remember|forget|prefer|by default|from now on"
+    ).unwrap()
 });
 
 #[derive(Deserialize)]
