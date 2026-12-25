@@ -61,30 +61,48 @@ function actionText(block: { action: string; title: string; result: string }): s
   }
 }
 
-function toItems(messages: AgentMessage[]): Item[] {
+// A page append preserves message identities. Parse each stored row once and
+// invalidate just the pending tool call when its result arrives.
+const parsed = new WeakMap<AgentMessage, { result?: AgentMessage; items: Item[] }>();
+
+function parseMessage(message: AgentMessage, result?: AgentMessage): Item[] {
+  const cached = parsed.get(message);
+  if (cached && cached.result === result) return cached.items;
   const items: Item[] = [];
-  const steps = new Map<string, StepItem>();
-  for (const message of messages) {
-    const content = message.content;
-    const at = timestamp(message.createdAt);
-    const reasoning = reasoningText(content.reasoning);
-    if (reasoning) items.push({ type: "reasoning", id: message.id, at, text: reasoning });
-    if (message.kind === "user") items.push({ type: "user", id: message.id, at, text: String(content.text ?? ""), files: sentAttachments(content.attachments) });
-    else if (message.kind === "assistant") items.push({ type: "assistant", id: message.id, at, text: String(content.text ?? "") });
-    else if (message.kind === "user_action") items.push({
-      type: "action", id: message.id, at, action: String(content.action ?? ""), title: String(content.title ?? ""),
-      operationId: typeof content.operationId === "number" ? content.operationId : null,
-      exportId: typeof content.exportId === "string" ? content.exportId : typeof content.cardId === "string" ? content.cardId : null, result: String(content.result ?? ""),
+  const content = message.content;
+  const at = timestamp(message.createdAt);
+  const reasoning = reasoningText(content.reasoning);
+  if (reasoning) items.push({ type: "reasoning", id: message.id, at, text: reasoning });
+  if (message.kind === "user") items.push({ type: "user", id: message.id, at, text: String(content.text ?? ""), files: sentAttachments(content.attachments) });
+  else if (message.kind === "assistant") items.push({ type: "assistant", id: message.id, at, text: String(content.text ?? "") });
+  else if (message.kind === "user_action") items.push({
+    type: "action", id: message.id, at, action: String(content.action ?? ""), title: String(content.title ?? ""),
+    operationId: typeof content.operationId === "number" ? content.operationId : null,
+    exportId: typeof content.exportId === "string" ? content.exportId : typeof content.cardId === "string" ? content.cardId : null, result: String(content.result ?? ""),
+  });
+  else if (message.kind === "error") items.push({ type: "error", id: message.id, at, text: String(content.message ?? ""), stopped: content.stopped === true });
+  else if (message.kind === "compaction") items.push({ type: "compaction", id: message.id, at, summary: String(content.summary ?? ""), tokensBefore: Number(content.tokensBefore) || 0 });
+  else if (message.kind === "tool_call") {
+    const data = result?.content;
+    items.push({
+      type: "step", id: message.id, at, name: String(content.name ?? ""), args: String(content.arguments ?? ""),
+      doneAt: result ? timestamp(result.createdAt) : null, output: data ? String(data.output ?? "") : null,
+      ok: data?.ok !== false, display: (data?.display as Record<string, unknown>) ?? null,
     });
-    else if (message.kind === "error") items.push({ type: "error", id: message.id, at, text: String(content.message ?? ""), stopped: content.stopped === true });
-    else if (message.kind === "compaction") items.push({ type: "compaction", id: message.id, at, summary: String(content.summary ?? ""), tokensBefore: Number(content.tokensBefore) || 0 });
-    else if (message.kind === "tool_call") {
-      const step: StepItem = { type: "step", id: message.id, at, doneAt: null, name: String(content.name ?? ""), args: String(content.arguments ?? ""), output: null, ok: true, display: null };
-      steps.set(String(content.callId), step); items.push(step);
-    } else if (message.kind === "tool_result") {
-      const step = steps.get(String(content.callId));
-      if (step) { step.output = String(content.output ?? ""); step.ok = content.ok !== false; step.display = (content.display as Record<string, unknown>) ?? null; step.doneAt = at; }
-    }
+  }
+  parsed.set(message, { result, items });
+  return items;
+}
+
+function toItems(messages: AgentMessage[]): Item[] {
+  const results = new Map<string, AgentMessage>();
+  const items: Item[] = [];
+  for (const message of messages) {
+    if (message.kind === "tool_result") results.set(String(message.content.callId), message);
+  }
+  for (const message of messages) {
+    const result = message.kind === "tool_call" ? results.get(String(message.content.callId)) : undefined;
+    items.push(...parseMessage(message, result));
   }
   return items;
 }
@@ -218,6 +236,11 @@ const MessageRow = memo(function MessageRow({ block, last, render, live }: {
   block: Block; last: boolean; render: Render; live?: Live;
 }) {
   return render(block, last, live);
+}, (a, b) => {
+  if (a.block !== b.block) return false;
+  // Plain saved text has no dependency on streaming, actions or card state.
+  if (a.block.type === "assistant" || a.block.type === "user" || a.block.type === "action" || a.block.type === "compaction") return true;
+  return a.render === b.render && a.last === b.last && a.live === b.live;
 });
 
 export function AgentThread({ current, history, thread, running, operations, reloadOperations, pending, retry, edit }: {
@@ -382,7 +405,7 @@ export function AgentThread({ current, history, thread, running, operations, rel
           const last = block === activeThought;
           return <div key={row.key} className="chat-row" ref={virtual.measureElement} data-index={row.index}
             style={{ top: row.start }}>
-            {block ? <MessageRow block={block} render={render} last={last} live={last && block.type === "thought" ? live : undefined} />
+            {block ? <MessageRow block={block} render={render} last={last} live={last && block.type === "thought" && (live.reasoning || live.retry) ? live : undefined} />
               : pending ? <div className="msg msg-user">
                 {pending.files.map((file, i) => <span className="ag-file-chip" key={i}><FileText className="icon sm" /><span>{file.name}</span></span>)}
                 {pending.text && <p className="msg-bubble">{pending.text}</p>}
