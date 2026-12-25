@@ -6,7 +6,7 @@ import { Button, Modal, Select } from "../ui/controls";
 import "./llm-setup.css";
 
 const BASE_URL = "https://oneapi.hakoyu.com/v1";
-const DEFAULT_MODEL = "gpt-6-luna【神秘】";
+const DEFAULT_MODEL = "deepseek-flash【神秘】";
 const CHANNEL_NAME = "大宇宙站";
 
 export function YiyiLlmSetup({ libraryId, onBack, onComplete }: {

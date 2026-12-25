@@ -118,6 +118,57 @@ fn valid_source(prompt: &str, artists: &Option<String>, text: &str) -> Option<Ll
 }
 
 impl Database {
+    /// Run before job recovery. Mark even empty libraries so later manual choices stick.
+    pub(super) fn migrate_yiyi_luna_model(&mut self) -> Result<(), DatabaseError> {
+        const MARKER: &str = "llm_yiyi_luna_to_deepseek_flash_v1";
+        if self.setting(MARKER)?.is_some() {
+            return Ok(());
+        }
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let first_open = tx.execute(
+            "INSERT OR IGNORE INTO settings(key, value) VALUES (?1, '1')",
+            [MARKER],
+        )?;
+        if first_open == 0 {
+            return Ok(());
+        }
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [SETTINGS_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = raw {
+            // Edit only model fields, preserving credentials and any unknown settings.
+            let mut settings: serde_json::Value = decode(&raw)?;
+            let mut changed = false;
+            if let Some(channels) = settings.get_mut("channels").and_then(|v| v.as_array_mut()) {
+                for channel in channels {
+                    let base = channel["baseUrl"].as_str().unwrap_or_default().trim();
+                    let model = channel["model"].as_str().map(str::trim);
+                    if base.trim_end_matches('/').strip_suffix("/v1")
+                        .is_some_and(|host| host.eq_ignore_ascii_case("https://oneapi.hakoyu.com"))
+                        && matches!(model, Some("gpt-6-luna" | "gpt-6-luna【神秘】"))
+                    {
+                        channel["model"] = "deepseek-flash【神秘】".into();
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                tx.execute(
+                    "UPDATE settings SET value = ?1 WHERE key = ?2",
+                    params![json(&settings)?, SETTINGS_KEY],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn llm_id(&self) -> Result<String, DatabaseError> {
         self.setting("llm_library_id")?
             .ok_or_else(|| invalid("资料库缺少标识"))

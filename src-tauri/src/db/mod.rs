@@ -224,6 +224,7 @@ impl Database {
             connection,
             query_cache: None,
         };
+        database.migrate_yiyi_luna_model()?;
         database.refresh_artist_matching(false)?;
         Ok(database)
     }
