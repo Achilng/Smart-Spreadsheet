@@ -135,8 +135,12 @@ pub(crate) async fn agent_models(library_id: String, channel_id: String, revisio
 }
 
 #[tauri::command]
-pub(crate) async fn agent_messages(conversation_id: String, app: tauri::AppHandle) -> Result<Vec<Message>, String> {
-    blocking(app, move |runtime| runtime.agent_db(false, |db| db.agent_messages(&conversation_id))).await
+pub(crate) async fn agent_messages(
+    conversation_id: String, after: Option<i64>, before: Option<i64>, limit: Option<i64>, app: tauri::AppHandle,
+) -> Result<Vec<Message>, String> {
+    blocking(app, move |runtime| runtime.agent_db(false, |db| {
+        db.agent_messages(&conversation_id, after, before, limit.map_or(-1, |n| n.clamp(1, 200)))
+    })).await
 }
 
 #[tauri::command]

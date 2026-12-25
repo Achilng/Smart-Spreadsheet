@@ -78,21 +78,36 @@ const TURN_PREFIX_PROMPT: &str = "上面是一段进行中对话里较早的消�
 
 只总结上面明确出现的信息，不要推测或补写后面的消息。用简体中文。";
 
-/// What a request is built from: the latest summary (if any) and the messages after its cut.
+/// Keep a single working set for the model loop. A summary is written *after*
+/// the recent messages it keeps, so its id is not the start of the replay.
+#[derive(Default)]
 pub struct View {
     pub summary: Option<String>,
     pub messages: Vec<Message>,
+    pub count: u64,
+    pub cursor: i64,
+    pub ratio: f64,
 }
 
-pub fn view(all: &[Message]) -> View {
-    let Some(index) = all.iter().rposition(|message| message.kind == "compaction") else {
-        return View { summary: None, messages: all.to_vec() };
-    };
-    let compaction = &all[index];
-    let first_kept = compaction.content["firstKeptId"].as_i64().unwrap_or(compaction.id + 1);
-    View {
-        summary: compaction.content["summary"].as_str().map(str::to_owned),
-        messages: all.iter().filter(|message| message.kind != "compaction" && message.id >= first_kept).cloned().collect(),
+impl View {
+    pub fn extend(&mut self, incoming: Vec<Message>) {
+        for message in incoming {
+            self.cursor = message.id;
+            if message.kind == "compaction" {
+                let first = message.content["firstKeptId"].as_i64().unwrap_or(message.id + 1);
+                self.messages.retain(|m| m.id >= first);
+                self.summary = message.content["summary"].as_str().map(str::to_owned);
+                self.count = message.content["usage"]["compactions"].as_u64().unwrap_or(self.count + 1);
+                self.ratio = message.content["calibration"].as_f64().unwrap_or(self.ratio);
+            } else {
+                let usage = &message.content["usage"];
+                if let (Some(input), Some(estimate)) = (usage["input"].as_u64(), usage["estimate"].as_u64())
+                    && estimate > 0 {
+                    self.ratio = (input as f64 / estimate as f64).clamp(0.25, 2.5);
+                }
+                self.messages.push(message);
+            }
+        }
     }
 }
 
@@ -141,8 +156,8 @@ pub struct Plan {
 }
 
 /// Find the cut that keeps about `keep` tokens of recent conversation (pi's `findCutPoint`).
-pub fn prepare(all: &[Message], keep: u64) -> Option<Plan> {
-    let View { summary, messages } = view(all);
+pub fn prepare(view: &View, keep: u64) -> Option<Plan> {
+    let messages = &view.messages;
     let cut_points = messages.iter().enumerate().filter(|(_, message)| is_cut_point(message)).map(|(index, _)| index).collect::<Vec<_>>();
     let mut kept = 0;
     let mut cut = None;
@@ -162,7 +177,7 @@ pub fn prepare(all: &[Message], keep: u64) -> Option<Plan> {
     if history.is_empty() && prefix.is_empty() {
         return None;
     }
-    Some(Plan { first_kept: messages[cut].id, history, prefix, previous: summary })
+    Some(Plan { first_kept: messages[cut].id, history, prefix, previous: view.summary.clone() })
 }
 
 fn clip(text: &str, limit: usize) -> String {

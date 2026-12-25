@@ -1055,10 +1055,12 @@ pub fn run(app: &AppHandle, conversation_id: &str, call_id: &str, name: &str, ar
 }
 
 /// Names of the tools offered at this point of a conversation, beyond the core set.
-pub fn active_tools(messages: &[crate::db::agent::Message]) -> HashSet<String> {
-    let mut names = HashSet::new();
+pub fn extend_active_tools(names: &mut HashSet<String>, messages: &[crate::db::agent::Message]) {
     for message in messages {
         match message.kind.as_str() {
+            "compaction" => {
+                names.extend(message.content["activeTools"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+            }
             "tool_call" => {
                 if let Some(name) = message.content["name"].as_str() {
                     names.insert(name.to_owned());
@@ -1082,5 +1084,4 @@ pub fn active_tools(messages: &[crate::db::agent::Message]) -> HashSet<String> {
         }
     }
     names.retain(|name| CORE.contains(&name.as_str()) || LEGACY.contains(&name.as_str()) || group_of(name).is_some());
-    names
 }

@@ -285,7 +285,7 @@ pub(crate) fn push(app: &AppHandle, conversation_id: &str, kind: &str, content: 
     let id = app
         .state::<AppRuntime>()
         .agent_db(false, |db| db.agent_push_message(conversation_id, kind, &content))?;
-    emit(app, conversation_id, "messages-changed", json!({}));
+    emit(app, conversation_id, "messages-changed", json!({"messageId": id, "messageKind": kind}));
     Ok(id)
 }
 
@@ -334,11 +334,9 @@ pub(crate) fn send(
             content["attachmentData"] = json!(documents);
         }
     }
-    if let Err(error) = runtime.agent_db(false, |db| db.agent_push_with_images(&conversation_id, "user", &content, &images)) {
-        engine.finish(&conversation_id);
-        return Err(error);
-    }
-    emit(&app, &conversation_id, "messages-changed", json!({}));
+    let message_id = runtime.agent_db(false, |db| db.agent_push_with_images(&conversation_id, "user", &content, &images))
+        .inspect_err(|_| engine.finish(&conversation_id))?;
+    emit(&app, &conversation_id, "messages-changed", json!({"messageId": message_id, "messageKind": "user"}));
     let id = conversation_id.clone();
     tauri::async_runtime::spawn(async move {
         emit(&app, &id, "run-start", json!({}));
@@ -516,20 +514,6 @@ fn estimate_value(value: &Value) -> u64 {
             .sum(),
         _ => 1,
     }
-}
-
-/// How the site's real token counts compared with our estimate last time (1.0 when unknown).
-fn calibration(messages: &[Message]) -> f64 {
-    messages
-        .iter()
-        .rev()
-        .find_map(|message| {
-            let usage = &message.content["usage"];
-            let input = usage["input"].as_u64()? as f64;
-            let estimate = usage["estimate"].as_u64().filter(|&value| value > 0)? as f64;
-            Some((input / estimate).clamp(0.25, 2.5))
-        })
-        .unwrap_or(1.0)
 }
 
 fn build_input(messages: &[Message], attached: &vision::Attached, attachment_data: &AttachmentData) -> Vec<Value> {
@@ -741,6 +725,8 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
     let mut forced_keep: Option<u64> = None;
     // At most one automatic compaction between two model replies, so it can never loop.
     let mut compacted_since_reply = false;
+    let mut view = compaction::View { ratio: 1.0, ..Default::default() };
+    let mut active = HashSet::new();
     loop {
         if cancel.load(Ordering::SeqCst) {
             return Err("已停止".into());
@@ -748,12 +734,15 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
         if runtime.agent_library_id()? != library {
             return Err("资料库已切换，这轮对话已停止".into());
         }
-        let all = runtime.agent_db(false, |db| db.agent_messages(conversation_id))?;
-        let compaction::View { summary, messages } = compaction::view(&all);
-        let attachment_data = runtime.agent_db(false, |db| Ok(load_attachment_data(db, conversation_id, &messages)))?;
-        let attached = attach_views(app, conversation_id, &messages).await;
-        // Tool groups loaded before a compaction stay loaded, and so do their usage notes.
-        let active = tools::active_tools(&all);
+        let incoming = runtime.agent_db(false, |db| {
+            if view.cursor == 0 { db.agent_context(conversation_id) }
+            else { db.agent_messages(conversation_id, Some(view.cursor), None, -1) }
+        })?;
+        tools::extend_active_tools(&mut active, &incoming);
+        view.extend(incoming);
+        let messages = &view.messages;
+        let attachment_data = runtime.agent_db(false, |db| Ok(load_attachment_data(db, conversation_id, messages)))?;
+        let attached = attach_views(app, conversation_id, messages).await;
         let tools = tools::definitions(&active);
         let guides = tools::loaded_guides(&runtime, &active);
         let instructions = if guides.is_empty() {
@@ -762,32 +751,33 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
             format!("{base_instructions}\n\n## 已加载的工具组用法\n{guides}")
         };
         let fixed = estimate_text(&instructions) + estimate_value(&tools);
-        let ratio = calibration(&all);
-        let mut input = summary.as_deref().map(compaction::summary_message).into_iter().collect::<Vec<_>>();
+        let ratio = view.ratio;
+        let mut input = view.summary.as_deref().map(compaction::summary_message).into_iter().collect::<Vec<_>>();
         // The send time normally rides on each user message; a long turn compacted past its user message gets it here.
         if !messages.iter().any(|message| message.kind == "user") {
             input.push(json!({"role": "user", "content": format!("（当前本地时间：{now}）")}));
         }
-        input.extend(build_input(&messages, &attached, &attachment_data));
+        input.extend(build_input(messages, &attached, &attachment_data));
         let estimate = fixed + input.iter().map(estimate_value).sum::<u64>();
         let expected = (estimate as f64 * ratio) as u64;
-        let compactions = all.iter().filter(|message| message.kind == "compaction").count();
+        let compactions = view.count;
         let forced = forced_keep.take();
         if forced.is_some() || (expected > budget && !compacted_since_reply) {
-            match compaction::prepare(&all, forced.unwrap_or(compaction::KEEP_RECENT_TOKENS)) {
+            match compaction::prepare(&view, forced.unwrap_or(compaction::KEEP_RECENT_TOKENS)) {
                 Some(plan) => {
                     emit(app, conversation_id, "retry", json!({"reason": if forced.is_some() { "too-long" } else { "compact" }}));
                     // The summarizer's own request has to fit as well.
                     let limit = (budget as f64 / ratio * 0.7) as u64;
                     let summary = compact(&site, &plan, limit, cancel.clone()).await?;
                     // What the next request will roughly be, for the context meter until the site reports.
-                    let kept = messages.iter().filter(|message| message.id >= plan.first_kept).cloned().collect::<Vec<_>>();
+                    let kept = &messages[messages.partition_point(|m| m.id < plan.first_kept)..];
                     let after = fixed
                         + estimate_value(&compaction::summary_message(&summary))
-                        + build_input(&kept, &attached, &attachment_data).iter().map(estimate_value).sum::<u64>();
+                        + build_input(kept, &attached, &attachment_data).iter().map(estimate_value).sum::<u64>();
                     push(app, conversation_id, "compaction", json!({
                         "summary": summary,
                         "firstKeptId": plan.first_kept,
+                        "activeTools": active, "calibration": ratio,
                         "tokensBefore": expected,
                         "usage": {
                             "window": window, "estimate": after, "used": (after as f64 * ratio) as u64,

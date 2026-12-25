@@ -133,18 +133,23 @@ impl Database {
         Ok(())
     }
 
-    pub fn agent_messages(&self, conversation_id: &str) -> Res<Vec<Message>> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id, created_at, kind,
-                        CASE WHEN kind = 'user' AND json_valid(content)
-                             THEN json_remove(content, '$.attachmentData') ELSE content END
-                 FROM agent_messages WHERE conversation_id = ?1 ORDER BY id",
-            )
-            .map_err(s)?;
-        let rows = statement
-            .query_map([conversation_id], |row| {
+    /// UI pages run backwards from an exclusive upper bound. Model turns and UI
+    /// updates run forwards from the last seen id. Both use the conversation/id index.
+    pub(crate) fn agent_messages(
+        &self, conversation_id: &str, after: Option<i64>, before: Option<i64>, limit: i64,
+    ) -> Res<Vec<Message>> {
+        let backwards = after.is_none();
+        let order = if backwards { "DESC" } else { "ASC" };
+        let sql = format!(
+            "SELECT id, created_at, kind,
+                    CASE WHEN kind = 'user' AND json_valid(content)
+                         THEN json_remove(content, '$.attachmentData') ELSE content END
+             FROM agent_messages WHERE conversation_id = ?1 AND id > ?2 AND id < ?3
+             ORDER BY id {order} LIMIT ?4"
+        );
+        let mut statement = self.connection.prepare(&sql).map_err(s)?;
+        let mut rows = statement
+            .query_map(params![conversation_id, after.unwrap_or(0), before.unwrap_or(i64::MAX), limit], |row| {
                 let content: String = row.get(3)?;
                 Ok(Message {
                     id: row.get(0)?,
@@ -156,7 +161,22 @@ impl Database {
             .map_err(s)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(s)?;
+        if backwards { rows.reverse(); }
         Ok(rows)
+    }
+
+    /// New summaries carry the tools that were active at the cut. For legacy
+    /// summaries replay once at run start so earlier tool groups are preserved.
+    pub(crate) fn agent_context(&self, conversation_id: &str) -> Res<Vec<Message>> {
+        let first = self.connection.query_row(
+            "SELECT CASE WHEN json_valid(content) THEN
+                CASE WHEN json_type(content, '$.activeTools') = 'array'
+                     THEN json_extract(content, '$.firstKeptId') END END
+             FROM agent_messages WHERE conversation_id = ?1 AND kind = 'compaction'
+             ORDER BY id DESC LIMIT 1",
+            [conversation_id], |row| row.get::<_, Option<i64>>(0),
+        ).optional().map_err(s)?.flatten().unwrap_or(1);
+        self.agent_messages(conversation_id, Some(first.saturating_sub(1)), None, -1)
     }
 
     /// Fetch only replayable slots, even in a mixed legacy message with inline images.
