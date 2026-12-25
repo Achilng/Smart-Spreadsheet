@@ -69,6 +69,8 @@ pub fn run() {
             app::commands::windows::focus_main_window,
             app::commands::agent::open_agent_window,
             app::commands::agent::agent_state,
+            app::commands::agent::agent_review_memory,
+            app::commands::agent::agent_save_memory,
             app::commands::agent::agent_save_preferences,
             app::commands::agent::agent_models,
             app::commands::agent::agent_messages,

@@ -4,6 +4,7 @@ mod compare;
 pub(crate) mod content;
 mod library_data;
 mod markdown;
+pub(crate) mod memory;
 mod prompt;
 mod responses;
 mod sql;
@@ -710,17 +711,15 @@ async fn compact(site: &Site<'_>, plan: &compaction::Plan, limit: u64, cancel: A
     Ok(compaction::merge(plan, history, prefix))
 }
 
-async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool>) -> Result<(), String> {
-    let runtime = app.state::<AppRuntime>();
-    let (_, library, settings) = runtime.llm_context()?;
-    let preferences = runtime.llm_db(&library, |db| read_preferences(db))?;
+fn selected_site<'a>(
+    settings: &'a crate::db::llm::Settings, preferences: &Preferences,
+) -> Result<(&'a crate::db::llm::Channel, String, String), String> {
     let channel = settings
         .channels
         .iter()
         .find(|channel| channel.id == preferences.channel_id)
         .or_else(|| settings.channels.first())
-        .ok_or("还没有可用的模型渠道。请先在工具箱「LLM提取」→「渠道设置」里添加渠道和 Key。")?
-        .clone();
+        .ok_or("还没有可用的模型渠道。请先在工具箱「LLM提取」→「渠道设置」里添加渠道和 Key。")?;
     let selected_model = if channel.id == preferences.channel_id || preferences.channel_id.is_empty() {
         preferences.model.as_str()
     } else {
@@ -730,25 +729,37 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
     if model.is_empty() {
         return Err("还没有选择模型，请在右上角选择一个模型。".into());
     }
-    let key = crate::app::llm::key(&channel)?;
+    let key = crate::app::llm::key(channel)?;
     if key.is_empty() {
         return Err(format!("渠道「{}」还没有填写 Key。", channel.name));
     }
+    Ok((channel, model.to_owned(), key))
+}
+
+async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool>) -> Result<(), String> {
+    let runtime = app.state::<AppRuntime>();
+    let (_, library, settings) = runtime.llm_context()?;
+    let preferences = runtime.llm_db(&library, |db| read_preferences(db))?;
+    let (channel, model, key) = selected_site(&settings, &preferences)?;
+    let memory = runtime.llm_db(&library, |db| memory::read(db))?;
     let base_instructions = format!(
         "{}
 
 ## 可按需加载的工具组
 需要时用 load_tools 加载，加载后本对话一直可用：
+{}
+
 {}",
         prompt::SYSTEM_PROMPT,
         tools::groups_prompt(),
+        memory.instructions(),
     );
     let window = preferences.context_window();
     let now = local_minute(None);
     // Past this the older conversation is summarized; lowered for the rest of the run if the site says it is too long.
     let reserve = REPLY_RESERVE.min(window / 4);
     let mut budget = window.saturating_sub(reserve);
-    let site = Site { base_url: &channel.base_url, key: &key, model, effort: &preferences.effort, max_output: reserve };
+    let site = Site { base_url: &channel.base_url, key: &key, model: &model, effort: &preferences.effort, max_output: reserve };
     let (mut network_retries, mut shrink_retries) = (0, 0);
     // Set when the site said the request is too long: compact now, keeping this much recent conversation.
     let mut forced_keep: Option<u64> = None;

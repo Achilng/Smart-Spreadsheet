@@ -49,6 +49,7 @@ pub struct AgentState {
     conversations: Vec<Conversation>,
     running: Vec<String>,
     preferences: Preferences,
+    memory: agent::memory::Book,
     channels: Vec<ChannelInfo>,
 }
 
@@ -92,11 +93,26 @@ pub(crate) async fn agent_state(app: tauri::AppHandle) -> Result<AgentState, Str
                 conversations: db.agent_conversations().map_err(crate::db::llm::invalid)?,
                 running,
                 preferences: agent::read_preferences(db)?,
+                memory: agent::memory::read(db)?,
                 channels,
             })
         })
     })
     .await
+}
+
+#[tauri::command]
+pub(crate) async fn agent_review_memory(
+    library_id: String, revision: u64, message: Option<String>, app: tauri::AppHandle,
+) -> Result<Vec<agent::memory::Proposal>, String> {
+    agent::memory::review(&app.state::<AppRuntime>(), &library_id, revision, message).await
+}
+
+#[tauri::command]
+pub(crate) async fn agent_save_memory(
+    library_id: String, book: agent::memory::Book, app: tauri::AppHandle,
+) -> Result<agent::memory::Book, String> {
+    blocking(app, move |runtime| runtime.llm_db(&library_id, |db| agent::memory::save(db, book))).await
 }
 
 #[tauri::command]
