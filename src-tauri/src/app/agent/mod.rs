@@ -807,6 +807,14 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
         let estimate = fixed + input.iter().map(estimate_value).sum::<u64>();
         let expected = (estimate as f64 * ratio) as u64;
         let compactions = view.count;
+        let cache_key = responses::prompt_cache_key(
+            &library,
+            site.base_url,
+            site.model,
+            site.effort,
+            &instructions,
+            &tools,
+        );
         let forced = forced_keep.take();
         if forced.is_some() || (expected > budget && !compacted_since_reply) {
             match compaction::prepare(&view, forced.unwrap_or(compaction::KEEP_RECENT_TOKENS)) {
@@ -849,7 +857,7 @@ async fn run_loop(app: &AppHandle, conversation_id: &str, cancel: Arc<AtomicBool
             has_user_attachments: !attachment_data.is_empty(),
             tools,
             max_output_tokens: site.max_output,
-            cache_key: Some(conversation_id),
+            cache_key: Some(&cache_key),
         };
         let result = responses::stream(request, cancel.clone(), |delta| match delta {
             responses::Delta::Text(text) => emit(app, conversation_id, "text-delta", json!({"delta": text})),

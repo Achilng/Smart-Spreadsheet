@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::app::llm::api::{client, normalize_url};
 
@@ -23,6 +24,34 @@ pub struct Request<'a> {
     pub max_output_tokens: u64,
     /// Sent as `prompt_cache_key` so a conversation's requests reach the same prompt cache.
     pub cache_key: Option<&'a str>,
+}
+
+/// Keep the cache group stable for requests that share the same reusable prefix.
+/// A conversation id would prevent a new conversation from reusing the same
+/// system prompt and core tool definitions. The library id is hashed so the
+/// local path never reaches the model provider.
+pub fn prompt_cache_key(
+    library_id: &str,
+    base_url: &str,
+    model: &str,
+    effort: &str,
+    instructions: &str,
+    tools: &Value,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"smart-spreadsheet-agent-cache-v2\0");
+    for value in [library_id, base_url, model, effort, instructions] {
+        hasher.update((value.len() as u64).to_le_bytes());
+        hasher.update(value.as_bytes());
+    }
+    let tools = serde_json::to_vec(tools).unwrap_or_default();
+    hasher.update((tools.len() as u64).to_le_bytes());
+    hasher.update(tools);
+    // Keep the value below the 64-character limit used by OpenAI-compatible
+    // gateways while retaining more than enough hash space for this purpose.
+    let digest = hasher.finalize();
+    let hex = format!("{:x}", digest);
+    format!("sca:{}", &hex[..60])
 }
 
 /// Endpoints that rejected `prompt_cache_key` this session; it is no longer sent to them.
@@ -105,10 +134,17 @@ fn parse_usage(value: &Value) -> Option<Usage> {
     let number = |keys: [&str; 2]| keys.iter().find_map(|key| value[*key].as_u64());
     let input = number(["input_tokens", "prompt_tokens"])?;
     let output = number(["output_tokens", "completion_tokens"]).unwrap_or(0);
-    let cached = value["input_tokens_details"]["cached_tokens"]
-        .as_u64()
-        .or(value["prompt_tokens_details"]["cached_tokens"].as_u64())
-        .or(value["cache_read_input_tokens"].as_u64());
+    let cached = [
+        value["input_tokens_details"]["cached_tokens"].as_u64(),
+        value["prompt_tokens_details"]["cached_tokens"].as_u64(),
+        value["cache_read_input_tokens"].as_u64(),
+        value["prompt_cache_hit_tokens"].as_u64(),
+        value["cached_tokens"].as_u64(),
+        value["billing_usage"]["gemini_usage_metadata"]["cachedContentTokenCount"].as_u64(),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
     (input > 0).then_some(Usage { input, output, cached })
 }
 
