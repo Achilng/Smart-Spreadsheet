@@ -5,12 +5,11 @@ import { selectedRowIds, type RowRecord, type RowSelection } from "../../lib/api
 import { openCompareWindow } from "../../lib/windows/compare";
 import { openMultiWindow } from "../../lib/windows/multi";
 import { errorText, formatCount } from "../../lib/utils/format";
-import { copyRowFilePath, copyRowPrompt, exportOriginalImage, filterByArtists, requestDelete, requestGroupAssign, requestPromptEdit, requestTagEdit, selectSameArtists, showRowInExplorer } from "../state/row-actions";
+import { copyRowFilePath, copyRowPrompt, filterByArtists, requestDelete, requestGroupAssign, requestPromptEdit, requestTagEdit, selectSameArtists, showRowInExplorer } from "../state/row-actions";
 import { isSelected, selectedCount, selectionDto, setExplicitSelection, useSelection } from "../state/selection";
 import { useTasks } from "../state/tasks";
 import { notify } from "../state/notices";
 import { markArtistRepresentative } from "../state/artist-representatives";
-import { openComboExport } from "../state/combo-export-request";
 import { GlidePill } from "./controls";
 
 type MenuTarget = { selection: RowSelection; count: number };
@@ -46,7 +45,6 @@ function RowMenuContent({ row, target, albumKey, index }: { row: RowRecord; targ
       {bookmark.actions.map(item => <ContextMenu.Item className="r-menu-item" key={item.label} disabled={busy} onSelect={item.action}>{item.label}</ContextMenu.Item>)}
       <ContextMenu.Separator className="r-menu-separator" />
       {action("复制 Prompt", () => void copyRowPrompt(row), !row.positivePrompt?.trim())}
-      {action("导出原图", () => void exportOriginalImage(row), !hasImage || busy)}
       {action("复制文件地址", () => void copyRowFilePath(row), !hasImage)}
       {action("在文件管理器中打开", () => void showRowInExplorer(row), !hasImage)}
       <ContextMenu.Separator className="r-menu-separator" />
@@ -69,8 +67,6 @@ function RowMenuContent({ row, target, albumKey, index }: { row: RowRecord; targ
       {action("编辑 Tag", () => void requestTagEdit(target.selection, target.count), busy)}
       {action("移入分组", () => void requestGroupAssign(target.selection, target.count), busy)}
       {action("编辑提示词", () => void requestPromptEdit(target.selection, target.count), busy)}
-      {action("导出到酒馆自动测试工具…", () => void openComboExport(target.selection, target.count, true).catch(error => notify(errorText(error), "error")), busy)}
-      {action(target.count > 1 ? `组合导出 JSON（${formatCount(target.count)} 张）…` : "组合导出 JSON…", () => void openComboExport(target.selection, target.count).catch(error => notify(`打开组合导出失败：${errorText(error)}`, "error")))}
       <ContextMenu.Separator className="r-menu-separator" />
       {action(target.count > 1 ? `删除已选 ${formatCount(target.count)} 行` : "删除", () => void requestDelete(target.selection, target.count), busy, true)}
       <GlidePill />

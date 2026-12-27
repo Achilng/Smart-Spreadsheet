@@ -29,6 +29,6 @@ export function SelectionBar() {
       { label: "编辑提示词", action: () => void requestPromptEdit(selectionDto(), count) },
       { label: "删除所选", danger: true, separator: true, action: () => void requestDelete(selectionDto(), count) },
     ]} />
-    <Menu label="导出所选" direction="up" variant="primary" disabled={disabled} items={buildExportItems()} />
+    <Menu label="导出" direction="up" variant="primary" disabled={disabled} items={buildExportItems()} />
   </div></div>;
 }

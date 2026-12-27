@@ -51,7 +51,7 @@ export function ToolboxWindow() {
   const [settingsRequest, setSettingsRequest] = useState(() => new URLSearchParams(location.search).get("target") === "llmSettings" ? 1 : 0);
   const [updateRequest, setUpdateRequest] = useState(() => new URLSearchParams(location.search).get("target") === "update" ? 1 : 0);
   const [comboRequest, setComboRequest] = useState(() => new URLSearchParams(location.search).get("target") === "comboExport" ? 1 : 0);
-  const [active, setActive] = useState<ToolId>(() => settingsRequest ? "styleExtraction" : updateRequest ? "update" : comboRequest ? "comboExport" : "automationRules"), [visited, setVisited] = useState<Set<ToolId>>(new Set());
+  const [active, setActive] = useState<ToolId>(() => settingsRequest ? "styleExtraction" : updateRequest ? "update" : comboRequest ? "comboExport" : new URLSearchParams(location.search).get("target") === "imageExport" ? "imageExport" : "automationRules"), [visited, setVisited] = useState<Set<ToolId>>(new Set());
   const library = useLibrary(), tasks = useTasks(), history = useHistory(), deferred = useRef(false), invalidateHistory = useRef(false);
   const hasLibrary = !!library.snapshot?.dataDirectory && !library.snapshot.startupError && (library.snapshot.library?.rowCount ?? 0) > 0;
   const definition = tools.find(tool => tool.id === active)!;
@@ -68,6 +68,7 @@ export function ToolboxWindow() {
     keep(listen("toolbox://open-llm-settings", () => { setActive("styleExtraction"); setSettingsRequest(value => value + 1); }));
     keep(listen("toolbox://open-update", () => { setActive("update"); setUpdateRequest(value => value + 1); }));
     keep(listen("toolbox://open-combo-export", () => { setActive("comboExport"); setComboRequest(value => value + 1); }));
+    keep(listen("toolbox://open-image-export", () => { setActive("imageExport"); }));
     keep(getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) { if (useTasks.getState().busy) deferred.current = true; else void refreshToolboxSnapshot(); } }));
     keep(listen<string>("main://library-changed", event => {
       if (event.payload !== "toolbox") { clearHistory(); invalidateHistory.current = true; }

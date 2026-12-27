@@ -9,6 +9,7 @@ import { selectedCount, selectionDto, useSelection } from "./selection";
 import { runTask, useTasks } from "./tasks";
 import { notify } from "./notices";
 import type { MenuItem } from "../ui/controls";
+import { openComboExport, openImageExport } from "./combo-export-request";
 
 export const useJsonExport = create<{ request: { selection: RowSelection; label: string } | null }>(() => ({ request: null }));
 export function exportScope(): RowSelection {
@@ -63,11 +64,12 @@ export async function executeJsonExport(selection: RowSelection, options: JsonEx
 
 export function buildExportItems(): MenuItem[] {
   const hint = `导出${exportScopeLabel()}`;
+  const selection = exportScope();
+  const count = selectedCount(useSelection.getState()) || useRows.getState().total;
   return [
-    { label: "导出 xlsx", hint, action: () => void chooseExport("xlsx") },
-    { label: "导出智绘姬 JSON", hint, action: () => useJsonExport.setState({ request: { selection: exportScope(), label: exportScopeLabel() } }) },
+    { label: "导出图片…", hint: `${hint} · 保留原图，可设置文件名和元数据选项`, action: () => void openImageExport(selection).catch(error => notify(`打开图片导出失败：${errorText(error)}`, "error")) },
     { label: "导出为轮询脚本 JSON", hint: selectedCount(useSelection.getState()) ? `${hint} · 导入轮询脚本后逐张复现` : "请先选择要导出的图片", action: () => void chooseExport("rotation") },
-    { label: "导出图片（复制）", hint, action: () => void chooseExport("copy") },
-    { label: "导出图片（硬链接）", hint: `${hint} · 同盘秒出，失败自动复制`, action: () => void chooseExport("hardlink") },
+    { label: "组合导出 JSON", hint, action: () => void openComboExport(selection, count).catch(error => notify(`打开组合导出失败：${errorText(error)}`, "error")) },
+    { label: "酒馆自动测试任务…", hint: `${hint} · 选择正面、负面和参数`, action: () => void openComboExport(selection, count, true).catch(error => notify(`打开酒馆自动测试失败：${errorText(error)}`, "error")) },
   ];
 }
