@@ -754,11 +754,12 @@ export function installIpcMock(): void {
         case "export_prompt_rotation_json": return { path: payload.path, exported: selectedRows(payload.selection as RowSelection).length };
         case "combo_export_sources": {
           const rows = selectedRows(payload.selection as RowSelection);
-          return { total: rows.length, limit: 2000, rows: rows.length > 2000 ? [] : rows.map(row => ({ id: row.id, positivePrompt: row.positivePrompt ?? "", artists: row.artists ?? "", groupId: row.groupId ?? null, tags: [...row.tags] })) };
+          return { total: rows.length, limit: 2000, rows: rows.length > 2000 ? [] : rows.map(row => ({ id: row.id, positivePrompt: row.positivePrompt ?? "", artists: row.artists ?? "", originalNegative: row.negativePrompt ?? "", sampler: row.generationSampler ?? null, noiseSchedule: row.generationNoiseSchedule ?? null, steps: row.generationSteps ?? null, scale: row.generationScale ?? null, cfgRescale: row.generationCfgRescale ?? null, seed: row.generationSeed ?? null, groupId: row.groupId ?? null, tags: [...row.tags] })) };
         }
         case "get_combo_export_bindings": return comboBindings;
         case "set_combo_export_bindings": comboBindings = structuredClone(payload.bindings as typeof comboBindings); return comboBindings;
         case "export_combo_json": return (payload.items as unknown[]).length;
+        case "export_style_test_json": return (payload.task as { items: unknown[] }).items.length;
         case "export_image_files": return { directory: payload.parentDir, exported: selectedRows(payload.selection as RowSelection).length, missing: 0, hardlinkFallbacks: 0 };
         case "list_prompt_docs": return docs.map(({ content: _content, assets: _assets, ...summary }) => summary).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
         case "create_prompt_doc": {

@@ -221,6 +221,7 @@ pub fn run() {
             app::commands::combo_export::get_combo_export_bindings,
             app::commands::combo_export::set_combo_export_bindings,
             app::commands::combo_export::export_combo_json,
+            app::commands::combo_export::export_style_test_json,
             app::commands::exports::export_image_files,
             app::commands::exports::export_selected_images,
             app::commands::exports::collect_export_images,

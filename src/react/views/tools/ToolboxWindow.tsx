@@ -38,7 +38,7 @@ const tools: Tool[] = [
   { id: "artist", label: "随机画师串", description: "从画师池随机生成 NovelAI 提示词", group: "常用工具", requiresLibrary: true, icon: Shuffle, component: ArtistGeneratorView },
   { id: "imageSearch", label: "以图搜图", description: "使用感知哈希查找库内相似图片", group: "常用工具", requiresLibrary: true, icon: Search, component: ImageSearchTool },
   { id: "imageExport", label: "导出工具", description: "导出主窗口选区或本地图片并按需清除元数据", group: "文件处理", requiresLibrary: false, icon: FileOutput, component: ImageExportTool },
-  { id: "comboExport", label: "组合导出 JSON", description: "把选中的图和登记的负面两两搭配，导出智绘姬 JSON", group: "文件处理", requiresLibrary: true, icon: Combine, component: ComboExportTool },
+  { id: "comboExport", label: "组合导出 JSON", description: "导出智绘姬预设、酒馆画风测试任务或负面", group: "文件处理", requiresLibrary: true, icon: Combine, component: ComboExportTool },
   { id: "jsonDedupe", label: "智绘姬 JSON 去重", description: "检查并清理重复预设", group: "文件处理", requiresLibrary: false, icon: Braces, component: JsonDedupeView },
   { id: "maintenance", label: "资料库维护", description: "感知哈希与失败图片目录", group: "资料库维护", requiresLibrary: true, icon: Settings2, component: LibraryMaintenanceTool },
   { id: "data", label: "数据管理", description: "迁移数据目录或重置资料库", group: "资料库维护", requiresLibrary: true, icon: Database, component: DataManagementTool },

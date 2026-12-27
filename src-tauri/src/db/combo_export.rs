@@ -18,6 +18,13 @@ pub struct ComboSourceRow {
     pub id: i64,
     pub positive_prompt: String,
     pub artists: String,
+    pub original_negative: String,
+    pub sampler: Option<String>,
+    pub noise_schedule: Option<String>,
+    pub steps: Option<u32>,
+    pub scale: Option<String>,
+    pub cfg_rescale: Option<String>,
+    pub seed: Option<String>,
     pub group_id: Option<i64>,
     pub tags: Vec<String>,
 }
@@ -71,7 +78,11 @@ impl Database {
             {
                 let mut statement = transaction
                     .prepare(&format!(
-                        "SELECT rows.id, COALESCE(rows.positive_prompt, ''), COALESCE(rows.artists, ''), rows.group_id
+                        "SELECT rows.id, COALESCE(rows.positive_prompt, ''), COALESCE(rows.artists, ''),
+                                COALESCE(rows.negative_prompt, ''), rows.generation_sampler,
+                                rows.generation_noise_schedule, rows.generation_steps,
+                                CAST(rows.generation_scale AS TEXT), CAST(rows.generation_cfg_rescale AS TEXT),
+                                rows.generation_seed, rows.group_id
                          FROM {TARGET_ROWS_TABLE} AS target JOIN rows ON rows.id = target.id
                          ORDER BY rows.id"
                     ))
@@ -82,7 +93,14 @@ impl Database {
                             id: row.get(0)?,
                             positive_prompt: row.get(1)?,
                             artists: row.get(2)?,
-                            group_id: row.get(3)?,
+                            original_negative: row.get(3)?,
+                            sampler: row.get(4)?,
+                            noise_schedule: row.get(5)?,
+                            steps: row.get(6)?,
+                            scale: row.get(7)?,
+                            cfg_rescale: row.get(8)?,
+                            seed: row.get(9)?,
+                            group_id: row.get(10)?,
                             tags: Vec::new(),
                         })
                     })

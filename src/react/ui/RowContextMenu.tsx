@@ -69,6 +69,7 @@ function RowMenuContent({ row, target, albumKey, index }: { row: RowRecord; targ
       {action("编辑 Tag", () => void requestTagEdit(target.selection, target.count), busy)}
       {action("移入分组", () => void requestGroupAssign(target.selection, target.count), busy)}
       {action("编辑提示词", () => void requestPromptEdit(target.selection, target.count), busy)}
+      {action("导出到酒馆自动测试工具…", () => void openComboExport(target.selection, target.count, true).catch(error => notify(errorText(error), "error")), busy)}
       {action(target.count > 1 ? `组合导出 JSON（${formatCount(target.count)} 张）…` : "组合导出 JSON…", () => void openComboExport(target.selection, target.count).catch(error => notify(`打开组合导出失败：${errorText(error)}`, "error")))}
       <ContextMenu.Separator className="r-menu-separator" />
       {action(target.count > 1 ? `删除已选 ${formatCount(target.count)} 行` : "删除", () => void requestDelete(target.selection, target.count), busy, true)}

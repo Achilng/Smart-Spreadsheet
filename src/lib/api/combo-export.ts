@@ -7,6 +7,13 @@ export interface ComboSourceRow {
   id: number;
   positivePrompt: string;
   artists: string;
+  originalNegative: string;
+  sampler: string | null;
+  noiseSchedule: string | null;
+  steps: number | null;
+  scale: string | null;
+  cfgRescale: string | null;
+  seed: string | null;
   groupId: number | null;
   tags: string[];
 }
@@ -32,6 +39,23 @@ export interface ComboExportItem {
   negative: string;
 }
 
+export interface StyleTestTaskItem {
+  name: string;
+  negative: string;
+  negativeName: string;
+  artist: string;
+  parameters: { sampler?: string; noise?: string; steps?: number; scale?: number; rescale?: number; seed?: number };
+}
+
+export interface StyleTestTask {
+  format: "baibai-style-test";
+  version: 1;
+  negativeSource: "registered" | "original" | "default" | "custom";
+  kind: "tasks" | "negatives";
+  repeat: number;
+  items: StyleTestTaskItem[];
+}
+
 export function comboExportSources(selection: RowSelection): Promise<ComboSources> {
   return invoke<ComboSources>("combo_export_sources", { selection });
 }
@@ -47,4 +71,8 @@ export function setComboExportBindings(bindings: ComboBinding[]): Promise<ComboB
 /** 写出智绘姬 JSON，返回写入的条数。 */
 export function exportComboJson(path: string, items: ComboExportItem[]): Promise<number> {
   return invoke<number>("export_combo_json", { path, items });
+}
+
+export function exportStyleTestJson(path: string, task: StyleTestTask): Promise<number> {
+  return invoke<number>("export_style_test_json", { path, task });
 }

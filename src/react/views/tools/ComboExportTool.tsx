@@ -1,9 +1,11 @@
+import { stylePlan, type Fields, type ParamsMode, type NegativeMode } from "../../../lib/features/style-test";
+import { StyleParameters } from "./StyleParameters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link2, ListChecks, ListX, Settings2 } from "lucide-react";
-import { comboExportSources, exportComboJson, getComboExportBindings, type ComboBinding, type ComboSources, type RowSelection } from "../../../lib/api";
+import { comboExportSources, exportComboJson, exportStyleTestJson, getComboExportBindings, type ComboBinding, type ComboSources, type RowSelection } from "../../../lib/api";
 import { COMBO_WARN_COUNT, boundPresetIds, comboCellKey, comboPositive, planCombos, usableComboRows, type ComboColumn, type ComboPositiveMode } from "../../../lib/features/combo-export";
 import { focusMainWindow, openRowInMainWindow } from "../../../lib/windows/toolbox";
 import { errorText, formatCount } from "../../../lib/utils/format";
@@ -14,7 +16,7 @@ import { notify } from "../../state/notices";
 import { runTask, useTasks } from "../../state/tasks";
 import { useToolboxSelection } from "../../state/tools/use-toolbox-selection";
 import { requestConfirmation } from "../../ui/ConfirmationDialog";
-import { Button, Checkbox, Hint, Segmented } from "../../ui/controls";
+import { Button, Checkbox, Hint, Segmented, Select, Textarea } from "../../ui/controls";
 import { Thumbnail } from "../../ui/Thumbnail";
 import { NegativePresetsDialog } from "../NegativePresetsDialog";
 import { ComboBindingsDialog } from "./ComboBindingsDialog";
@@ -42,6 +44,15 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const presets = useNegativePresets(state => state.list);
   const presetsLoaded = useNegativePresets(state => state.loaded);
   const busy = useTasks(state => state.busy);
+  const [kind, setKind] = useState<"preset" | "tasks" | "negatives">("preset");
+  const test = kind !== "preset", only = kind === "negatives";
+  const [negative, setNegative] = useState<NegativeMode>("original");
+  const [custom, setCustom] = useState("");
+  const [paramMode, setParamMode] = useState<ParamsMode>("current");
+  const [common, setCommon] = useState<Fields>({});
+  const [edits, setEdits] = useState<Record<number, Fields>>({});
+  const [repeat, setRepeat] = useState(1);
+  const registered = !test || negative === "registered";
   const [source, setSource] = useState<Source>({ kind: "main" });
   const [mode, setModeState] = useState<ComboPositiveMode>(readMode);
   const [chosenIds, setChosenIdsState] = useState<number[]>(readChosen);
@@ -66,7 +77,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
     void listen<ComboExportRequest | null>("main://combo-source", event => {
       if (disposed) return;
       stop?.(); stop = undefined;
-      if (event.payload) setSource({ kind: "picked", ...event.payload });
+      if (event.payload) { setKind(event.payload.test ? "tasks" : "preset"); setSource({ kind: "picked", ...event.payload }); }
     }).then(async unlisten => {
       if (disposed) { unlisten(); return; }
       stop = unlisten;
@@ -78,16 +89,17 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const selection: RowSelection | null = source.kind === "picked" ? source.selection : snapshot ? (snapshot.count > 0 ? snapshot.selection : snapshot.filteredSelection ?? null) : null;
   const selectionKey = selection ? JSON.stringify(selection) : "";
   useEffect(() => {
-    if (!active || !selection) return;
+    if (!active) return;
+    if (!selection) { setSources(null); setLoading(false); return; }
     const request = ++loadGeneration.current;
+    setLoading(true);
     const timer = setTimeout(() => {
-      setLoading(true);
       comboExportSources(selection)
         .then(result => { if (request === loadGeneration.current) { setSources(result); setError(null); } })
         .catch(cause => { if (request === loadGeneration.current) { setSources(null); setError(`读取图片失败：${errorText(cause)}`); } })
         .finally(() => { if (request === loadGeneration.current) setLoading(false); });
     }, 200);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); loadGeneration.current++; };
     // selectionKey 代表 selection 的内容；资料库刷新（如切回本窗口）时也重新读一遍提示词。
   }, [active, selectionKey, library]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -95,7 +107,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const setChosenIds = (ids: number[]) => { setChosenIdsState(ids); try { localStorage.setItem(PRESETS_KEY, JSON.stringify(ids)); } catch { /* 同上 */ } };
 
   const allRows = sources?.rows ?? NO_ROWS;
-  const rows = useMemo(() => usableComboRows(allRows, mode), [allRows, mode]);
+  const rows = useMemo(() => only ? allRows : usableComboRows(allRows, test ? "artists" : mode), [allRows, mode, test, only]);
   const skipped = allRows.length - rows.length;
   const columns: ComboColumn[] = useMemo(() => { const chosen = new Set(chosenIds); return presets.filter(preset => chosen.has(preset.id)).map(({ id, name, text }) => ({ id, name, text })); }, [presets, chosenIds]);
 
@@ -114,7 +126,11 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
     });
   }, [rows, columns]);
 
-  const plan = useMemo(() => planCombos(rows, columns, checked, mode), [rows, columns, checked, mode]);
+  const plan = useMemo(() => planCombos(rows, test ? [] : columns, checked, mode), [test, rows, columns, checked, mode]);
+  const prepared = useMemo(() => test ? stylePlan(rows, columns, checked, only, negative, custom, paramMode, common, edits, only ? 1 : repeat) : null,
+    [test, rows, columns, checked, only, negative, custom, paramMode, common, edits, repeat]);
+  const task = prepared?.task;
+  const count = test ? task?.items.length ?? 0 : plan.items.length;
   const columnCounts = useMemo(() => columns.map(column => rows.reduce((count, row) => count + (checked.has(comboCellKey(row.id, column.id)) ? 1 : 0), 0)), [rows, columns, checked]);
   const duplicates = plan.duplicateOf.size;
   const totalCells = rows.length * columns.length;
@@ -148,17 +164,19 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   }
 
   async function runExport() {
-    if (!plan.items.length || exporting || busy) return;
-    if (plan.items.length > COMBO_WARN_COUNT && !await requestConfirmation(`这次要导出 ${formatCount(plan.items.length)} 条组合，超过了 ${COMBO_WARN_COUNT} 条。确定继续导出吗？`)) return;
+    if (!count || exporting || busy || loading) return;
+    if (count > COMBO_WARN_COUNT && !await requestConfirmation(`这次要导出 ${formatCount(count)} 条组合，超过了 ${COMBO_WARN_COUNT} 条。确定继续导出吗？`)) return;
     let path: string | null;
-    try { path = await save({ title: "保存组合导出的 JSON（已有同名文件会被替换）", defaultPath: "组合导出.json", filters: [{ name: "JSON 文件", extensions: ["json"] }] }); }
+    try { path = await save({ title: "保存组合导出的 JSON（已有同名文件会被替换）", defaultPath: only ? "酒馆负面.json" : test ? "酒馆画风测试.json" : "组合导出.json", filters: [{ name: "JSON 文件", extensions: ["json"] }] }); }
     catch (cause) { setError(errorText(cause)); return; }
     if (!path) return;
     setExporting(true); setError(null);
     try {
       const items = plan.items, target = path;
-      const exported = await runTask("组合导出 JSON", () => exportComboJson(target, items));
-      notify(`已导出 ${formatCount(exported)} 条组合到 ${target}`);
+      const exported = task
+        ? await runTask("导出酒馆任务", () => exportStyleTestJson(target, task))
+        : await runTask("组合导出 JSON", () => exportComboJson(target, items));
+      notify(`已导出 ${formatCount(exported)} ${only ? "套负面" : "条组合"}到 ${target}`);
     } catch (cause) { setError(`导出失败：${errorText(cause)}`); }
     finally { setExporting(false); }
   }
@@ -167,7 +185,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const gridTemplateColumns = `minmax(${IMAGE_COLUMN}px, 1fr) repeat(${columns.length}, ${NEGATIVE_COLUMN}px)`;
   const gridWidth = `max(100%, ${IMAGE_COLUMN + columns.length * NEGATIVE_COLUMN}px)`;
   const tooMany = !!sources && sources.total > sources.limit;
-  const emptyLabel = mode === "artists" ? "没有画师串" : "没有正向提示词";
+  const emptyLabel = test || mode === "artists" ? "没有画师串" : "没有正向提示词";
 
   const sourceText = source.kind === "picked"
     ? `右键选中的 ${formatCount(source.count)} 张图片`
@@ -177,17 +195,27 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
 
   return <ToolPage><div className="ce-page">
     <ToolCard>
+      <div className="ce-mode"><h3>导出内容</h3>
+        <Segmented<typeof kind> label="导出内容" value={kind} onChange={setKind} options={[{ value: "preset", label: "智绘姬预设" }, { value: "tasks", label: "酒馆自动测试" }, { value: "negatives", label: "只导出负面" }]} />
+      </div>
+      {test && <p>{only ? "在酒馆里选择已有画师串，搭配这份负面测试。" : "使用所选图片的画师串，画面内容取自酒馆。导出后到「画风测试」导入。"}</p>}
+    </ToolCard>
+    {(!only || negative === "original") && <ToolCard>
       <div className="rt-row"><span className="rt-step">1</span><div><h3>图片来源</h3><p>{sourceText}</p></div></div>
       <div className="rt-actions ce-left">
         <Button onClick={() => void focusMainWindow().catch(cause => setError(`无法切换到主窗口：${errorText(cause)}`))}>回主窗口挑图</Button>
         {source.kind === "picked" && <Button variant="ghost" onClick={() => setSource({ kind: "main" })}>改用主窗口现在的选择</Button>}
       </div>
-      <div className="ce-mode"><span>导出时「正向」写：</span><Segmented label="正向写什么" value={mode} onChange={setMode} options={[{ value: "positive", label: "图片的正向提示词" }, { value: "artists", label: "画师串" }]} /></div>
+      {!test && <div className="ce-mode"><span>导出时「正向」写：</span><Segmented label="正向写什么" value={mode} onChange={setMode} options={[{ value: "positive", label: "图片的正向提示词" }, { value: "artists", label: "画师串" }]} /></div>}
       {tooMany && <p className="rt-warning">已选 {formatCount(sources.total)} 张，单次上限 {formatCount(sources.limit)} 张。</p>}
-    </ToolCard>
+    </ToolCard>}
 
     <ToolCard>
-      <div className="rt-row"><span className="rt-step">2</span><h3>选择负面</h3></div>
+      <div className="rt-row">{!only && <span className="rt-step">2</span>}<h3>选择负面</h3>
+        {test && <Select<NegativeMode> label="负面来源" value={negative} onChange={setNegative} options={[["original", "用每张图自己的负面"], ["registered", "从登记的负面里选"], ["default", "使用模型默认负面"], ["custom", "临时粘贴负面"]]} />}
+      </div>
+      {test && negative === "custom" && <Textarea rows={3} value={custom} aria-label="临时负面" placeholder="粘贴一整段负面，不会存到负面库" onChange={e => setCustom(e.target.value)} />}
+      {registered && <>
       <div className="rt-actions ce-left">
         <Button size="sm" disabled={!presets.length} onClick={() => setChosenIds(presets.map(preset => preset.id))}><ListChecks size={14} />全选</Button>
         <Button size="sm" disabled={!columns.length} onClick={() => setChosenIds([])}><ListX size={14} />全不选</Button>
@@ -199,9 +227,10 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
             <Checkbox checked={chosenIds.includes(preset.id)} onCheckedChange={value => togglePreset(preset.id, value === true)} />
             <span><strong>@{preset.name}</strong><small>{preset.text}</small></span>
           </label>)}</div>}
+      </>}
     </ToolCard>
 
-    <ToolCard>
+    {registered && !only && <ToolCard>
       <div className="rt-row"><span className="rt-step">3</span><div><h3>搭配</h3><p>仅导出勾选项。新增行列默认全选。</p></div></div>
       <div className="rt-actions ce-left">
         <Button size="sm" disabled={!rows.length || !columns.length} onClick={() => setAll(true)}>全部打勾</Button>
@@ -221,7 +250,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
           </div>
           <div style={{ height: virtual.getTotalSize(), width: gridWidth, position: "relative" }}>
             {virtual.getVirtualItems().map(item => {
-              const row = rows[item.index], positive = comboPositive(row, mode);
+              const row = rows[item.index], positive = comboPositive(row, test ? "artists" : mode);
               const count = columns.reduce((total, column) => total + (checked.has(comboCellKey(row.id, column.id)) ? 1 : 0), 0);
               return <div key={row.id} className="ce-grid ce-row" style={{ gridTemplateColumns, width: gridWidth, height: item.size, transform: `translateY(${item.start}px)` }}>
                 <div className="ce-image">
@@ -240,10 +269,17 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
             })}
           </div>
         </div>}
-    </ToolCard>
+    </ToolCard>}
+    {kind === "tasks" && <ToolCard><StyleParameters rows={rows} mode={paramMode} setMode={setParamMode} common={common} setCommon={setCommon} edits={edits} setEdits={setEdits} repeat={repeat} setRepeat={setRepeat} /></ToolCard>}
 
     <ToolError error={error ?? selectionError} />
-    <footer className="rt-row rt-card ce-footer">
+    {test ? <footer className="rt-row rt-card ce-footer">
+      <div>
+        {task ? <p className="ce-math"><span className="is-result">{only ? count + " 套负面" : count + " 组 · 预计出图 " + count * repeat + " 次"}</span></p> : <small>{prepared?.error}</small>}
+        <small>{[skipped ? skipped + " 张没有画师串" : "", prepared?.skipped ? prepared.skipped + " 张未配负面" : "", prepared?.duplicates ? prepared.duplicates + " 组重复" : ""].filter(Boolean).map(v => "跳过 " + v).join(" · ")}</small>
+      </div>
+      <Button variant="primary" disabled={!task || exporting || busy || loading} onClick={() => void runExport()}>{only ? "导出负面…" : "导出测试任务…"}</Button>
+    </footer> : <footer className="rt-row rt-card ce-footer">
       <div>
         {rows.length > 0 && columns.length > 0 && <p className="ce-math" aria-label="导出条数计算">
             <span><b>{formatCount(rows.length)}</b> 张图</span><i>×</i><span><b>{formatCount(columns.length)}</b> 个负面</span><i>=</i><span><b>{formatCount(totalCells)}</b> 种搭配</span>
@@ -256,7 +292,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
         </small>
       </div>
       <Button variant="primary" disabled={!plan.items.length || exporting || busy} onClick={() => void runExport()}>{exporting ? "正在导出…" : "导出 JSON…"}</Button>
-    </footer>
+    </footer>}
   </div>
     {managerOpen && <NegativePresetsDialog canFilter={false} onClose={() => setManagerOpen(false)} />}
     {bindingsOpen && <ComboBindingsDialog bindings={bindings} presets={presets} onClose={() => setBindingsOpen(false)} onSaved={(list, apply) => { setBindings(list); setBindingsOpen(false); if (apply && rows.length) applyBindings(list); }} />}
