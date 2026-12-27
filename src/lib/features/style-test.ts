@@ -13,6 +13,7 @@ export const numeric = [
 export type Fields = Partial<Record<keyof StyleTestTaskItem["parameters"], string>>;
 export type ParamsMode = "current" | "original" | "custom";
 export type NegativeMode = StyleTestTask["negativeSource"];
+export type PositiveMode = StyleTestTask["positiveSource"];
 
 export function originalFields(row: ComboSourceRow): Fields {
   return { sampler: row.sampler ?? "", noise: row.noiseSchedule ?? "", steps: row.steps?.toString() ?? "",
@@ -40,20 +41,25 @@ function parameters(fields: Fields, id: number) {
 }
 
 export function stylePlan(rows: ComboSourceRow[], columns: ComboColumn[], checked: Set<string>,
-  only: boolean, source: NegativeMode, custom: string, mode: ParamsMode, common: Fields, overrides: Record<number, Fields>, repeat: number) {
+  only: boolean, source: NegativeMode, custom: string, positiveSource: PositiveMode, customPositive: string,
+  mode: ParamsMode, common: Fields, overrides: Record<number, Fields>, repeat: number) {
   const items: StyleTestTaskItem[] = [], seen = new Set<string>();
   let duplicates = 0, skipped = 0;
   function add(row: ComboSourceRow | null, negative: string, negativeName: string, fields: Fields) {
     const artist = row?.artists.trim() ?? "";
+    const positive = positiveSource === "custom" ? customPositive.trim()
+      : positiveSource === "artists" ? artist : row?.positivePrompt.trim() ?? "";
+    const positiveName = positiveSource === "custom" ? "临时正面" : positiveSource === "artists" ? "画师串" : "原正面";
     const params = row ? parameters(fields, row.id) : {};
     if (repeat > 1 && params.seed) throw Error(`#${row?.id} 已固定种子。每组请选 1 张，或将种子设为 0 随机。`);
-    const key = JSON.stringify([artist, negative.trim(), params]);
+    const key = JSON.stringify([positive, negative.trim(), params]);
     if (seen.has(key)) { duplicates++; return; }
     if (items.length >= 10000) throw Error("最多导出 10000 组，请减少搭配。");
     seen.add(key);
-    items.push({ name: row ? "#" + row.id : negativeName, artist, negative: negative.trim(), negativeName, parameters: params });
+    items.push({ name: row ? "#" + row.id : negativeName, positive, positiveName, artist, negative: negative.trim(), negativeName, parameters: params });
   }
   try {
+    if (!only && positiveSource === "custom" && !customPositive.trim()) throw Error("请粘贴正面提示词。");
     if (source === "custom" && !custom.trim()) throw Error("请粘贴负面提示词。");
     const choices = source === "registered" ? columns : source === "custom"
       ? [{ name: "临时负面", text: custom, id: -1 }] : [{ name: "模型默认", text: "", id: -1 }];
@@ -73,8 +79,8 @@ export function stylePlan(rows: ComboSourceRow[], columns: ComboColumn[], checke
     if (!items.length) throw Error(skipped ? "没有可导出的搭配，请检查原图负面或勾选项。" : "请先选择要导出的图片或负面。");
     if (items.length * repeat > 50000 || !Number.isInteger(repeat) || repeat < 1 || repeat > 50)
       throw Error("每组可出 1～50 张，总计不超过 50000 次。");
-    const task: StyleTestTask = { format: "baibai-style-test", version: 1, kind: only ? "negatives" : "tasks",
-      negativeSource: source, repeat: only ? 1 : repeat, items };
+    const task: StyleTestTask = { format: "baibai-style-test", version: 2, kind: only ? "negatives" : "tasks",
+      positiveSource, negativeSource: source, repeat: only ? 1 : repeat, items };
     return { task, duplicates, skipped };
   } catch (e) { return { error: (e as Error).message }; }
 }

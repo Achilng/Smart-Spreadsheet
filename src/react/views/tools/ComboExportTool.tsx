@@ -1,4 +1,4 @@
-import { stylePlan, type Fields, type ParamsMode, type NegativeMode } from "../../../lib/features/style-test";
+import { stylePlan, type Fields, type ParamsMode, type NegativeMode, type PositiveMode } from "../../../lib/features/style-test";
 import { StyleParameters } from "./StyleParameters";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
@@ -48,6 +48,8 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const test = kind !== "preset", only = kind === "negatives";
   const [negative, setNegative] = useState<NegativeMode>("original");
   const [custom, setCustom] = useState("");
+  const [positive, setPositive] = useState<PositiveMode>("original");
+  const [customPositive, setCustomPositive] = useState("");
   const [paramMode, setParamMode] = useState<ParamsMode>("current");
   const [common, setCommon] = useState<Fields>({});
   const [edits, setEdits] = useState<Record<number, Fields>>({});
@@ -107,7 +109,9 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   const setChosenIds = (ids: number[]) => { setChosenIdsState(ids); try { localStorage.setItem(PRESETS_KEY, JSON.stringify(ids)); } catch { /* 同上 */ } };
 
   const allRows = sources?.rows ?? NO_ROWS;
-  const rows = useMemo(() => only ? allRows : usableComboRows(allRows, test ? "artists" : mode), [allRows, mode, test, only]);
+  const rows = useMemo(() => only ? allRows : test
+    ? allRows.filter(row => positive === "original" ? !!row.positivePrompt.trim() : positive === "artists" ? !!row.artists.trim() : true)
+    : usableComboRows(allRows, mode), [allRows, mode, test, only, positive]);
   const skipped = allRows.length - rows.length;
   const columns: ComboColumn[] = useMemo(() => { const chosen = new Set(chosenIds); return presets.filter(preset => chosen.has(preset.id)).map(({ id, name, text }) => ({ id, name, text })); }, [presets, chosenIds]);
 
@@ -127,8 +131,8 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
   }, [rows, columns]);
 
   const plan = useMemo(() => planCombos(rows, test ? [] : columns, checked, mode), [test, rows, columns, checked, mode]);
-  const prepared = useMemo(() => test ? stylePlan(rows, columns, checked, only, negative, custom, paramMode, common, edits, only ? 1 : repeat) : null,
-    [test, rows, columns, checked, only, negative, custom, paramMode, common, edits, repeat]);
+  const prepared = useMemo(() => test ? stylePlan(rows, columns, checked, only, negative, custom, positive, customPositive, paramMode, common, edits, only ? 1 : repeat) : null,
+    [test, rows, columns, checked, only, negative, custom, positive, customPositive, paramMode, common, edits, repeat]);
   const task = prepared?.task;
   const count = test ? task?.items.length ?? 0 : plan.items.length;
   const columnCounts = useMemo(() => columns.map(column => rows.reduce((count, row) => count + (checked.has(comboCellKey(row.id, column.id)) ? 1 : 0), 0)), [rows, columns, checked]);
@@ -198,7 +202,7 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
       <div className="ce-mode"><h3>导出内容</h3>
         <Segmented<typeof kind> label="导出内容" value={kind} onChange={setKind} options={[{ value: "preset", label: "智绘姬预设" }, { value: "tasks", label: "酒馆自动测试" }, { value: "negatives", label: "只导出负面" }]} />
       </div>
-      {test && <p>{only ? "在酒馆里选择已有画师串，搭配这份负面测试。" : "使用所选图片的画师串，画面内容取自酒馆。导出后到「画风测试」导入。"}</p>}
+      {test && <p>{only ? "在酒馆里选择已有画师串，搭配这份负面测试。" : "每组都会按这里选的正面和负面替换柏宝绘提示词，结束后恢复原设置。"}</p>}
     </ToolCard>
     {(!only || negative === "original") && <ToolCard>
       <div className="rt-row"><span className="rt-step">1</span><div><h3>图片来源</h3><p>{sourceText}</p></div></div>
@@ -210,8 +214,17 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
       {tooMany && <p className="rt-warning">已选 {formatCount(sources.total)} 张，单次上限 {formatCount(sources.limit)} 张。</p>}
     </ToolCard>}
 
+    {kind === "tasks" && <ToolCard>
+      <div className="rt-row"><span className="rt-step">2</span><h3>选择正面</h3>
+        <Select<PositiveMode> label="正面来源" value={positive} onChange={setPositive}
+          options={[["original", "用每张图自己的正面"], ["artists", "只用每张图的画师串"], ["custom", "所有图片用同一段正面"]]} />
+      </div>
+      {positive === "custom" && <Textarea rows={3} value={customPositive} aria-label="临时正面" placeholder="粘贴一整段正面提示词" onChange={e => setCustomPositive(e.target.value)} />}
+      <p className="ce-note">正面和下面选的负面会一起写入柏宝绘的测试专用画师串。图片里的质量词也包含在原正面中。</p>
+    </ToolCard>}
+
     <ToolCard>
-      <div className="rt-row">{!only && <span className="rt-step">2</span>}<h3>选择负面</h3>
+      <div className="rt-row">{!only && <span className="rt-step">3</span>}<h3>选择负面</h3>
         {test && <Select<NegativeMode> label="负面来源" value={negative} onChange={setNegative} options={[["original", "用每张图自己的负面"], ["registered", "从登记的负面里选"], ["default", "使用模型默认负面"], ["custom", "临时粘贴负面"]]} />}
       </div>
       {test && negative === "custom" && <Textarea rows={3} value={custom} aria-label="临时负面" placeholder="粘贴一整段负面，不会存到负面库" onChange={e => setCustom(e.target.value)} />}
@@ -250,13 +263,14 @@ export default function ComboExportTool({ active, comboRequest = 0 }: { active: 
           </div>
           <div style={{ height: virtual.getTotalSize(), width: gridWidth, position: "relative" }}>
             {virtual.getVirtualItems().map(item => {
-              const row = rows[item.index], positive = comboPositive(row, test ? "artists" : mode);
+              const row = rows[item.index];
+              const positiveText = test ? (positive === "custom" ? customPositive : comboPositive(row, positive === "artists" ? "artists" : "positive")) : comboPositive(row, mode);
               const count = columns.reduce((total, column) => total + (checked.has(comboCellKey(row.id, column.id)) ? 1 : 0), 0);
               return <div key={row.id} className="ce-grid ce-row" style={{ gridTemplateColumns, width: gridWidth, height: item.size, transform: `translateY(${item.start}px)` }}>
                 <div className="ce-image">
                   <Checkbox aria-label={`整行勾选 #${row.id}`} checked={stateOf(count, columns.length)} onCheckedChange={() => toggleRow(row.id, count !== columns.length)} />
                   <button type="button" className="ce-thumb" data-tooltip="在主窗口里找到这张图" onClick={() => void openRowInMainWindow(row.id).catch(cause => notify(`无法定位图片：${errorText(cause)}`, "error"))}><Thumbnail rowId={row.id} alt={`#${row.id}`} /></button>
-                  <div className="ce-prompt"><strong>#{row.id}</strong><span data-tooltip={positive}>{positive}</span></div>
+                  <div className="ce-prompt"><strong>#{row.id}</strong><span data-tooltip={positiveText}>{positiveText}</span></div>
                 </div>
                 {columns.map(column => {
                   const key = comboCellKey(row.id, column.id), on = checked.has(key), duplicate = plan.duplicateOf.get(key);

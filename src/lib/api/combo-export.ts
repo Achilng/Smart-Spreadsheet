@@ -41,6 +41,8 @@ export interface ComboExportItem {
 
 export interface StyleTestTaskItem {
   name: string;
+  positive: string;
+  positiveName: string;
   negative: string;
   negativeName: string;
   artist: string;
@@ -49,7 +51,8 @@ export interface StyleTestTaskItem {
 
 export interface StyleTestTask {
   format: "baibai-style-test";
-  version: 1;
+  version: 2;
+  positiveSource: "original" | "artists" | "custom";
   negativeSource: "registered" | "original" | "default" | "custom";
   kind: "tasks" | "negatives";
   repeat: number;
