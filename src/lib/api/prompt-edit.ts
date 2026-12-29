@@ -12,17 +12,24 @@ type PromptEdit =
   | { kind: "replace"; find: string; replace: string }
   | { kind: "prefixArtist"; artistName: string };
 
+interface PromptRowChange {
+  rowId: number;
+  positivePrompt: string;
+  originalArtists: {
+    artists: string | null;
+    artistLlm: string | null;
+    characterHash: string | null;
+  } | null;
+}
+
+type PromptBlock =
+  | { raw: PromptRowChange[] }
+  | { zlib: { count: number; bytes: number; data: string } };
+
 export interface PromptChanges {
   edit: PromptEdit;
-  rows: {
-    rowId: number;
-    positivePrompt: string;
-    originalArtists?: {
-      artists: string | null;
-      artistLlm: string | null;
-      characterHash: string | null;
-    };
-  }[];
+  rowIds: number[];
+  blocks: PromptBlock[];
 }
 
 interface PromptEditWithHistory extends PromptEditResult {
@@ -72,23 +79,41 @@ export function updateCharacterPrompt(
   return invoke<SinglePromptEditResult>("update_character_prompt", { rowId, newPrompt });
 }
 
+function validPromptBlocks({ rowIds, blocks }: PromptChanges): boolean {
+  if (!Array.isArray(rowIds) || !Array.isArray(blocks)
+    || !rowIds.every((id, i) => Number.isSafeInteger(id) && id > (i ? rowIds[i - 1] : 0))) return false;
+  const textOrNull = (value: unknown) => value === null || typeof value === "string";
+  let index = 0;
+  for (const block of blocks) {
+    if (!block || typeof block !== "object" || Object.keys(block).length !== 1) return false;
+    if ("raw" in block) {
+      if (!Array.isArray(block.raw) || !block.raw.length || block.raw.length > 256) return false;
+      for (const row of block.raw) {
+        if (!row || row.rowId !== rowIds[index++] || typeof row.positivePrompt !== "string") return false;
+        const original = row.originalArtists;
+        if (original !== null && (!textOrNull(original?.artists)
+          || !textOrNull(original.artistLlm) || !textOrNull(original.characterHash))) return false;
+      }
+    } else {
+      const z = block.zlib;
+      if (!z || !Number.isInteger(z.count) || z.count < 2 || z.count > 256
+        || !Number.isInteger(z.bytes) || z.bytes > 1024 * 1024
+        || typeof z.data !== "string" || !z.data.length || z.data.length >= z.bytes || z.data.length % 4) return false;
+      index += z.count;
+    }
+  }
+  return index === rowIds.length;
+}
+
 function checkedPromptEdit(response: PromptEditWithHistory, expected: PromptEdit): PromptEditWithHistory {
   const edit = response?.changes?.edit;
   const matches = expected.kind === "replace"
     ? edit?.kind === "replace" && edit.find === expected.find && edit.replace === expected.replace
     : edit?.kind === "prefixArtist" && edit.artistName === expected.artistName;
-  const rows = response?.changes?.rows;
+  const changed = response?.changes?.rowIds?.length;
   const canMatchWithoutChange = expected.kind === "replace" && expected.find === expected.replace;
-  const textOrNull = (value: unknown) => value === null || typeof value === "string";
-  if (!matches || !Number.isSafeInteger(response.affectedRows) || !Array.isArray(rows)
-    || (canMatchWithoutChange ? rows.length > response.affectedRows : rows.length !== response.affectedRows)
-    || !rows.every((row, i) => {
-      const original = row?.originalArtists;
-      return Number.isSafeInteger(row?.rowId) && row.rowId > (i ? rows[i - 1].rowId : 0)
-        && typeof row.positivePrompt === "string"
-        && (original === undefined || (textOrNull(original?.artists)
-          && textOrNull(original.artistLlm) && textOrNull(original.characterHash)));
-    })) {
+  if (!matches || !Number.isSafeInteger(response.affectedRows) || !validPromptBlocks(response.changes)
+    || (canMatchWithoutChange ? changed > response.affectedRows : changed !== response.affectedRows)) {
     throw new Error("无法确认批量编辑结果，请刷新资料库后核对。");
   }
   return response;
@@ -113,5 +138,5 @@ export async function prefixArtistTag(
 
 export async function applyPromptChanges(changes: PromptChanges, reverse: boolean): Promise<void> {
   const restored = await invoke<number>("apply_prompt_changes", { changes, reverse });
-  if (restored !== changes.rows.length) throw new Error("无法确认提示词恢复结果，请刷新资料库后核对。");
+  if (restored !== changes.rowIds.length) throw new Error("无法确认提示词恢复结果，请刷新资料库后核对。");
 }
