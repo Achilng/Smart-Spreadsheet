@@ -9,7 +9,6 @@ use super::LibraryFilter;
 use super::{Database, DatabaseError};
 
 pub(super) const TARGET_ROWS_TABLE: &str = "temp.tag_target_rows";
-const EXCLUDED_ROWS_TABLE: &str = "temp.tag_excluded_rows";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -346,17 +345,13 @@ fn mutate_tags(
     })
 }
 
-fn normalize_row_ids(row_ids: &[i64]) -> Result<Vec<i64>, TagMutationError> {
-    let mut seen = HashSet::with_capacity(row_ids.len());
-    let mut normalized = Vec::with_capacity(row_ids.len());
-    for &row_id in row_ids {
-        if row_id <= 0 {
-            return Err(TagMutationError::InvalidRowId(row_id));
-        }
-        if seen.insert(row_id) {
-            normalized.push(row_id);
-        }
+fn sorted_row_ids(row_ids: &[i64]) -> Result<Vec<i64>, TagMutationError> {
+    if let Some(&id) = row_ids.iter().find(|&&id| id <= 0) {
+        return Err(TagMutationError::InvalidRowId(id));
     }
+    let mut normalized = row_ids.to_vec();
+    normalized.sort_unstable();
+    normalized.dedup();
     Ok(normalized)
 }
 
@@ -385,9 +380,9 @@ pub(super) fn create_selection_rows(
 
     match selection {
         RowSelection::Explicit { row_ids } => {
-            let row_ids = normalize_row_ids(row_ids)?;
-            insert_row_ids(transaction, TARGET_ROWS_TABLE, &row_ids)?;
-            let unknown_rows = find_unknown_rows(transaction)?;
+            let row_ids = sorted_row_ids(row_ids)?;
+            insert_row_ids(transaction, &row_ids)?;
+            let unknown_rows = find_unknown_rows(transaction, &row_ids)?;
             if !unknown_rows.is_empty() {
                 return Err(TagMutationError::UnknownRows(unknown_rows));
             }
@@ -405,14 +400,7 @@ pub(super) fn create_selection_rows(
             excluded_row_ids,
         } => {
             let tags = normalize_tags(tags);
-            let excluded_row_ids = normalize_row_ids(excluded_row_ids)?;
-            transaction.execute_batch(&format!(
-                "DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};
-                 CREATE TEMP TABLE {EXCLUDED_ROWS_TABLE} (
-                     id INTEGER PRIMARY KEY
-                 ) STRICT, WITHOUT ROWID;"
-            ))?;
-            insert_row_ids(transaction, EXCLUDED_ROWS_TABLE, &excluded_row_ids)?;
+            let excluded_row_ids = sorted_row_ids(excluded_row_ids)?;
             populate_filtered_rows(
                 transaction,
                 TARGET_ROWS_TABLE,
@@ -428,34 +416,57 @@ pub(super) fn create_selection_rows(
                 false,
                 search,
             )?;
-            transaction.execute(
-                &format!(
-                    "DELETE FROM {TARGET_ROWS_TABLE}
-                     WHERE EXISTS (
-                         SELECT 1 FROM {EXCLUDED_ROWS_TABLE}
-                         WHERE {EXCLUDED_ROWS_TABLE}.id = {TARGET_ROWS_TABLE}.id
-                     )"
-                ),
-                [],
-            )?;
+            if !excluded_row_ids.is_empty() {
+                let mut delete = transaction
+                    .prepare(&format!("DELETE FROM {TARGET_ROWS_TABLE} WHERE id = ?1"))?;
+                for row_id in excluded_row_ids {
+                    delete.execute([row_id])?;
+                }
+            }
         }
     }
     Ok(())
 }
 
-fn insert_row_ids(
-    transaction: &Transaction<'_>,
-    table: &str,
-    row_ids: &[i64],
-) -> Result<(), rusqlite::Error> {
-    let mut insert = transaction.prepare(&format!("INSERT INTO {table}(id) VALUES (?1)"))?;
-    for row_id in row_ids {
-        insert.execute([row_id])?;
+fn insert_row_ids(transaction: &Transaction<'_>, row_ids: &[i64]) -> Result<(), rusqlite::Error> {
+    const BATCH: usize = 128;
+    let mut chunks = row_ids.chunks_exact(BATCH);
+    if row_ids.len() >= BATCH {
+        let values = ["(?)"; BATCH].join(",");
+        let mut insert = transaction.prepare(&format!(
+            "INSERT INTO {TARGET_ROWS_TABLE}(id) VALUES {values}"
+        ))?;
+        for ids in chunks.by_ref() {
+            insert.execute(rusqlite::params_from_iter(ids))?;
+        }
+    }
+    if !chunks.remainder().is_empty() {
+        let mut insert =
+            transaction.prepare(&format!("INSERT INTO {TARGET_ROWS_TABLE}(id) VALUES (?1)"))?;
+        for row_id in chunks.remainder() {
+            insert.execute([row_id])?;
+        }
     }
     Ok(())
 }
 
-fn find_unknown_rows(transaction: &Transaction<'_>) -> Result<Vec<i64>, rusqlite::Error> {
+fn find_unknown_rows(
+    transaction: &Transaction<'_>,
+    row_ids: &[i64],
+) -> Result<Vec<i64>, rusqlite::Error> {
+    if row_ids.len() >= 4_096 {
+        let total: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM rows", [], |row| row.get(0))?;
+        let pages: i64 = transaction.query_row("PRAGMA main.page_count", [], |row| row.get(0))?;
+        let scan_threshold = if pages >= total {
+            total / 32
+        } else {
+            total / 4
+        };
+        if row_ids.len() as i64 >= scan_threshold {
+            return find_unknown_rows_by_scan(transaction, row_ids);
+        }
+    }
     let mut statement = transaction.prepare(&format!(
         "SELECT target.id
          FROM {TARGET_ROWS_TABLE} AS target
@@ -468,6 +479,31 @@ fn find_unknown_rows(transaction: &Transaction<'_>) -> Result<Vec<i64>, rusqlite
         .collect::<Result<Vec<_>, _>>()
 }
 
+fn find_unknown_rows_by_scan(
+    transaction: &Transaction<'_>,
+    sorted_ids: &[i64],
+) -> Result<Vec<i64>, rusqlite::Error> {
+    let mut missing = vec![true; sorted_ids.len()];
+    let mut remaining = sorted_ids.len();
+    let mut statement = transaction.prepare("SELECT id FROM rows")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let Ok(index) = sorted_ids.binary_search(&row.get(0)?) else {
+            continue;
+        };
+        missing[index] = false;
+        remaining -= 1;
+        if remaining == 0 {
+            return Ok(Vec::new());
+        }
+    }
+    Ok(sorted_ids
+        .iter()
+        .zip(missing)
+        .filter_map(|(&id, missing)| missing.then_some(id))
+        .collect())
+}
+
 pub(super) fn target_row_count(transaction: &Transaction<'_>) -> Result<u64, TagMutationError> {
     let count: i64 = transaction.query_row(
         &format!("SELECT COUNT(*) FROM {TARGET_ROWS_TABLE}"),
@@ -477,13 +513,8 @@ pub(super) fn target_row_count(transaction: &Transaction<'_>) -> Result<u64, Tag
     u64::try_from(count).map_err(|_| TagMutationError::Database(DatabaseError::CountOverflow))
 }
 
-pub(super) fn drop_selection_tables(
-    transaction: &Transaction<'_>,
-) -> Result<(), rusqlite::Error> {
-    transaction.execute_batch(&format!(
-        "DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};
-         DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};"
-    ))
+pub(super) fn drop_selection_tables(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    transaction.execute_batch(&format!("DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};"))
 }
 
 pub(super) fn add_tags(transaction: &Transaction<'_>, tags: &[String]) -> Result<usize, rusqlite::Error> {
