@@ -187,7 +187,7 @@
   --card-glass: rgb(255 255 255 / 66%);
   --card-ink: #1e293b;
 }
-.r-card-number { backdrop-filter: blur(7px); }
+.r-card-number { z-index: 1; backdrop-filter: blur(7px); }
 .r-card-number, .r-card-meta .version-badge, .r-card-tags > span {
   box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
 }
