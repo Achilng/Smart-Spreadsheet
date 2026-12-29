@@ -18,11 +18,16 @@ pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
 
-/// 已物化筛选结果的标识。key 覆盖全部筛选参数；数据变更通过
-/// `Database::bump_data_version` 直接清空缓存。
+#[derive(Debug, PartialEq, Eq)]
+enum QueryKey {
+    PlainWord(String),
+    Other(String),
+}
+
 #[derive(Debug)]
 pub(super) struct QueryCache {
-    key: String,
+    key: QueryKey,
+    changes: u64,
     pub(super) total_count: u64,
     pub(super) can_prune: bool,
     pub(super) data_version: i64,
@@ -168,6 +173,10 @@ impl Database {
         }
         let offset = i64::try_from(query.offset).map_err(|_| DatabaseError::OffsetOverflow)?;
         let total_count = self.ensure_filtered_rows(query)?;
+        let unchanged = self
+            .query_cache
+            .as_mut()
+            .filter(|cache| cache.changes == self.connection.total_changes());
         create_page_rows_table(&self.connection)?;
         create_page_rows(
             &self.connection,
@@ -183,6 +192,10 @@ impl Database {
         self.connection
             .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
 
+        // total_changes 也统计本次分页临时表的写入。
+        if let Some(cache) = unchanged {
+            cache.changes = self.connection.total_changes();
+        }
         Ok(RowPage {
             rows,
             total_count,
@@ -193,46 +206,65 @@ impl Database {
 
     fn ensure_filtered_rows(&mut self, query: &RowQuery) -> Result<u64, DatabaseError> {
         let tags = normalize_tags(&query.tags);
-        let cache_key = query_cache_key(query, &tags);
-        let data_version: i64 = self.connection.pragma_query_value(None, "data_version", |row| row.get(0))?;
-        let cached_total = self
+        let key = query_cache_key(query, &tags);
+        let transaction = self.connection.transaction()?;
+        let data_version = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
+        let cached = self
             .query_cache
             .as_ref()
-            .filter(|cache| cache.key == cache_key && cache.data_version == data_version)
-            .map(|cache| cache.total_count);
+            .filter(|cache| cache.data_version == data_version);
+        if let Some(cache) = cached
+            && cache.key == key
+        {
+            transaction.commit()?;
+            return Ok(cache.total_count);
+        }
 
-        Ok(match cached_total {
-            Some(total) => total,
-            None => {
-                self.query_cache = None;
-                let transaction = self.connection.transaction()?;
-                create_filtered_rows_table(&transaction, FILTERED_ROWS_TABLE)?;
-                populate_filtered_rows(
-                    &transaction,
-                    FILTERED_ROWS_TABLE,
-                    &tags,
-                    query.tag_mode,
-                    query.dedupe,
-                    query.single_artist_only,
-                    &query.artist_filter,
-                    query.has_vibe,
-                    query.untagged_only,
-                    &query.filters,
-                    query.group_view,
-                    query.hide_grouped,
-                    &query.search,
-                )?;
-                transaction.commit()?;
-                let total = query_total_count(&self.connection, FILTERED_ROWS_TABLE)?;
-                self.query_cache = Some(QueryCache {
-                    key: cache_key,
-                    total_count: total,
-                    can_prune: !query.group_view && query.dedupe == DedupeMode::None && query.filters.is_empty(),
-                    data_version,
-                });
-                total
-            }
-        })
+        if let Some(cache) = cached
+            && cache.changes == transaction.total_changes()
+            && let (QueryKey::PlainWord(prefix), QueryKey::PlainWord(word)) = (&cache.key, &key)
+            && word.starts_with(prefix)
+            && cache.total_count <= query_total_count(&transaction, "rows")? / 4
+        {
+            transaction.execute(
+                &format!(
+                    "DELETE FROM {FILTERED_ROWS_TABLE} AS candidate
+                     WHERE NOT EXISTS (SELECT 1 FROM main.row_search_v1 AS search_text
+                         WHERE search_text.id = candidate.id AND ({}))",
+                    match_parameter(1)
+                ),
+                [word],
+            )?;
+        } else {
+            create_filtered_rows_table(&transaction, FILTERED_ROWS_TABLE)?;
+            populate_filtered_rows(
+                &transaction,
+                FILTERED_ROWS_TABLE,
+                &tags,
+                query.tag_mode,
+                query.dedupe,
+                query.single_artist_only,
+                &query.artist_filter,
+                query.has_vibe,
+                query.untagged_only,
+                &query.filters,
+                query.group_view,
+                query.hide_grouped,
+                &query.search,
+            )?;
+        }
+        let total_count = query_total_count(&transaction, FILTERED_ROWS_TABLE)?;
+        transaction.commit()?;
+        self.query_cache = Some(QueryCache {
+            key,
+            changes: self.connection.total_changes(),
+            total_count,
+            can_prune: !query.group_view
+                && query.dedupe == DedupeMode::None
+                && query.filters.is_empty(),
+            data_version,
+        });
+        Ok(total_count)
     }
 
     /// Use the first surviving bookmark in caller order and its zero-based viewport position.
@@ -738,14 +770,31 @@ fn dedupe_identity(mode: DedupeMode) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// 缓存键覆盖影响筛选结果集的全部参数（分页参数除外）。
 fn duplicate_filter_query(tags: &[String], tag_mode: TagMatchMode, single_artist_only: bool, has_vibe: bool, untagged_only: bool, filters: &[LibraryFilter], hide_grouped: bool) -> RowQuery {
     RowQuery { offset: 0, limit: 1, tags: tags.to_vec(), tag_mode, single_artist_only, has_vibe, untagged_only,
         filters: filters.to_vec(), hide_grouped, dedupe: DedupeMode::None, group_view: false, artist_filter: String::new(), search: String::new() }
 }
 
-fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> String {
-    format!(
+fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> QueryKey {
+    let search = query.search.trim().to_lowercase();
+    if !search.is_empty()
+        && !search.contains(is_search_separator)
+        && search_row_id(&search).is_none()
+        && normalized_tags.is_empty()
+        && query.tag_mode == TagMatchMode::And
+        && query.dedupe == DedupeMode::None
+        && !query.group_view
+        && !query.hide_grouped
+        && !query.single_artist_only
+        && query.artist_filter.trim().is_empty()
+        && !query.has_vibe
+        && !query.untagged_only
+        && query.filters.is_empty()
+    {
+        return QueryKey::PlainWord(search);
+    }
+
+    QueryKey::Other(format!(
         "{tags:?}\u{1}{mode:?}\u{1}{dedupe:?}\u{1}{sao}\u{1}{artist}\u{1}{vibe}\u{1}{untagged}\u{1}{filters}\u{1}{gv}\u{1}{hg}\u{1}{search}",
         tags = normalized_tags,
         mode = query.tag_mode,
@@ -757,8 +806,15 @@ fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> String {
         filters = serde_json::to_string(&query.filters).unwrap_or_default(),
         gv = query.group_view,
         hg = query.hide_grouped,
-        search = query.search.trim().to_lowercase(),
-    )
+    ))
+}
+
+fn match_parameter(parameter: usize) -> String {
+    SEARCH_COLUMNS
+        .iter()
+        .map(|c| format!("INSTR(search_text.{c}, ?{parameter}) > 0"))
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 fn create_page_rows_table(connection: &Connection) -> Result<(), rusqlite::Error> {
@@ -858,9 +914,6 @@ pub(super) fn populate_filtered_rows(
         };
         let join = if needs_rows { "JOIN rows ON rows.id = search_text.id" } else { "" };
         let compact_parameter = filter_params.len() + 1;
-        let match_parameter = |parameter| SEARCH_COLUMNS.iter()
-            .map(|c| format!("INSTR(search_text.{c}, ?{parameter}) > 0"))
-            .collect::<Vec<_>>().join(" OR ");
         let mut full = match_parameter(compact_parameter);
         if let Some(id) = search_id {
             full = format!("search_text.id = {id} OR ({full})");
