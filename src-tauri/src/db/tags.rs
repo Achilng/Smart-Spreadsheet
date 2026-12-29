@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::query::{DedupeMode, TagMatchMode, populate_filtered_rows};
+use super::query::{DedupeMode, FILTERED_ROWS_TABLE, QueryCache, RowQuery, TagMatchMode, populate_filtered_rows};
 use super::LibraryFilter;
 use super::{Database, DatabaseError};
 
@@ -249,9 +249,15 @@ impl Database {
         selection: &RowSelection,
     ) -> Result<u64, TagMutationError> {
         let transaction = self.connection.transaction()?;
-        create_selection_rows(&transaction, selection)?;
-        let count = target_row_count(&transaction)?;
-        drop_selection_tables(&transaction)?;
+        let count = match cached_selection_count(&transaction, self.query_cache.as_ref(), selection)? {
+            Some(count) => count,
+            None => {
+                create_selection_rows(&transaction, selection)?;
+                let count = target_row_count(&transaction)?;
+                drop_selection_tables(&transaction)?;
+                count
+            }
+        };
         transaction.commit()?;
         Ok(count)
     }
@@ -261,16 +267,22 @@ impl Database {
         selection: &RowSelection,
     ) -> Result<Vec<i64>, TagMutationError> {
         let transaction = self.connection.transaction()?;
-        create_selection_rows(&transaction, selection)?;
+        let cached = cached_selection_count(&transaction, self.query_cache.as_ref(), selection)?.is_some();
+        let table = if cached {
+            FILTERED_ROWS_TABLE
+        } else {
+            create_selection_rows(&transaction, selection)?;
+            TARGET_ROWS_TABLE
+        };
         let row_ids = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT id FROM {TARGET_ROWS_TABLE} ORDER BY id"
-            ))?;
+            let mut statement = transaction.prepare(&format!("SELECT id FROM {table} ORDER BY id"))?;
             statement
                 .query_map([], |row| row.get::<_, i64>(0))?
                 .collect::<Result<Vec<_>, _>>()?
         };
-        drop_selection_tables(&transaction)?;
+        if !cached {
+            drop_selection_tables(&transaction)?;
+        }
         transaction.commit()?;
         Ok(row_ids)
     }
@@ -358,6 +370,39 @@ fn mutate_tags(
         normalized_tags,
         associations_changed,
     })
+}
+
+// 只有未排除任何行的筛选全选可直接读取页面结果。写操作仍独立构造目标表。
+fn cached_selection_count(
+    transaction: &Transaction<'_>,
+    cache: Option<&QueryCache>,
+    selection: &RowSelection,
+) -> rusqlite::Result<Option<u64>> {
+    let (Some(cache), RowSelection::Filtered {
+        tags, tag_mode, dedupe, single_artist_only, artist_filter, has_vibe,
+        untagged_only, filters, search, excluded_row_ids,
+    }) = (cache, selection) else {
+        return Ok(None);
+    };
+    if !excluded_row_ids.is_empty() {
+        return Ok(None);
+    }
+    let query = RowQuery {
+        offset: 0,
+        limit: 0,
+        tags: tags.clone(),
+        tag_mode: *tag_mode,
+        dedupe: *dedupe,
+        single_artist_only: *single_artist_only,
+        artist_filter: artist_filter.clone(),
+        has_vibe: *has_vibe,
+        untagged_only: *untagged_only,
+        filters: filters.clone(),
+        group_view: false,
+        hide_grouped: false,
+        search: search.clone(),
+    };
+    Ok(cache.matches(transaction, query)?.then_some(cache.total_count))
 }
 
 fn normalize_row_ids(row_ids: &[i64]) -> Result<Vec<i64>, TagMutationError> {

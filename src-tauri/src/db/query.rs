@@ -19,15 +19,9 @@ const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
 const UNGROUPED_ROWS: &str = "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)";
 
-#[derive(Debug, PartialEq, Eq)]
-enum QueryKey {
-    PlainWord(String),
-    Other(String),
-}
-
 #[derive(Debug)]
 pub(super) struct QueryCache {
-    key: QueryKey,
+    key: RowQuery,
     changes: u64,
     pub(super) total_count: u64,
     pub(super) can_prune: bool,
@@ -232,8 +226,7 @@ impl Database {
         query: &RowQuery,
         previous: Option<QueryCache>,
     ) -> Result<QueryCache, DatabaseError> {
-        let tags = normalize_tags(&query.tags);
-        let key = query_cache_key(query, &tags);
+        let key = query_cache_key(query.clone());
         let data_version = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
         let cached = match previous.filter(|cache| cache.data_version == data_version) {
             Some(cache) if cache.key == key => return Ok(cache),
@@ -242,7 +235,7 @@ impl Database {
 
         if let Some(cache) = cached
             && cache.changes == transaction.total_changes()
-            && let (QueryKey::PlainWord(prefix), QueryKey::PlainWord(word)) = (&cache.key, &key)
+            && let (Some(prefix), Some(word)) = (plain_search(&cache.key), plain_search(&key))
             && word.starts_with(prefix)
             && cache.total_count <= query_total_count(transaction, "rows")? / 4
         {
@@ -260,7 +253,7 @@ impl Database {
             populate_filtered_rows(
                 transaction,
                 FILTERED_ROWS_TABLE,
-                &tags,
+                &key.tags,
                 query.tag_mode,
                 query.dedupe,
                 query.single_artist_only,
@@ -859,38 +852,47 @@ fn duplicate_filter_query(tags: &[String], tag_mode: TagMatchMode, single_artist
         filters: filters.to_vec(), hide_grouped, dedupe: DedupeMode::None, group_view: false, artist_filter: String::new(), search: String::new() }
 }
 
-fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> QueryKey {
-    let search = query.search.trim().to_lowercase();
+impl QueryCache {
+    pub(super) fn matches(
+        &self,
+        transaction: &rusqlite::Transaction<'_>,
+        query: RowQuery,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.changes == transaction.total_changes()
+            && self.key == query_cache_key(query)
+            && self.data_version == transaction.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?)
+    }
+}
+
+// 只忽略分页参数。按字段比较，避免文本中的分隔符或非有限数值造成缓存键冲突。
+fn query_cache_key(mut query: RowQuery) -> RowQuery {
+    query.offset = 0;
+    query.limit = 0;
+    query.tags = normalize_tags(&query.tags);
+    query.artist_filter = query.artist_filter.trim().to_owned();
+    query.search = query.search.trim().to_lowercase();
+    query
+}
+
+fn plain_search(query: &RowQuery) -> Option<&str> {
+    let search = query.search.as_str();
     if !search.is_empty()
         && !search.contains(is_search_separator)
-        && search_row_id(&search).is_none()
-        && normalized_tags.is_empty()
+        && search_row_id(search).is_none()
+        && query.tags.is_empty()
         && query.tag_mode == TagMatchMode::And
         && query.dedupe == DedupeMode::None
         && !query.group_view
         && !query.hide_grouped
         && !query.single_artist_only
-        && query.artist_filter.trim().is_empty()
+        && query.artist_filter.is_empty()
         && !query.has_vibe
         && !query.untagged_only
         && query.filters.is_empty()
     {
-        return QueryKey::PlainWord(search);
+        return Some(search);
     }
-
-    QueryKey::Other(format!(
-        "{tags:?}\u{1}{mode:?}\u{1}{dedupe:?}\u{1}{sao}\u{1}{artist}\u{1}{vibe}\u{1}{untagged}\u{1}{filters}\u{1}{gv}\u{1}{hg}\u{1}{search}",
-        tags = normalized_tags,
-        mode = query.tag_mode,
-        dedupe = query.dedupe,
-        sao = query.single_artist_only,
-        artist = query.artist_filter.trim(),
-        vibe = query.has_vibe,
-        untagged = query.untagged_only,
-        filters = serde_json::to_string(&query.filters).unwrap_or_default(),
-        gv = query.group_view,
-        hg = query.hide_grouped,
-    ))
+    None
 }
 
 fn match_parameter(parameter: usize) -> String {
