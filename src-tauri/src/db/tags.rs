@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::query::{DedupeMode, FILTER_TAGS_TABLE, TagMatchMode, create_filter_tags, populate_filtered_rows};
+use super::query::{DedupeMode, TagMatchMode, populate_filtered_rows};
 use super::LibraryFilter;
 use super::{Database, DatabaseError};
 
@@ -406,7 +406,6 @@ pub(super) fn create_selection_rows(
         } => {
             let tags = normalize_tags(tags);
             let excluded_row_ids = normalize_row_ids(excluded_row_ids)?;
-            create_filter_tags(transaction, &tags)?;
             transaction.execute_batch(&format!(
                 "DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};
                  CREATE TEMP TABLE {EXCLUDED_ROWS_TABLE} (
@@ -417,6 +416,7 @@ pub(super) fn create_selection_rows(
             populate_filtered_rows(
                 transaction,
                 TARGET_ROWS_TABLE,
+                &tags,
                 *tag_mode,
                 *dedupe,
                 *single_artist_only,
@@ -482,8 +482,7 @@ pub(super) fn drop_selection_tables(
 ) -> Result<(), rusqlite::Error> {
     transaction.execute_batch(&format!(
         "DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};
-         DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};
-         DROP TABLE IF EXISTS {FILTER_TAGS_TABLE};"
+         DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};"
     ))
 }
 
