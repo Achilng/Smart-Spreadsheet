@@ -244,12 +244,19 @@ impl DataDirectory {
         let mut updates = Vec::with_capacity(prepared.len());
         let copy_total = prepared.len();
         reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        let results = refresh_stored_copies(
+        let mut results = Vec::with_capacity(copy_total);
+        refresh_stored_copies(
             self,
+            &scan_root,
             prepared
                 .iter()
                 .map(|(image, _, stored, ..)| (&image.source, stored.as_str())),
-            |done| {
+            |source, result| {
+                results.push(result.map(|()| match source_type {
+                    SourceType::Archive => None,
+                    _ => read_file_id(&source.absolute_path),
+                }));
+                let done = results.len();
                 reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
             },
         )
@@ -260,10 +267,10 @@ impl DataDirectory {
             if cancel::is_requested() {
                 return Err(ImageImportError::UpdateCancelled);
             }
-            if !copied {
+            let Ok(source_file_id) = copied else {
                 copy_failures += 1;
                 continue;
-            }
+            };
             // 缓存键包含文件元数据签名，替换受管副本后旧缓存自动失效，
             // 无需为每一行扫描整个缓存目录；旧文件由统一容量淘汰回收。
             updates.push(ExistingImageUpdate {
@@ -272,10 +279,7 @@ impl DataDirectory {
                 image_path,
                 source_size: i64::try_from(image.source.size).ok(),
                 source_mtime: image.source.modified_nanos,
-                source_file_id: match source_type {
-                    SourceType::Archive => None,
-                    _ => read_file_id(&image.source.absolute_path),
-                },
+                source_file_id,
                 positive_prompt: image.positive_prompt,
                 character_prompt: image.character_prompt,
                 negative_prompt: image.negative_prompt,

@@ -39,15 +39,28 @@ impl StagedCopy {
     }
 }
 
+fn separate_copy_roots(scan_root: &Path, files_root: &Path) -> bool {
+    let (Ok(source), Ok(stored)) = (scan_root.canonicalize(), files_root.canonicalize()) else {
+        return false;
+    };
+    #[cfg(windows)]
+    let (source, stored) = (
+        PathBuf::from(source.to_string_lossy().to_lowercase()),
+        PathBuf::from(stored.to_string_lossy().to_lowercase()),
+    );
+    !source.starts_with(&stored) && !stored.starts_with(&source)
+}
+
 pub(super) fn refresh_stored_copies<'a>(
     directory: &DataDirectory,
+    scan_root: &Path,
     jobs: impl ExactSizeIterator<Item = (&'a SourceImage, &'a str)>,
-    completed: impl Fn(usize),
-) -> Option<Vec<bool>> {
+    mut completed: impl FnMut(&SourceImage, std::io::Result<()>),
+) -> Option<()> {
     const MAX_ITEMS: usize = 24;
     const MAX_BYTES: u64 = 16 * 1024 * 1024;
-    let files_root = directory.files_path();
-    let mut copied = Vec::with_capacity(jobs.len());
+    // 扫描库内目录时，后一个来源可能依赖上一个替换。先解析目录链接和相对路径。
+    let independent = jobs.len() > 1 && separate_copy_roots(scan_root, &directory.files_path());
     let mut jobs = jobs.peekable();
     // 限制未替换的临时副本总量，超过预算的单文件独占一组。
     while let Some(first) = jobs.next() {
@@ -61,16 +74,15 @@ pub(super) fn refresh_stored_copies<'a>(
             }
             batch.push(jobs.next()?);
         }
-        let staged = if batch.len() > 1 {
+        let staged = if independent && batch.len() > 1 {
             parallel::parallel_map_cancellable(
                 batch.clone(),
                 parallel::worker_count(batch.len()).min(4),
                 cancel::flag(),
                 |_, job| {
-                    let path = &job.0.absolute_path;
-                    let meta = path.symlink_metadata().ok()?;
-                    // 只读副本取消后可能无法清理，库内来源可能依赖前一个替换。
-                    if !meta.is_file() || meta.permissions().readonly() || path.starts_with(&files_root) {
+                    let meta = job.0.absolute_path.symlink_metadata().ok()?;
+                    // 只读副本在取消后可能无法清理，保留逐个复制的行为。
+                    if !meta.is_file() || meta.permissions().readonly() {
                         return None;
                     }
                     StagedCopy::prepare(directory, job).ok()
@@ -91,11 +103,10 @@ pub(super) fn refresh_stored_copies<'a>(
             let file = ready
                 .next()
                 .map_or_else(|| StagedCopy::prepare(directory, job), Ok);
-            copied.push(file.and_then(StagedCopy::replace).is_ok());
-            completed(copied.len());
+            completed(job.0, file.and_then(StagedCopy::replace));
         }
     }
-    Some(copied)
+    Some(())
 }
 
 pub(super) fn validate_rejected_directory(
