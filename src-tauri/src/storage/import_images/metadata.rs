@@ -8,7 +8,7 @@ use crate::pipeline::{
     read_metadata::read_novelai_metadata,
 };
 use crate::storage::content_hash::sha256_file;
-use crate::storage::perceptual_hash::{compute_phash, phash_of};
+use crate::storage::perceptual_hash::{batch_phash, phash_of, reserve_decode};
 use chrono::{DateTime, Local};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
@@ -34,7 +34,6 @@ pub(super) struct ParsedImage {
     pub(super) metadata_fingerprint: Option<String>,
     pub(super) perceptual_hash: Option<String>,
     decoded_hash: Option<String>,
-    decode_bytes: u64,
     pub(super) vibe_reference_count: u32,
     pub(super) vibe_signature: Option<String>,
     pub(super) vibe_details: String,
@@ -76,22 +75,33 @@ impl Seek for PngInput {
     }
 }
 
-fn decode_png(path: &Path) -> Option<(DynamicImage, Option<String>)> {
+fn decode_png(path: &Path) -> Option<(DynamicImage, Option<String>, DecodePermit)> {
     let mut input = PngInput {
         file: fs::File::open(path).ok()?,
         sequential_digest: Some(Sha256::new()),
     };
     let reader = BufReader::with_capacity(64 * 1024, &mut input);
-    let pixels = ImageReader::with_format(reader, ImageFormat::Png)
-        .decode()
+    let mut decoder = ImageReader::with_format(reader, ImageFormat::Png)
+        .into_decoder()
         .ok()?;
+    let conversion = if decoder.color_type() == image::ColorType::Rgba8 {
+        0
+    } else {
+        let (width, height) = decoder.dimensions();
+        (u64::from(width) * u64::from(height)).saturating_mul(4)
+    };
+    let permit = reserve_decode(&mut decoder, conversion).ok()?;
+    if cancel::is_requested() {
+        return None;
+    }
+    let pixels = DynamicImage::from_decoder(decoder).ok()?;
     // 解码器可能在像素数据结束时提前返回。缓冲区预读的字节已计入摘要。
     let digest = if input.sequential_digest.is_some() && io::copy(&mut input, &mut io::sink()).is_ok() {
         input.sequential_digest.map(|hash| format!("{:x}", hash.finalize()))
     } else {
         None
     };
-    Some((pixels, digest))
+    Some((pixels, digest, permit))
 }
 
 pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
@@ -102,18 +112,12 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         .map(|decoder| (decoder.dimensions(), decoder.color_type()));
     let dimensions = header.map(|(size, _)| size);
     let may_have_alpha = header.is_none_or(|(_, color)| color.has_alpha());
-    let decode_bytes = header.map_or(0, |((width, height), color)| {
-        let conversion = if may_have_alpha && color != image::ColorType::Rgba8 { 4 } else { 0 };
-        (u64::from(width) * u64::from(height))
-            .saturating_mul(u64::from(color.bytes_per_pixel()) + conversion)
-    });
-    let _permit = may_have_alpha.then(|| DecodePermit::acquire_import(decode_bytes));
     let decoded = if may_have_alpha && !cancel::is_requested() {
         decode_png(path)
     } else {
         None
     };
-    let chunks = match decoded.as_ref().map(|(pixels, _)| pixels) {
+    let chunks = match decoded.as_ref().map(|(pixels, ..)| pixels) {
         Some(DynamicImage::ImageRgba8(rgba)) => read_novelai_metadata(path, Some(rgba)).chunks,
         Some(other) => read_novelai_metadata(path, Some(&other.to_rgba8())).chunks,
         None => png_text::read_png_text_chunks(path).unwrap_or_default(),
@@ -127,7 +131,7 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         return MetadataInspection::Rejected(image);
     }
     let (perceptual_hash, decoded_hash) = match decoded {
-        Some((pixels, Some(hash))) => (Some(phash_of(&pixels)), Some(hash)),
+        Some((pixels, Some(hash), _permit)) => (Some(phash_of(&pixels)), Some(hash)),
         _ => (None, None),
     };
     MetadataInspection::Valid(Box::new(ParsedImage {
@@ -139,7 +143,6 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         metadata_fingerprint: metadata_fingerprint(&chunks),
         perceptual_hash,
         decoded_hash,
-        decode_bytes,
         vibe_reference_count: metadata.vibe_reference_count,
         vibe_signature: metadata.vibe_signature,
         vibe_details: metadata.vibe_details,
@@ -177,10 +180,7 @@ pub(super) fn finish_perceptual_hashes<'a>(
             {
                 return;
             }
-            let _permit = DecodePermit::acquire_import(image.decode_bytes);
-            if !cancel::is_requested() {
-                image.perceptual_hash = compute_phash(path).ok();
-            }
+            image.perceptual_hash = batch_phash(path, cancel::is_requested);
         },
         |done| reporter.emit(stage, done, total, done == total),
     )
