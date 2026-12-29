@@ -35,6 +35,8 @@ mod original_files;
 mod prompt_edit;
 mod query;
 mod quick_edit;
+#[cfg(windows)]
+mod read_ahead;
 mod search;
 mod search_blocks;
 mod settings;

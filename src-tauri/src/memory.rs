@@ -12,7 +12,7 @@ pub(crate) enum Pressure {
 }
 
 #[cfg(windows)]
-fn memory_status() -> Option<(u64, u32)> {
+pub(crate) fn memory_status() -> Option<(u64, u32)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
     let mut status = MEMORYSTATUSEX {

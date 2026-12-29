@@ -1158,6 +1158,16 @@ pub(super) fn populate_filtered_rows(
                 params_from_iter(filter_params.iter()),
             )?,
             DedupeMode::PositivePrompt | DedupeMode::Artists | DedupeMode::Vibes => {
+                #[cfg(windows)]
+                let _read_ahead = if dedupe == DedupeMode::PositivePrompt
+                    && !needs_rows
+                    && tags.is_empty()
+                    && search_lower.is_empty()
+                {
+                    super::read_ahead::ReadAhead::start(connection)
+                } else {
+                    None
+                };
                 let (key_expression, _) = dedupe_identity(dedupe).expect("dedupe mode checked");
                 let representative = if dedupe == DedupeMode::Artists {
                     "CASE WHEN rows.id IN (SELECT row_id FROM artist_representatives) THEN rows.id END"

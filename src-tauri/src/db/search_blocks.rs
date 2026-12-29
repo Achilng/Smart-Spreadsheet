@@ -24,7 +24,8 @@ pub(super) fn exists(connection: &Connection) -> Result<bool> {
 
 pub(super) fn prepare(connection: &Connection) -> Result<bool> {
     // 已有逐行搜索表的图库继续复用，不要求重新建表或迁移。
-    if !exists(connection)? {
+    let initial = !exists(connection)?;
+    if initial {
         let create: bool = connection.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='row_search_v1')
                 AND EXISTS(SELECT 1 FROM main.rows LIMIT 1 OFFSET ?1)",
@@ -58,6 +59,12 @@ pub(super) fn prepare(connection: &Connection) -> Result<bool> {
              INSERT INTO row_search_blocks_v1(bucket) SELECT DISTINCT id >> {SHIFT} FROM main.rows;"
         ))?;
     }
+    #[cfg(windows)]
+    let _read_ahead = if initial {
+        super::read_ahead::ReadAhead::start(connection)
+    } else {
+        None
+    };
     let mut source =
         connection.prepare(&format!("{SOURCE} WHERE id BETWEEN ?1 AND ?2 ORDER BY id"))?;
     let mut pending = connection.prepare(
