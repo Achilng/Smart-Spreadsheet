@@ -112,6 +112,8 @@ pub enum DatabaseError {
     CountOverflow,
     #[error("不存在的行 ID: {0}")]
     RowNotFound(i64),
+    #[error("图片 #{0} 的提示词或画师已更改，本次操作未修改任何行")]
+    PromptEditConflict(i64),
     #[error("图片的画师串已改变，请刷新后重新设置代表图")]
     ArtistStringChanged,
     #[error("没有画师串的图片不能设为代表图")]
