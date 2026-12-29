@@ -60,7 +60,7 @@ impl DataDirectory {
             |_, candidate| {
                 let hash = resolve_hash_candidate_path(self, &candidate)
                     .ok()
-                    .and_then(|path| backfill_phash(&path).ok());
+                    .and_then(|path| batch_phash(&path, || false));
                 (candidate.row_id, hash)
             },
             |completed| {
@@ -116,15 +116,25 @@ impl DataDirectory {
     }
 }
 
-fn backfill_phash(path: &Path) -> image::ImageResult<String> {
-    let mut decoder = ImageReader::open(path)?.into_decoder()?;
+pub(super) fn reserve_decode(
+    decoder: &mut impl ImageDecoder,
+    extra_bytes: u64,
+) -> image::ImageResult<DecodePermit> {
     let bytes = decoder.total_bytes();
     // Match ImageReader::decode's allocation limit before reserving the shared import budget.
     let mut limits = Limits::default();
     limits.reserve(bytes)?;
     decoder.set_limits(limits)?;
-    let _permit = DecodePermit::acquire_import(bytes);
-    Ok(phash_of(&DynamicImage::from_decoder(decoder)?))
+    Ok(DecodePermit::acquire_import(bytes.saturating_add(extra_bytes)))
+}
+
+pub(super) fn batch_phash(path: &Path, cancelled: impl FnOnce() -> bool) -> Option<String> {
+    let mut decoder = ImageReader::open(path).ok()?.into_decoder().ok()?;
+    let _permit = reserve_decode(&mut decoder, 0).ok()?;
+    if cancelled() {
+        return None;
+    }
+    Some(phash_of(&DynamicImage::from_decoder(decoder).ok()?))
 }
 
 pub(crate) fn compute_phash(path: &Path) -> Result<String, io::Error> {
