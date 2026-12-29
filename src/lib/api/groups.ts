@@ -10,6 +10,25 @@ export interface GroupSummary {
   createdAt: string;
 }
 
+export type GroupEdit =
+  | { kind: "selection"; selection: RowSelection }
+  | { kind: "remove"; groupId: number };
+
+export interface GroupChanges {
+  affectedRows: number;
+  targetGroupId: number | null;
+  previous: [rowId: number, groupId: number | null][];
+  removedGroup: GroupSummary | null;
+}
+
+export function editGroupMembership(edit: GroupEdit, targetGroupId: number | null): Promise<GroupChanges> {
+  return invoke("edit_group_membership", { edit, targetGroupId });
+}
+
+export function applyGroupChanges(changes: GroupChanges, reverse: boolean): Promise<void> {
+  return invoke("apply_group_changes", { changes, reverse });
+}
+
 export function createGroup(name: string): Promise<GroupSummary> {
   return invoke<GroupSummary>("create_group", { name });
 }

@@ -51,7 +51,7 @@ pub use compare::{
 };
 pub use delete::DeleteOutcome;
 pub use export::ExportRow;
-pub use groups::GroupSummary;
+pub use groups::{GroupChanges, GroupEdit, GroupSummary};
 pub use hashes::ContentHashCandidate;
 pub use history::MutableRowState;
 pub use image_updates::{ExistingImageTarget, ExistingImageUpdate};
@@ -127,6 +127,8 @@ pub enum DatabaseError {
     EmptyGroupName,
     #[error("不存在的分组 ID: {0}")]
     GroupNotFound(i64),
+    #[error("图片或分组已变更，无法完成分组操作，请刷新后重试。")]
+    GroupStateChanged,
 }
 
 #[derive(Debug)]

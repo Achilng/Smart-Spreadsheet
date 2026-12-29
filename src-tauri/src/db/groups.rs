@@ -1,7 +1,10 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use super::tags::{RowSelection, TagMutationError, create_selection_rows, drop_selection_tables};
+use super::tags::{
+    RowSelection, TARGET_ROWS_TABLE, TagMutationError, create_selection_rows,
+    drop_selection_tables, target_row_count,
+};
 use super::{Database, DatabaseError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -11,6 +14,26 @@ pub struct GroupSummary {
     pub name: String,
     pub member_count: u64,
     pub created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum GroupEdit {
+    Selection { selection: RowSelection },
+    Remove { group_id: i64 },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupChanges {
+    pub affected_rows: u64,
+    pub target_group_id: Option<i64>,
+    pub previous: Vec<(i64, Option<i64>)>,
+    pub removed_group: Option<GroupSummary>,
 }
 
 impl Database {
@@ -111,47 +134,149 @@ impl Database {
         selection: &RowSelection,
         group_id: i64,
     ) -> Result<u64, TagMutationError> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let group_exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM groups WHERE id = ?1)",
-            [group_id],
-            |row| row.get(0),
-        )?;
-        if !group_exists {
-            return Err(DatabaseError::GroupNotFound(group_id).into());
-        }
-        create_selection_rows(&transaction, selection)?;
-        let affected = transaction.execute(
-            &format!(
-                "UPDATE rows SET group_id = ?1 WHERE id IN (SELECT id FROM {})",
-                super::tags::TARGET_ROWS_TABLE
-            ),
-            [group_id],
-        )?;
-        drop_selection_tables(&transaction)?;
-        transaction.commit()?;
-        Ok(affected as u64)
+        Ok(self
+            .edit_selection_group(selection, Some(group_id), false)?
+            .affected_rows)
     }
 
     pub fn ungroup_rows(&mut self, selection: &RowSelection) -> Result<u64, TagMutationError> {
+        Ok(self
+            .edit_selection_group(selection, None, false)?
+            .affected_rows)
+    }
+
+    fn edit_selection_group(
+        &mut self,
+        selection: &RowSelection,
+        target_group_id: Option<i64>,
+        capture_history: bool,
+    ) -> Result<GroupChanges, TagMutationError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_group(&transaction, target_group_id)?;
         create_selection_rows(&transaction, selection)?;
-        let affected = transaction.execute(
-            &format!(
-                "UPDATE rows SET group_id = NULL WHERE id IN (SELECT id FROM {})",
-                super::tags::TARGET_ROWS_TABLE
-            ),
-            [],
+        let affected_rows = target_row_count(&transaction)?;
+        let predicate =
+            format!("id IN (SELECT id FROM {TARGET_ROWS_TABLE}) AND group_id IS NOT ?1");
+        let previous = if capture_history {
+            transaction
+                .prepare(&format!(
+                    "SELECT id, group_id FROM rows WHERE {predicate} ORDER BY id"
+                ))?
+                .query_map([target_group_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        transaction.execute(
+            &format!("UPDATE rows SET group_id = ?1 WHERE {predicate}"),
+            [target_group_id],
         )?;
         drop_selection_tables(&transaction)?;
         transaction.commit()?;
-        Ok(affected as u64)
+        Ok(GroupChanges {
+            affected_rows,
+            target_group_id,
+            previous,
+            removed_group: None,
+        })
     }
 
+    pub fn edit_group_membership(
+        &mut self,
+        edit: &GroupEdit,
+        target_group_id: Option<i64>,
+    ) -> Result<GroupChanges, TagMutationError> {
+        let group_id = match edit {
+            GroupEdit::Selection { selection } => {
+                return self.edit_selection_group(selection, target_group_id, true);
+            }
+            GroupEdit::Remove { group_id } => *group_id,
+        };
+        if Some(group_id) == target_group_id {
+            return Err(DatabaseError::GroupStateChanged.into());
+        }
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_group(&transaction, target_group_id)?;
+        let group = query_single_group(&transaction, group_id)?;
+        let previous = transaction
+            .prepare("SELECT id FROM rows WHERE group_id = ?1 ORDER BY id")?
+            .query_map([group_id], |row| Ok((row.get(0)?, Some(group_id))))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if let Some(target) = target_group_id {
+            transaction.execute(
+                "UPDATE rows SET group_id = ?1 WHERE group_id = ?2",
+                [target, group_id],
+            )?;
+        }
+        transaction.execute("DELETE FROM groups WHERE id = ?1", [group_id])?;
+        transaction.commit()?;
+        Ok(GroupChanges {
+            affected_rows: group.member_count,
+            target_group_id,
+            previous,
+            removed_group: Some(group),
+        })
+    }
+
+    pub fn apply_group_changes(
+        &mut self,
+        changes: &GroupChanges,
+        reverse: bool,
+    ) -> Result<(), DatabaseError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if reverse && let Some(group) = &changes.removed_group {
+            transaction.execute(
+                "INSERT INTO groups(id, name, created_at) VALUES (?1, ?2, ?3)",
+                params![group.id, group.name, group.created_at],
+            )?;
+        }
+        if !reverse {
+            require_group(&transaction, changes.target_group_id)?;
+        }
+        {
+            let mut update = transaction
+                .prepare("UPDATE rows SET group_id = ?2 WHERE id = ?1 AND group_id IS ?3")?;
+            for &(id, previous) in &changes.previous {
+                let (from, to) = if reverse {
+                    (changes.target_group_id, previous)
+                } else {
+                    (previous, changes.target_group_id)
+                };
+                if update.execute(params![id, to, from])? != 1 {
+                    return Err(DatabaseError::GroupStateChanged);
+                }
+            }
+        }
+        if !reverse && let Some(group) = &changes.removed_group {
+            let deleted = transaction.execute(
+                "DELETE FROM groups WHERE id = ?1 AND name = ?2 AND created_at = ?3
+                 AND NOT EXISTS (SELECT 1 FROM rows WHERE group_id = ?1)",
+                params![group.id, group.name, group.created_at],
+            )?;
+            if deleted != 1 {
+                return Err(DatabaseError::GroupStateChanged);
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
+fn require_group(conn: &rusqlite::Connection, group_id: Option<i64>) -> Result<(), DatabaseError> {
+    if let Some(id) = group_id
+        && !conn
+            .prepare("SELECT 1 FROM groups WHERE id = ?1")?
+            .exists([id])?
+    {
+        return Err(DatabaseError::GroupNotFound(id));
+    }
+    Ok(())
 }
 
 fn query_single_group(
