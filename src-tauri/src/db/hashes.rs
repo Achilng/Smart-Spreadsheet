@@ -26,7 +26,9 @@ impl Database {
             "SELECT id, image_path, stored_image_path
              FROM rows
              WHERE content_hash IS NULL
-             ORDER BY id",
+             ORDER BY id
+             LIMIT (SELECT COUNT(*) FROM rows)
+                 - (SELECT COUNT(*) FROM rows WHERE content_hash IS NOT NULL)",
         )?;
         let candidates = statement
             .query_map([], |row| {

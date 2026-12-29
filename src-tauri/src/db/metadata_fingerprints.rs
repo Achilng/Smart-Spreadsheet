@@ -9,7 +9,9 @@ impl Database {
             "SELECT {LOCATOR_COLUMNS}
              FROM rows
              WHERE metadata_fingerprint IS NULL
-             ORDER BY id"
+             ORDER BY id
+             LIMIT (SELECT COUNT(*) FROM rows)
+                 - (SELECT COUNT(*) FROM rows WHERE metadata_fingerprint IS NOT NULL)"
         ))?;
         let stored = statement
             .query_map([], read_locator)?
