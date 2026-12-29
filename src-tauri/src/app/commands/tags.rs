@@ -47,8 +47,8 @@ pub(crate) fn create_tag(name: String, runtime: State<'_, AppRuntime>) -> Result
 }
 
 #[tauri::command]
-pub(crate) fn delete_tag(name: String, runtime: State<'_, AppRuntime>) -> Result<bool, String> {
-    runtime.delete_tag(&name).map_err(error_text)
+pub(crate) async fn delete_tag(name: String, app: tauri::AppHandle) -> Result<bool, String> {
+    run_database_task(app, move |runtime| runtime.delete_tag(&name)).await
 }
 
 #[tauri::command]
