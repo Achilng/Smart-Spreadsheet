@@ -12,41 +12,13 @@ pub struct ContentHashCandidate {
 }
 
 impl Database {
+    pub(super) const FIND_CONTENT_HASH: &str = "SELECT 1 FROM rows WHERE content_hash = ?1";
+
     pub fn existing_content_hashes(
         &mut self,
         candidates: &[String],
     ) -> Result<HashSet<String>, DatabaseError> {
-        const CANDIDATES_TABLE: &str = "temp.content_hash_candidates";
-        let transaction = self.connection.transaction()?;
-        transaction.execute_batch(&format!(
-            "DROP TABLE IF EXISTS {CANDIDATES_TABLE};
-             CREATE TEMP TABLE {CANDIDATES_TABLE} (
-                 content_hash TEXT PRIMARY KEY
-             ) STRICT, WITHOUT ROWID;"
-        ))?;
-        {
-            let mut insert = transaction.prepare(&format!(
-                "INSERT OR IGNORE INTO {CANDIDATES_TABLE}(content_hash) VALUES (?1)"
-            ))?;
-            for candidate in candidates {
-                insert.execute([candidate])?;
-            }
-        }
-        let existing = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT rows.content_hash
-                 FROM rows
-                 JOIN {CANDIDATES_TABLE} AS candidates
-                   ON candidates.content_hash = rows.content_hash
-                 GROUP BY rows.content_hash"
-            ))?;
-            statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<HashSet<_>, _>>()?
-        };
-        transaction.execute_batch(&format!("DROP TABLE {CANDIDATES_TABLE};"))?;
-        transaction.commit()?;
-        Ok(existing)
+        self.existing_import_keys(candidates, Self::FIND_CONTENT_HASH)
     }
 
     pub fn missing_content_hashes(&self) -> Result<Vec<ContentHashCandidate>, DatabaseError> {

@@ -142,10 +142,13 @@ impl Database {
         let mut changed_existing: u64 = 0;
         let mut added_row_ids = Vec::new();
         {
-            let mut seen_content = transaction
-                .prepare("SELECT content_hash FROM rows WHERE content_hash IS NOT NULL")?
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<HashSet<_>, _>>()?;
+            let mut seen_content: HashSet<_> = matching_keys(
+                &transaction,
+                rows.iter().filter_map(|row| row.content_hash.as_deref()),
+                Self::FIND_CONTENT_HASH,
+            )?
+            .into_iter()
+            .collect();
             let mut find_existing = transaction
                 .prepare("SELECT source_size, source_mtime FROM rows WHERE identity = ?1")?;
             let mut insert = transaction.prepare(
@@ -189,8 +192,8 @@ impl Database {
                 }
                 if row
                     .content_hash
-                    .as_ref()
-                    .is_some_and(|hash| !seen_content.insert(hash.clone()))
+                    .as_deref()
+                    .is_some_and(|hash| !seen_content.insert(hash))
                 {
                     skipped_content += 1;
                     continue;
@@ -266,36 +269,18 @@ impl Database {
         &mut self,
         candidates: &[String],
     ) -> Result<HashSet<String>, DatabaseError> {
-        const CANDIDATES_TABLE: &str = "temp.identity_candidates";
+        self.existing_import_keys(candidates, "SELECT 1 FROM rows WHERE identity = ?1")
+    }
+
+    pub(super) fn existing_import_keys(
+        &mut self,
+        candidates: &[String],
+        sql: &str,
+    ) -> Result<HashSet<String>, DatabaseError> {
         let transaction = self.connection.transaction()?;
-        transaction.execute_batch(&format!(
-            "DROP TABLE IF EXISTS {CANDIDATES_TABLE};
-             CREATE TEMP TABLE {CANDIDATES_TABLE} (
-                 identity TEXT PRIMARY KEY
-             ) STRICT, WITHOUT ROWID;"
-        ))?;
-        {
-            let mut insert = transaction.prepare(&format!(
-                "INSERT OR IGNORE INTO {CANDIDATES_TABLE}(identity) VALUES (?1)"
-            ))?;
-            for candidate in candidates {
-                insert.execute([candidate])?;
-            }
-        }
-        let existing = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT rows.identity
-                 FROM rows
-                 JOIN {CANDIDATES_TABLE} AS candidates
-                   ON candidates.identity = rows.identity"
-            ))?;
-            statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<HashSet<_>, _>>()?
-        };
-        transaction.execute_batch(&format!("DROP TABLE {CANDIDATES_TABLE};"))?;
+        let hits = matching_keys(&transaction, candidates.iter().map(String::as_str), sql)?;
         transaction.commit()?;
-        Ok(existing)
+        Ok(hits.into_iter().map(str::to_owned).collect())
     }
 
     pub fn list_batches(&self) -> Result<Vec<BatchSummary>, DatabaseError> {
@@ -380,6 +365,24 @@ impl Database {
             last_batch,
         })
     }
+}
+
+fn matching_keys<'a>(
+    transaction: &rusqlite::Transaction<'_>,
+    candidates: impl Iterator<Item = &'a str>,
+    sql: &str,
+) -> rusqlite::Result<Vec<&'a str>> {
+    let mut keys: Vec<_> = candidates.collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut lookup = transaction.prepare(sql)?;
+    let mut matched = Vec::new();
+    for key in keys {
+        if lookup.exists([key])? {
+            matched.push(key);
+        }
+    }
+    Ok(matched)
 }
 
 fn batch_summary_from_stored(
