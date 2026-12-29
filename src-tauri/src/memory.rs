@@ -77,36 +77,62 @@ struct InFlight {
     bytes: u64,
 }
 
-static DECODING: Mutex<InFlight> = Mutex::new(InFlight { count: 0, bytes: 0 });
-static FINISHED: Condvar = Condvar::new();
+struct DecodeQueue {
+    active: Mutex<InFlight>,
+    finished: Condvar,
+}
 
-pub(crate) struct DecodePermit(u64);
+impl DecodeQueue {
+    const fn new() -> Self {
+        Self {
+            active: Mutex::new(InFlight { count: 0, bytes: 0 }),
+            finished: Condvar::new(),
+        }
+    }
 
-impl DecodePermit {
-    pub(crate) fn acquire(width: u32, height: u32) -> Self {
-        let bytes = (u64::from(width) * u64::from(height)).saturating_mul(4);
-        let mut active = DECODING.lock().unwrap_or_else(|error| error.into_inner());
+    fn acquire(&'static self, bytes: u64, normal: (usize, u64)) -> DecodePermit {
+        let mut active = self.active.lock().unwrap_or_else(|error| error.into_inner());
         loop {
             let (concurrency, budget) = match pressure() {
-                Pressure::Normal => (6, 256 * MIB),
+                Pressure::Normal => normal,
                 Pressure::Saving => (2, 64 * MIB),
                 Pressure::Critical => (1, 32 * MIB),
             };
-            if active.count == 0 || (active.count < concurrency && active.bytes.saturating_add(bytes) <= budget) {
+            if active.count == 0
+                || (active.count < concurrency && active.bytes.saturating_add(bytes) <= budget)
+            {
                 active.count += 1;
                 active.bytes += bytes;
-                return Self(bytes);
+                return DecodePermit { queue: self, bytes };
             }
-            active = FINISHED.wait(active).unwrap_or_else(|error| error.into_inner());
+            active = self.finished.wait(active).unwrap_or_else(|error| error.into_inner());
         }
+    }
+}
+
+pub(crate) struct DecodePermit {
+    queue: &'static DecodeQueue,
+    bytes: u64,
+}
+
+impl DecodePermit {
+    pub(crate) fn acquire(width: u32, height: u32) -> Self {
+        static PREVIEWS: DecodeQueue = DecodeQueue::new();
+        PREVIEWS.acquire((u64::from(width) * u64::from(height)).saturating_mul(4), (6, 256 * MIB))
+    }
+
+    pub(crate) fn acquire_import(bytes: u64) -> Self {
+        // 导入另用一份预算，批量大图不能占满前台预览的解码名额。
+        static IMPORTS: DecodeQueue = DecodeQueue::new();
+        IMPORTS.acquire(bytes, (usize::MAX, 384 * MIB))
     }
 }
 
 impl Drop for DecodePermit {
     fn drop(&mut self) {
-        let mut active = DECODING.lock().unwrap_or_else(|error| error.into_inner());
+        let mut active = self.queue.active.lock().unwrap_or_else(|error| error.into_inner());
         active.count -= 1;
-        active.bytes -= self.0;
-        FINISHED.notify_all();
+        active.bytes -= self.bytes;
+        self.queue.finished.notify_all();
     }
 }

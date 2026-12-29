@@ -1,6 +1,7 @@
 use super::progress::ProgressReporter;
 use super::types::{ImageImportProgress, ImageImportStage};
 use crate::db::{NewRow, SourceType};
+use crate::memory::DecodePermit;
 use crate::pipeline::scan::SourceImage;
 use crate::pipeline::{
     artist_string, cancel, metadata_fingerprint, parallel, parse_novelai_metadata, png_text,
@@ -29,6 +30,7 @@ pub(super) struct ParsedImage {
     pub(super) artists: Option<String>,
     pub(super) metadata_fingerprint: Option<String>,
     pub(super) perceptual_hash: Option<String>,
+    decode_bytes: u64,
     pub(super) vibe_reference_count: u32,
     pub(super) vibe_signature: Option<String>,
     pub(super) vibe_details: String,
@@ -53,12 +55,20 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     let header = ImageReader::open(path)
         .ok()
         .and_then(|reader| reader.into_decoder().ok())
-        .map(|decoder| (decoder.dimensions(), decoder.color_type().has_alpha()));
+        .map(|decoder| (decoder.dimensions(), decoder.color_type()));
     let dimensions = header.map(|(size, _)| size);
     // 不含透明通道的图片没有隐藏信息，去重通过后再解码。其余图片只解码一次。
-    let decoded = match header {
-        Some((_, false)) => None,
-        _ => image::open(path).ok(),
+    let has_alpha = header.is_none_or(|(_, color)| color.has_alpha());
+    let decode_bytes = header.map_or(0, |((width, height), color)| {
+        let conversion = if has_alpha && color != image::ColorType::Rgba8 { 4 } else { 0 };
+        (u64::from(width) * u64::from(height))
+            .saturating_mul(u64::from(color.bytes_per_pixel()) + conversion)
+    });
+    let _permit = has_alpha.then(|| DecodePermit::acquire_import(decode_bytes));
+    let decoded = if has_alpha && !cancel::is_requested() {
+        image::open(path).ok()
+    } else {
+        None
     };
     let chunks = match &decoded {
         Some(DynamicImage::ImageRgba8(rgba)) => read_novelai_metadata(path, Some(rgba)).chunks,
@@ -81,6 +91,7 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         artists,
         metadata_fingerprint: metadata_fingerprint(&chunks),
         perceptual_hash: decoded.as_ref().map(phash_of),
+        decode_bytes,
         vibe_reference_count: metadata.vibe_reference_count,
         vibe_signature: metadata.vibe_signature,
         vibe_details: metadata.vibe_details,
@@ -118,7 +129,12 @@ pub(super) fn finish_perceptual_hashes<'a>(
         pending,
         workers,
         cancel::flag(),
-        |_, image| image.perceptual_hash = compute_phash(&image.source.absolute_path).ok(),
+        |_, image| {
+            let _permit = DecodePermit::acquire_import(image.decode_bytes);
+            if !cancel::is_requested() {
+                image.perceptual_hash = compute_phash(&image.source.absolute_path).ok();
+            }
+        },
         |done| reporter.emit(stage, ready + done, total, ready + done == total),
     )
     .map(|_| ())
