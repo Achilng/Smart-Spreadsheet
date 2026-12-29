@@ -98,14 +98,14 @@ export function justifiedLayout(viewport: number, target: number, total: number,
     return Math.min(total - 1, band.first + line * band.columns);
   }
 
-  function visible(y: number, height: number, overscan: number) {
-    if (!total || height <= 0) return [];
+  function visibleRange(y: number, height: number, overscan: number) {
+    if (!total || height <= 0) return { first: 0, last: -1 };
     const buffer = overscan * (target + gap);
     const first = firstAt(y - buffer);
     const bottom = y + height + buffer;
     const last = findBand(bands, b => b.top > bottom);
     const end = Math.min(last.end, firstAt(bottom) + last.columns);
-    return Array.from({ length: end - first }, (_, i) => first + i);
+    return { first, last: end - 1 };
   }
-  return { cell, firstAt, visible, spacerHeight: total ? top - gap + GALLERY_PADDING : 0 };
+  return { cell, firstAt, visibleRange, spacerHeight: total ? top - gap + GALLERY_PADDING : 0 };
 }

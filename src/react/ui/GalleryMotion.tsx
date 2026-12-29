@@ -19,16 +19,16 @@ type Movement = { animation: Animation; dx: number; dy: number; scale: number };
 const timing = { duration: galleryTransition.duration * 1000, easing: `cubic-bezier(${galleryTransition.ease.join(",")})` };
 
 /** Reuse the virtual layout's geometry. No per-image DOM measurements on resize. */
-export function GalleryCell({ box, index, top, height, reducedMotion, children }: {
-  box: JustifiedCell; index: number; top: number; height: number; reducedMotion: boolean; children: ReactNode;
+export function GalleryCell({ box, index, scroll, height, reducedMotion, children }: {
+  box: JustifiedCell; index: number; scroll: { from: number; to: number }; height: number; reducedMotion: boolean; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const previous = useRef<{ box: JustifiedCell; index: number; top: number } | null>(null);
+  const previous = useRef<{ box: JustifiedCell; index: number } | null>(null);
   const movement = useRef<Movement | null>(null);
   useLayoutEffect(() => () => { movement.current?.animation.cancel(); }, []);
   useLayoutEffect(() => {
     const node = ref.current, last = previous.current, active = movement.current;
-    previous.current = { box, index, top };
+    previous.current = { box, index };
     if (!node || !last || reducedMotion) {
       active?.animation.cancel();
       movement.current = null;
@@ -39,7 +39,7 @@ export function GalleryCell({ box, index, top, height, reducedMotion, children }
     // reorder or a large jump in size warrants a transition.
     if (last.index === index && from.first === box.first && from.columns === box.columns
       && Math.abs(from.width - box.width) < box.width * .06) return;
-    const oldY = from.y - last.top, newY = box.y - top;
+    const oldY = from.y - scroll.from, newY = box.y - scroll.to;
     const visible = (y: number, h: number) => y < height && y + h > 0;
     // Continue an interrupted tween from its displayed position, not its target.
     const remaining = active ? 1 - (active.animation.effect?.getComputedTiming().progress ?? 1) : 0;
