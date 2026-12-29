@@ -1,5 +1,5 @@
 use super::files::refresh_stored_copy;
-use super::metadata::{MetadataInspection, inspect_metadata};
+use super::metadata::{MetadataInspection, finish_perceptual_hashes, inspect_metadata};
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
 use super::types::{
@@ -11,7 +11,6 @@ use crate::db::{ExistingImageUpdate, RuleExecutionSummary, RuleExecutionTrigger,
 use crate::pipeline::scan::collect_png_files;
 use crate::pipeline::{cancel, parallel};
 use crate::storage::content_hash::sha256_file;
-use crate::storage::perceptual_hash::compute_phash;
 use crate::storage::{
     DataDirectory, canonical_display_path, check_original, read_file_id,
 };
@@ -220,7 +219,7 @@ impl DataDirectory {
             .values()
             .filter(|(_, kind)| *kind == ExistingImageMatchKind::Metadata)
             .count();
-        let prepared_jobs = hashed
+        let mut prepared = hashed
             .into_iter()
             .filter_map(|(index, image, content_hash)| {
                 let (target, _) = assignments.get(&index)?.clone();
@@ -234,39 +233,14 @@ impl DataDirectory {
             })
             .collect::<Vec<_>>();
 
-        let phash_total = prepared_jobs.len();
-        reporter.emit(ImageImportStage::PerceptualHashing, 0, phash_total, true);
-        let prepared = parallel::parallel_map_cancellable(
-            prepared_jobs,
-            parallel::worker_count(phash_total),
-            cancel::flag(),
-            |_, (image, target, content_hash, identity, image_path)| {
-                let perceptual_hash = compute_phash(&image.source.absolute_path).ok();
-                (
-                    image,
-                    target,
-                    content_hash,
-                    perceptual_hash,
-                    identity,
-                    image_path,
-                )
-            },
-            |completed| {
-                reporter.emit(
-                    ImageImportStage::PerceptualHashing,
-                    completed,
-                    phash_total,
-                    completed == phash_total,
-                );
-            },
-        )
-        .ok_or(ImageImportError::UpdateCancelled)?;
+        finish_perceptual_hashes(prepared.iter_mut().map(|(image, ..)| image), &reporter)
+            .ok_or(ImageImportError::UpdateCancelled)?;
 
         let mut copy_failures = 0_u64;
         let mut updates = Vec::with_capacity(prepared.len());
         let copy_total = prepared.len();
         reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        for (copied, (image, target, content_hash, perceptual_hash, identity, image_path)) in
+        for (copied, (image, target, content_hash, identity, image_path)) in
             prepared.into_iter().enumerate()
         {
             // 逐张响应取消：刷新受管副本是就地覆盖旧文件，已刷新的部分与
@@ -306,7 +280,7 @@ impl DataDirectory {
                 negative_prompt: image.negative_prompt,
                 artists: image.artists,
                 content_hash,
-                perceptual_hash,
+                perceptual_hash: image.perceptual_hash,
                 metadata_fingerprint: image.metadata_fingerprint,
                 stored_image_path: Some(stored_image_path),
                 stored_image_is_original: true,

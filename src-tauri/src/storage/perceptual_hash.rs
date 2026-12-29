@@ -139,7 +139,7 @@ pub(crate) fn phash_distance(a: &str, b: &str) -> Option<u32> {
     Some(hamming_distance(u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?))
 }
 
-fn phash_of(img: &image::DynamicImage) -> String {
+pub(super) fn phash_of(img: &image::DynamicImage) -> String {
     let gray = img
         .resize_exact(DCT_SIZE as u32, DCT_SIZE as u32, FilterType::Triangle)
         .to_luma8();
