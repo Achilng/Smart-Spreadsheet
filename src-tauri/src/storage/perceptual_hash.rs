@@ -6,6 +6,7 @@ use image::imageops::FilterType;
 use serde::Serialize;
 
 use super::{DataDirectory, StorageError};
+use crate::db::{Database, DatabaseError};
 use crate::pipeline::parallel;
 
 const HASH_SIZE: usize = 8;
@@ -103,20 +104,10 @@ impl DataDirectory {
             .map_err(|e| StorageError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
 
         let database = self.open_database()?;
-        let all_hashes = database.all_perceptual_hashes()?;
-
-        let mut matches: Vec<SimilarImageMatch> = all_hashes
-            .into_iter()
-            .filter_map(|(row_id, hash_str)| {
-                let stored = u64::from_str_radix(&hash_str, 16).ok()?;
-                let distance = hamming_distance(query_value, stored);
-                if distance <= threshold {
-                    Some(SimilarImageMatch { row_id, distance })
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let mut matches = Vec::new();
+        visit_similar_images(&database, Some(query_value), threshold, |row_id, distance| {
+            matches.push(SimilarImageMatch { row_id, distance });
+        })?;
 
         matches.sort_by_key(|m| m.distance);
         Ok(matches)
@@ -134,9 +125,22 @@ pub(crate) fn compute_phash_bytes(bytes: &[u8]) -> Result<String, io::Error> {
     Ok(phash_of(&img))
 }
 
-/// Distance between two stored hashes (16 hex digits); None when either is malformed.
-pub(crate) fn phash_distance(a: &str, b: &str) -> Option<u32> {
-    Some(hamming_distance(u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?))
+pub(crate) fn visit_similar_images(
+    database: &Database,
+    query: Option<u64>,
+    threshold: u32,
+    mut visit: impl FnMut(i64, u32),
+) -> Result<(), DatabaseError> {
+    database.visit_perceptual_hashes(|id, hash| {
+        if let Some(query) = query
+            && let Ok(stored) = u64::from_str_radix(hash, 16)
+        {
+            let distance = hamming_distance(query, stored);
+            if distance <= threshold {
+                visit(id, distance);
+            }
+        }
+    })
 }
 
 pub(super) fn phash_of(img: &image::DynamicImage) -> String {

@@ -49,7 +49,7 @@ pub use migration::{MigrationOutcome, MigrationProgress, MigrationStage, Prepare
 pub use perceptual_hash::{
     PerceptualHashBackfillOutcome, PerceptualHashProgress, SimilarImageMatch,
 };
-pub(crate) use perceptual_hash::{compute_phash_bytes, phash_distance};
+pub(crate) use perceptual_hash::{compute_phash_bytes, visit_similar_images};
 pub use prompt_docs::{PromptDocAsset, PromptDocDetail, PromptDocError, PromptDocSummary};
 pub use original_files::OriginalFilesProgress;
 pub(crate) use original_files::{OriginalCheck, check_original};
