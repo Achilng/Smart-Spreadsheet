@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::library_filters::{LibraryFilter, append_library_filters};
 use super::tags::normalize_tags;
-use super::search::{SEARCH_COLUMNS, is_search_separator, normalize_search, prepare_search_text, search_row_id};
+use super::search::{
+    SEARCH_COLUMNS, SearchGrams, is_search_separator, normalize_search, prepare_search_text,
+    search_row_id,
+};
 #[cfg(test)]
 use super::search::SEARCH_SEPARATORS;
 use super::{Database, DatabaseError};
@@ -22,6 +25,7 @@ const UNGROUPED_ROWS: &str = "rows.id NOT IN (SELECT id FROM rows WHERE group_id
 #[derive(Debug)]
 pub(super) struct QueryCache {
     key: RowQuery,
+    grams: SearchGrams,
     changes: u64,
     pub(super) total_count: u64,
     pub(super) can_prune: bool,
@@ -227,10 +231,21 @@ impl Database {
     ) -> Result<QueryCache, DatabaseError> {
         let key = query_cache_key(query.clone());
         let data_version = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
-        let cached = match previous.filter(|cache| cache.data_version == data_version) {
-            Some(cache) if cache.key == key => return Ok(cache),
+        let normal = crate::memory::pressure() == crate::memory::Pressure::Normal;
+        let mut cached = match previous.filter(|cache| cache.data_version == data_version) {
+            Some(mut cache) if cache.key == key => {
+                if !normal {
+                    cache.grams = SearchGrams::default();
+                }
+                return Ok(cache);
+            }
             other => other,
         };
+        let mut grams = cached
+            .as_mut()
+            .filter(|cache| normal && cache.changes == transaction.total_changes())
+            .map(|cache| std::mem::take(&mut cache.grams))
+            .unwrap_or_default();
 
         if let Some(cache) = cached
             && cache.changes == transaction.total_changes()
@@ -263,11 +278,13 @@ impl Database {
                 query.group_view,
                 query.hide_grouped,
                 &query.search,
+                normal.then_some(&mut grams),
             )?;
         }
         let total_count = query_total_count(transaction, FILTERED_ROWS_TABLE)?;
         Ok(QueryCache {
             key,
+            grams,
             changes: transaction.total_changes(),
             total_count,
             can_prune: !query.group_view
@@ -965,6 +982,7 @@ pub(super) fn populate_filtered_rows(
     group_view: bool,
     hide_grouped: bool,
     search: &str,
+    grams: Option<&mut SearchGrams>,
 ) -> Result<(), rusqlite::Error> {
     let mut conditions = Vec::new();
     let mut filter_params = Vec::new();
@@ -1022,7 +1040,8 @@ pub(super) fn populate_filtered_rows(
     if let Some(id) = search_id.filter(|_| exact_only) {
         predicate = format!("({predicate}) AND rows.id = {id}");
     } else if text_search {
-        prepare_search_text(connection)?;
+        let mut grams = grams.filter(|_| direct && !needs_rows && tags.is_empty());
+        prepare_search_text(connection, grams.as_deref_mut())?;
         let matches = if direct {
             target_table
         } else {
@@ -1043,12 +1062,20 @@ pub(super) fn populate_filtered_rows(
         tokens.sort_unstable();
         tokens.dedup();
         filter_params.push(Value::Text(normalize_search(search)));
-        let insert_matches = |search_predicate: &str, values: &[Value]| connection.execute(
-            &format!("INSERT INTO {matches}(id)
-                SELECT search_text.id FROM main.row_search_v1 AS search_text {join}
-                WHERE ({predicate}) AND ({search_predicate})"),
-            params_from_iter(values.iter()),
-        );
+        let mut insert_matches = |search_predicate: &str, values: &[Value]| {
+            let candidates = match grams.as_deref_mut() {
+                Some(cache) => {
+                    cache.candidate_clause(connection, &values[compact_parameter - 1..], search_id)?
+                }
+                None => String::new(),
+            };
+            connection.execute(
+                &format!("INSERT INTO {matches}(id)
+                    SELECT search_text.id FROM main.row_search_v1 AS search_text {join}
+                    WHERE ({predicate}){candidates} AND ({search_predicate})"),
+                params_from_iter(values.iter()),
+            )
+        };
         let full_count = insert_matches(&full, &filter_params)?;
         if full_count == 0 && can_fallback {
             filter_params.pop();

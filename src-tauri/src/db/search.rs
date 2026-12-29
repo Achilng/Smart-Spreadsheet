@@ -1,3 +1,6 @@
+use std::fmt::Write;
+
+use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, params};
 
 pub(super) const SEARCH_COLUMNS: [&str; 6] = [
@@ -46,7 +49,126 @@ fn normalize_column(text: &str) -> String {
     normalized
 }
 
-pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<()> {
+// 每行 8 字节 ID + 64 字节掩码。最多约 72 MiB，剩余行仍由原查询扫描。
+const MAX_MASK_ROWS: usize = 1 << 20;
+
+#[derive(Debug, Default)]
+pub(super) struct SearchGrams {
+    rows: Vec<(i64, [u64; 8])>,
+    complete: bool,
+}
+
+// 每个连续四字节映射到一个位。缺位可排除该行，碰撞仍由原 INSTR 精确核对。
+fn mark(bits: &mut [u64; 8], text: &[u8]) {
+    for gram in text.windows(4) {
+        let key = u32::from_be_bytes(gram.try_into().unwrap());
+        let bit = (key.wrapping_mul(0x9e3779b1) >> 23) as usize;
+        bits[bit / 64] |= 1 << (bit % 64);
+    }
+}
+
+impl SearchGrams {
+    fn reserve_row(&mut self) -> bool {
+        if self.rows.len() % 16_384 == 0
+            && crate::memory::pressure() != crate::memory::Pressure::Normal
+        {
+            *self = Self::default();
+            return false;
+        }
+        self.rows.len() < MAX_MASK_ROWS && self.rows.try_reserve(1).is_ok()
+    }
+
+    fn extend(&mut self, connection: &Connection, limit: usize) -> rusqlite::Result<()> {
+        if self.complete || self.rows.len() == MAX_MASK_ROWS {
+            return Ok(());
+        }
+        let after = self
+            .rows
+            .last()
+            .map(|(id, _)| format!("WHERE id > {id}"))
+            .unwrap_or_default();
+        let mut select = connection.prepare(&format!(
+            "SELECT id, {} FROM main.row_search_v1 {after} ORDER BY id LIMIT {limit}",
+            SEARCH_COLUMNS.join(", ")
+        ))?;
+        let before = self.rows.len();
+        let mut rows = select.query([])?;
+        while let Some(row) = rows.next()? {
+            if !self.reserve_row() {
+                return Ok(());
+            }
+            let mut bits = [0; 8];
+            for i in 1..=SEARCH_COLUMNS.len() {
+                if let ValueRef::Text(text) = row.get_ref(i)? {
+                    mark(&mut bits, text);
+                }
+            }
+            self.rows.push((row.get(0)?, bits));
+        }
+        self.complete = self.rows.len() - before < limit;
+        Ok(())
+    }
+
+    pub(super) fn candidate_clause(
+        &mut self,
+        connection: &Connection,
+        terms: &[Value],
+        pinned: Option<i64>,
+    ) -> rusqlite::Result<String> {
+        let mut bits = [0; 8];
+        for term in terms {
+            if let Value::Text(text) = term {
+                mark(&mut bits, text.as_bytes());
+            }
+        }
+        if bits == [0; 8] {
+            return Ok(String::new());
+        }
+        if self.rows.is_empty() {
+            self.extend(connection, 1024)?;
+        }
+        let matches = |(_, row): &&(i64, [u64; 8])| row.iter().zip(bits).all(|(b, m)| b & m == m);
+        if self.rows.is_empty()
+            || (!self.complete
+                && self.rows.iter().take(1024).filter(matches).take(64).count() == 64)
+        {
+            return Ok(String::new());
+        }
+        self.extend(connection, 65_536)?;
+        let Some(&(last, _)) = self.rows.last() else {
+            return Ok(String::new());
+        };
+        let mut ids = String::new();
+        for (i, id) in self
+            .rows
+            .iter()
+            .filter(matches)
+            .map(|r| r.0)
+            .chain(pinned)
+            .enumerate()
+        {
+            if i >= 2048 {
+                return Ok(String::new());
+            }
+            if i != 0 {
+                ids.push(',');
+            }
+            write!(ids, "{id}").unwrap();
+        }
+        let condition = match (ids.is_empty(), self.complete) {
+            (true, true) => "0".to_owned(),
+            (true, false) => format!("search_text.id > {last}"),
+            (false, true) => format!("search_text.id IN ({ids})"),
+            (false, false) => format!("search_text.id IN ({ids}) OR search_text.id > {last}"),
+        };
+        Ok(format!(" AND ({condition})"))
+    }
+}
+
+pub(super) fn prepare_search_text(
+    connection: &Connection,
+    mut grams: Option<&mut SearchGrams>,
+) -> rusqlite::Result<()> {
     let initialized: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='row_search_v1')",
         [],
@@ -90,7 +212,15 @@ pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<(
         )?;
         let mut rows = select.query([])?;
         while let Some(row) = rows.next()? {
-            write_search_row(row, &mut insert)?;
+            if let Some(cache) = grams.as_deref_mut()
+                && !cache.reserve_row()
+            {
+                grams = None;
+            }
+            write_search_row(row, &mut insert, grams.as_deref_mut())?;
+        }
+        if let Some(cache) = grams {
+            cache.complete = true;
         }
         return Ok(());
     }
@@ -117,7 +247,7 @@ pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<(
     )?;
     while !ids.is_empty() {
         for id in ids {
-            select.query_row([id], |row| write_search_row(row, &mut update))?;
+            select.query_row([id], |row| write_search_row(row, &mut update, None))?;
         }
         ids = pending_ids()?;
     }
@@ -127,20 +257,23 @@ pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<(
 fn write_search_row(
     row: &rusqlite::Row<'_>,
     statement: &mut rusqlite::Statement<'_>,
+    grams: Option<&mut SearchGrams>,
 ) -> rusqlite::Result<()> {
     let id = row.get::<_, i64>(0)?;
     let text = |index| -> rusqlite::Result<String> {
         let source = row.get_ref(index)?.as_str_or_null()?.unwrap_or_default();
         Ok(normalize_column(source))
     };
+    let fields = [text(1)?, text(2)?, text(3)?, text(4)?, text(5)?, text(6)?];
+    if let Some(cache) = grams {
+        let mut bits = [0; 8];
+        for field in &fields {
+            mark(&mut bits, field.as_bytes());
+        }
+        cache.rows.push((id, bits));
+    }
     statement.execute(params![
-        id,
-        text(1)?,
-        text(2)?,
-        text(3)?,
-        text(4)?,
-        text(5)?,
-        text(6)?
+        id, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]
     ])?;
     Ok(())
 }
@@ -171,9 +304,9 @@ mod tests {
     fn search_cache_reuses_text_and_refreshes_only_changed_rows() {
         let connection = Connection::open_in_memory().unwrap();
         seed(&connection);
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         let writes = connection.total_changes();
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         assert_eq!(
             connection.total_changes(),
             writes,
@@ -188,7 +321,7 @@ mod tests {
             .unwrap();
         assert_eq!(cached_note(&connection, 2), "unchanged");
         let writes = connection.total_changes();
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         assert_eq!(
             connection.total_changes() - writes,
             1,
@@ -196,7 +329,7 @@ mod tests {
         );
         assert_eq!(cached_note(&connection, 1), "changed");
         connection.execute_batch("DELETE FROM rows WHERE id = 1; INSERT INTO rows(id, note) VALUES (1, 'Reused'), (3, 'New');").unwrap();
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         assert_eq!(cached_note(&connection, 1), "reused");
         assert_eq!(cached_note(&connection, 3), "new");
         connection
@@ -214,11 +347,11 @@ mod tests {
     fn search_cache_invalidation_rolls_back_with_failed_edit() {
         let mut connection = Connection::open_in_memory().unwrap();
         seed(&connection);
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         let tx = connection.transaction().unwrap();
         tx.execute("UPDATE rows SET note = 'Temporary' WHERE id = 1", [])
             .unwrap();
-        prepare_search_text(&tx).unwrap();
+        prepare_search_text(&tx, None).unwrap();
         assert_eq!(cached_note(&tx, 1), "temporary");
         tx.rollback().unwrap();
         assert_eq!(cached_note(&connection, 1), "alphabeta");
@@ -232,7 +365,7 @@ mod tests {
         );
         let connection = Connection::open(&uri).unwrap();
         seed(&connection);
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         let other = Connection::open(&uri).unwrap();
         other
             .execute_batch(
@@ -240,7 +373,7 @@ mod tests {
             DELETE FROM rows WHERE id = 2; INSERT INTO rows(id, note) VALUES (3, 'Imported');",
             )
             .unwrap();
-        prepare_search_text(&connection).unwrap();
+        prepare_search_text(&connection, None).unwrap();
         assert_eq!(cached_note(&connection, 1), "external");
         assert_eq!(cached_note(&connection, 3), "imported");
         let count: i64 = connection

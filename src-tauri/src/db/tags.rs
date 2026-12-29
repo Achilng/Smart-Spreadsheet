@@ -475,6 +475,7 @@ pub(super) fn create_selection_rows(
                 false,
                 false,
                 search,
+                None,
             )?;
             if !excluded_row_ids.is_empty() {
                 let mut delete = transaction
