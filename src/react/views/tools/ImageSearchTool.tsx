@@ -32,7 +32,6 @@ function useNames({ matches, initial }: Results, active: boolean, first: number,
   const failed = needed.find(page => typeof pages.get(page) === "string");
   const error = failed !== undefined ? pages.get(failed) : undefined;
 
-  // Finish one page before choosing the next from the latest viewport. Overlapping ranges share the request.
   const receive = useEffectEvent((page: number, names: Names | string) => {
     pending.current = false;
     setPages(previous => trimPageCache(new Map(previous).set(page, names), new Set([0, ...needed]), 4));
@@ -61,7 +60,12 @@ function useNames({ matches, initial }: Results, active: boolean, first: number,
   return pages;
 }
 
-// Measure the browser's auto-fill grid. Empty runs of whole rows retain their exact scroll height.
+// Reserve unscaled rows for the first and last Tab stops and their neighbours.
+function scrollShift(top: number, travel: number, excess: number, stride: number) {
+  const edge = 6 * stride;
+  return excess ? Math.round(excess * Math.max(0, Math.min(1, (top - edge) / (travel - 2 * edge)))) : 0;
+}
+
 function useGrid(count: number, active: boolean) {
   const grid = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ columns: Math.min(count, PAGE_SIZE), stride: 0, gap: 0, first: 0, end: 1, shift: 0, excess: 0 });
@@ -76,17 +80,16 @@ function useGrid(count: number, active: boolean) {
       const top = panel.scrollTop - node.offsetTop;
       const total = Math.ceil(count / columns);
       const travel = total * stride - excess - gap - panel.clientHeight;
-      const shift = excess ? Math.round(excess * Math.max(0, Math.min(1, top / travel))) : 0;
+      const shift = scrollShift(top, travel, excess, stride);
       const first = Math.min(total - 1, Math.max(0, Math.floor((top + shift) / stride) - 1));
       const end = Math.max(first + 1, Math.min(total, Math.ceil((top + shift + panel.clientHeight) / stride) + 1));
       if (previous && previous.columns === columns && previous.stride === stride && previous.gap === gap
         && previous.first === first && previous.end === end && previous.shift === shift && previous.excess === excess
       ) return;
-      const jump = event && previous && (first >= previous.end || end <= previous.first);
+      const disjointRange = event && previous && (first >= previous.end || end <= previous.first);
       const next = { columns, stride, gap, first, end, shift, excess };
       previous = next;
-      // A distant jump has no overlapping cards to display until the new window mounts.
-      if (jump) flushSync(() => setRange(next));
+      if (disjointRange) flushSync(() => setRange(next));
       else setRange(next);
     };
     const observer = new ResizeObserver(() => {
@@ -128,14 +131,33 @@ function SearchResults({ result, active, opening, locate }: {
     for (let i = Math.max(0, row - 1); i <= Math.min(last, row + 1); i++) rows.add(i);
   }
 
+  function focus(index: number, button: HTMLButtonElement) {
+    setFocused(index);
+    if (!excess || !button.matches(":focus-visible")) return;
+    const node = grid.current;
+    const panel = node?.closest<HTMLElement>(".rt-panel");
+    if (!node || !panel) return;
+    const travel = (last + 1) * stride - gap - panel.clientHeight;
+    const scroll = panel.scrollTop - node.offsetTop;
+    const top = scroll + scrollShift(scroll, travel - excess, excess, stride);
+    const target = Math.floor(index / columns) * stride;
+    if (target >= top && target + stride - gap <= top + panel.clientHeight) return;
+    // Native focus scrolls in physical pixels. Invert the compression for the focused result.
+    const center = target + (stride - gap - panel.clientHeight) / 2;
+    panel.scrollTop = node.offsetTop + center - scrollShift(center, travel, excess, stride);
+  }
+
   const cards: ReactNode[] = [];
   let previous = -1, bottom = 0;
-  for (const row of [...rows].sort((a, b) => a - b)) {
+  const ordered = [...rows].sort((a, b) => a - b);
+  for (const [index, row] of ordered.entries()) {
     if (row > previous + 1) {
-      const top = row * stride - (row >= first && row < end ? shift : excess * row / last);
-      const height = Math.max(0, top - bottom - gap);
-      cards.push(<div key={`space:${row}`} aria-hidden style={{ gridColumn: "1 / -1", height }} />);
-      bottom += height + gap;
+      const remaining = ordered.length - index - 1;
+      const top = Math.min(row * stride - shift, (last - remaining) * stride - excess);
+      if (top > bottom + gap) {
+        cards.push(<div key={`space:${row}`} aria-hidden style={{ gridColumn: "1 / -1", height: top - bottom - gap }} />);
+        bottom = top;
+      }
     }
     bottom += stride;
     previous = row;
@@ -144,7 +166,7 @@ function SearchResults({ result, active, opening, locate }: {
       const page = names.get(Math.floor(i / PAGE_SIZE));
       const name = (page instanceof Map ? page.get(rowId) : undefined) ?? `图片 #${rowId}`;
       cards.push(<button className="rt-image-result" data-tooltip="在主窗口图库中定位" key={rowId}
-        disabled={opening !== null} onFocus={() => setFocused(i)} onClick={() => void locate(rowId)}>
+        disabled={opening !== null} onFocus={event => focus(i, event.currentTarget)} onClick={() => void locate(rowId)}>
         {matches.length <= PAGE_SIZE || (stride > 0 && row >= first && row < end) || focused === i
           ? <Thumbnail rowId={rowId} alt={name} /> : <div className="r-image" />}
         <strong data-tooltip={name}>{name}</strong>
