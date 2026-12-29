@@ -26,7 +26,7 @@ impl DataDirectory {
         if database.style_signature_version()? == Some(STYLE_SIGNATURE_VERSION) {
             return Ok(StyleSignatureProgress::default());
         }
-        // 固定开始时的行数和最大编号，避免追赶同时导入的新图。
+        // 新行可能填补编号空洞，按初始最大编号结束扫描，初始行数只用于进度。
         let (total, last) = database.style_signature_scope()?;
         progress(StyleSignatureProgress {
             processed: 0,
@@ -34,12 +34,14 @@ impl DataDirectory {
         });
         let progress_step = (total / 200).max(1);
         let mut processed = 0;
-        let mut next = Some(i64::MIN);
+        let mut next = (total > 0).then_some(i64::MIN);
         let mut batch = Vec::with_capacity(BATCH_ROWS.min(total));
-        while let Some(first) = next.filter(|_| processed < total) {
-            let limit = BATCH_ROWS.min(total - processed);
-            let prompts = database.positive_prompt_batch(first, last, limit as i64)?;
-            next = prompts.last().and_then(|(id, _)| id.checked_add(1));
+        while let Some(first) = next {
+            let prompts = database.positive_prompt_batch(first, last, BATCH_ROWS as i64)?;
+            next = match prompts.last() {
+                Some((id, _)) if prompts.len() == BATCH_ROWS && *id < last => Some(id + 1),
+                _ => None,
+            };
             for (row_id, positive_prompt) in prompts {
                 batch.push((
                     row_id,
@@ -51,7 +53,7 @@ impl DataDirectory {
                     batch.clear();
                 }
                 processed += 1;
-                if processed == total || processed % progress_step == 0 {
+                if processed == total || (processed < total && processed % progress_step == 0) {
                     progress(StyleSignatureProgress { processed, total });
                 }
             }
