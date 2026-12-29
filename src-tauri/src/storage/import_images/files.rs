@@ -1,26 +1,112 @@
 use super::types::ImageImportError;
 use crate::db::SourceType;
-use crate::fsx::{replace_output_file, unique_sibling_path};
+use crate::fsx::{TemporaryFile, replace_output_file, unique_sibling_path};
 use crate::pipeline::scan::SourceImage;
+use crate::pipeline::{cancel, parallel};
 use crate::storage::DataDirectory;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(super) fn refresh_stored_copy(
+struct StagedCopy {
+    target: PathBuf,
+    temporary: PathBuf,
+    guard: TemporaryFile,
+}
+
+impl StagedCopy {
+    fn prepare(
+        directory: &DataDirectory,
+        (source, relative): (&SourceImage, &str),
+    ) -> std::io::Result<Self> {
+        let target = directory.root().join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let temporary = unique_sibling_path(&target, "image-update");
+        let guard = TemporaryFile::new(temporary.clone());
+        fs::copy(&source.absolute_path, &temporary)?;
+        Ok(Self {
+            target,
+            temporary,
+            guard,
+        })
+    }
+
+    fn replace(mut self) -> std::io::Result<()> {
+        replace_output_file(&self.temporary, &self.target)?;
+        self.guard.commit();
+        Ok(())
+    }
+}
+
+fn separate_copy_roots(scan_root: &Path, files_root: &Path) -> bool {
+    let (Ok(source), Ok(stored)) = (scan_root.canonicalize(), files_root.canonicalize()) else {
+        return false;
+    };
+    #[cfg(windows)]
+    let (source, stored) = (
+        PathBuf::from(source.to_string_lossy().to_lowercase()),
+        PathBuf::from(stored.to_string_lossy().to_lowercase()),
+    );
+    !source.starts_with(&stored) && !stored.starts_with(&source)
+}
+
+pub(super) fn refresh_stored_copies<'a>(
     directory: &DataDirectory,
-    source: &Path,
-    relative: &str,
-) -> Result<(), std::io::Error> {
-    let target = directory.root().join(relative);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+    scan_root: &Path,
+    jobs: impl ExactSizeIterator<Item = (&'a SourceImage, &'a str)>,
+    mut completed: impl FnMut(&SourceImage, std::io::Result<()>),
+) -> Option<()> {
+    const MAX_ITEMS: usize = 24;
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    // 扫描库内目录时，后一个来源可能依赖上一个替换。先解析目录链接和相对路径。
+    let independent = jobs.len() > 1 && separate_copy_roots(scan_root, &directory.files_path());
+    let mut jobs = jobs.peekable();
+    // 限制未替换的临时副本总量，超过预算的单文件独占一组。
+    while let Some(first) = jobs.next() {
+        let mut batch = Vec::with_capacity(MAX_ITEMS);
+        let mut size = first.0.size;
+        batch.push(first);
+        while let Some((image, _)) = jobs.peek() {
+            size = size.saturating_add(image.size);
+            if size > MAX_BYTES || batch.len() >= MAX_ITEMS {
+                break;
+            }
+            batch.push(jobs.next()?);
+        }
+        let staged = if independent && batch.len() > 1 {
+            parallel::parallel_map_cancellable(
+                batch.clone(),
+                parallel::worker_count(batch.len()).min(4),
+                cancel::flag(),
+                |_, job| {
+                    let meta = job.0.absolute_path.symlink_metadata().ok()?;
+                    // 只读副本在取消后可能无法清理，保留逐个复制的行为。
+                    if !meta.is_file() || meta.permissions().readonly() {
+                        return None;
+                    }
+                    StagedCopy::prepare(directory, job).ok()
+                },
+                |_| {},
+            )?
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+        } else {
+            None
+        };
+        // 任一项无法暂存时先释放整组临时副本，再按原顺序逐个复制。
+        let mut ready = staged.unwrap_or_default().into_iter();
+        for job in batch {
+            if cancel::is_requested() {
+                return None;
+            }
+            let file = ready
+                .next()
+                .map_or_else(|| StagedCopy::prepare(directory, job), Ok);
+            completed(job.0, file.and_then(StagedCopy::replace));
+        }
     }
-    let temporary = unique_sibling_path(&target, "image-update");
-    if let Err(error) = fs::copy(source, &temporary) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    replace_output_file(&temporary, &target)
+    Some(())
 }
 
 pub(super) fn validate_rejected_directory(
