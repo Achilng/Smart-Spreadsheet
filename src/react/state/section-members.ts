@@ -77,8 +77,15 @@ export function createSectionPager(adapter: {
       pages: current?.pages ?? new Map(), ids: new Map(), totalCount: current?.totalCount ?? 0,
       loading: true, errors: new Map(), stale: true,
     });
-    const task = enqueue(
-      () => request === generation && !!(pending.get(token)?.required || visible.get(key)?.has(page)),
+    const task: Promise<void> = enqueue(
+      () => {
+        const entry = pending.get(token);
+        if (entry?.task !== task) return false;
+        if (entry.required || visible.get(key)?.has(page)) return true;
+        // Release the slot before the next layout can request this page again.
+        pending.delete(token);
+        return false;
+      },
       () => adapter.fetch(key, page * PAGE_SIZE, PAGE_SIZE),
     )
       .then(result => {
@@ -103,7 +110,7 @@ export function createSectionPager(adapter: {
         const latest = adapter.read(key);
         if (request !== generation || !latest) return;
         adapter.write(key, { ...latest, loading: false, errors: new Map(latest.errors).set(page, errorText(error)) });
-      }).finally(() => { if (request === generation) pending.delete(token); });
+      }).finally(() => { if (pending.get(token)?.task === task) pending.delete(token); });
     pending.set(token, { task, required: required || page === 0 });
     return task;
   }
