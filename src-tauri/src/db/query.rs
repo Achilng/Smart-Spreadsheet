@@ -17,6 +17,7 @@ pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 /// 分组成员等一次性查询的物化表，与缓存表分开以免破坏缓存。
 const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
+const UNGROUPED_ROWS: &str = "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)";
 
 #[derive(Debug, PartialEq, Eq)]
 enum QueryKey {
@@ -390,13 +391,23 @@ impl Database {
     }
 
     pub fn filtered_group_counts(&mut self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
-        self.ensure_filtered_rows(query)?;
+        let total = self.ensure_filtered_rows(query)?;
+        // idx_rows_group_id 不含 NULL。小结果集直接按编号读取，避免遍历全库分组。
+        let grouped_only = total > u64::from(MAX_PAGE_SIZE);
+        let filter = if grouped_only { "WHERE rows.group_id IS NOT NULL" } else { "" };
         let mut statement = self.connection.prepare(&format!(
             "SELECT rows.group_id, COUNT(*) FROM {FILTERED_ROWS_TABLE} AS matched
-             JOIN rows ON rows.id = matched.id GROUP BY rows.group_id"
+             JOIN rows ON rows.id = matched.id {filter} GROUP BY rows.group_id"
         ))?;
-        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
-            .collect::<Result<Vec<_>, _>>()?)
+        let mut groups = statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if grouped_only {
+            let ungrouped = total - groups.iter().map(|(_, count)| count).sum::<u64>();
+            if ungrouped > 0 {
+                groups.insert(0, (None, ungrouped));
+            }
+        }
+        Ok(groups)
     }
 
     pub fn get_rows_by_ids(&mut self, ids: &[i64]) -> Result<Vec<RowRecord>, DatabaseError> {
@@ -476,21 +487,27 @@ impl Database {
             });
         }
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        let matched = if let Some(query) = query {
-            self.ensure_filtered_rows(query)?;
-            format!("JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id")
-        } else {
-            String::new()
-        };
+        let matched = query.map(|query| self.ensure_filtered_rows(query)).transpose()?;
         let transaction = self.connection.transaction()?;
         create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
-        transaction.execute(
-            &format!(
-                "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
-                 SELECT rows.id FROM rows {matched} WHERE rows.group_id IS ?1"
-            ),
-            [group_id],
-        )?;
+        let insert = format!("INSERT INTO {SCRATCH_ROWS_TABLE}(id) SELECT rows.id");
+        if matched.is_some_and(|count| count <= u64::from(MAX_PAGE_SIZE)) {
+            transaction.execute(
+                &format!("{insert} FROM {FILTERED_ROWS_TABLE} AS matched
+                    CROSS JOIN rows ON rows.id = matched.id WHERE rows.group_id IS ?1"),
+                [group_id],
+            )?;
+        } else if let Some(id) = group_id {
+            let join = if matched.is_some() {
+                format!("JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id")
+            } else {
+                String::new()
+            };
+            transaction.execute(&format!("{insert} FROM rows {join} WHERE rows.group_id = ?1"), [id])?;
+        } else {
+            let source = if matched.is_some() { FILTERED_ROWS_TABLE } else { "rows" };
+            transaction.execute(&format!("{insert} FROM {source} AS rows WHERE {UNGROUPED_ROWS}"), [])?;
+        }
         let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
         create_page_rows_table(&transaction)?;
         create_page_rows(
@@ -878,19 +895,25 @@ pub(super) fn populate_filtered_rows(
     if untagged_only {
         conditions.push("NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)".to_owned());
     }
-    if !group_view && hide_grouped {
-        conditions.push("rows.group_id IS NULL".to_owned());
-    }
-
     let direct = !group_view && dedupe == DedupeMode::None;
-    let needs_rows = !conditions.is_empty() || !filters.is_empty();
     let search_lower = search.trim().to_lowercase();
+    let ids_only = direct && conditions.is_empty() && filters.is_empty() && search_lower.is_empty();
+    if !group_view && hide_grouped {
+        let ungrouped = if ids_only { UNGROUPED_ROWS } else { "rows.group_id IS NULL" };
+        conditions.push(ungrouped.to_owned());
+    }
+    let needs_rows = !conditions.is_empty() || !filters.is_empty();
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
     if !tags.is_empty() {
         let ids = tagged_row_ids(tags, mode, &mut filter_params);
-        if direct && !needs_rows && search_lower.is_empty() {
+        if ids_only {
+            let ids = if hide_grouped {
+                format!("WITH tagged(id) AS ({ids}) SELECT rows.id FROM tagged AS rows WHERE {UNGROUPED_ROWS}")
+            } else {
+                ids
+            };
             connection.execute(
                 &format!("INSERT INTO {target_table}(id) {ids}"),
                 params_from_iter(filter_params.iter()),
@@ -957,7 +980,7 @@ pub(super) fn populate_filtered_rows(
     if group_view {
         // Without other filters, the partial group index avoids reading every prompt.
         let ungrouped = if !needs_rows && tags.is_empty() && search_lower.is_empty() {
-            "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)"
+            UNGROUPED_ROWS
         } else {
             "rows.group_id IS NULL"
         };
