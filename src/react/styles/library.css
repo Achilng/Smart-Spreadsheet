@@ -12,6 +12,7 @@
   outline: none;
 }
 .r-gallery:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-soft-border); }
+.r-gallery .r-thumb:focus-visible { scroll-margin-block: 8px; }
 .r-gallery-spacer { position: relative; }
 /* Commit the full scroll range and cell positions together, even with the
    global reduced-motion transition duration. Only transforms animate. */

@@ -27,6 +27,7 @@
   background: #fcfcfd;
   border-bottom: 1px solid var(--border-faint);
 }
+.r-topbar:has(.r-llm-status) { grid-template-columns: minmax(max-content, 1fr) minmax(140px, 440px) minmax(max-content, 1fr); }
 .r-topbar-start { display: flex; align-items: center; gap: 24px; padding-left: 22px; height: 100%; }
 .r-topbar-end { display: flex; justify-content: flex-end; align-self: stretch; min-width: 0; }
 .r-llm-status {
@@ -643,10 +644,6 @@
 .r-filter-choices > div { max-height: 150px; padding: 4px; overflow-y: auto; }
 
 /* ---- Responsive frame ---- */
-@media (max-width: 1200px) {
-  .r-topbar:has(.r-llm-status) { grid-template-columns: max-content minmax(140px, 1fr) auto; }
-  .r-llm-status { max-width: 14vw; }
-}
 @media (max-width: 1080px) {
   .r-library-filter-panel { --filter-panel-w: 200px; }
 }

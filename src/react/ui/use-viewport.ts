@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { rememberVisibleRange, savedGalleryAnchor, savedScrollPosition, saveScrollPosition, type GalleryAnchor as SavedAnchor } from "../../lib/stores/view-state";
 import { PAGE_SIZE, useRows } from "../state/library";
 import { justifiedLayout } from "../../lib/images/justified-layout";
@@ -95,8 +95,9 @@ export function useViewport(key: string, gallery: { cardSize: number; total: num
     setSize(previous => previous.top === applied && previous.resetToken === resetToken ? previous : { ...previous, top: applied, resetToken });
     saveScrollPosition(key, applied);
   }, [key, top, layout, ready, size.height, resetToken, loading]);
-  const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    const top = event.currentTarget.scrollTop;
+  const syncScroll = () => {
+    if (!viewport.current) return;
+    const top = viewport.current.scrollTop;
     // Ignore our own scroll events; only a new browsing position changes the
     // anchor. User scrolling during a resize immediately takes precedence.
     if (!restoring.current && !loading && (!anchor.current || Math.abs(anchor.current.top - top) > 1)) captureAnchor(top);
@@ -107,5 +108,5 @@ export function useViewport(key: string, gallery: { cardSize: number; total: num
     const saved = anchor.current;
     if (!loading) rememberVisibleRange(key, first, last, saved ? { index: saved.index, offset: saved.offset, center: saved.center } : undefined);
   };
-  return { viewport, layout, size: { ...size, top }, onScroll, rememberRange };
+  return { viewport, layout, size: { ...size, top }, syncScroll, rememberRange };
 }
