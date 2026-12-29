@@ -81,6 +81,12 @@ export function useWorkspaceLifecycle(): void {
       if (!disposed) void emitTo("multi", "multi://source", { requestId, ...multiSource() }).catch(() => {});
     }));
     retain(listen("toolbox://request-selection", shareSelection));
+    retain(listen<{ directory: string; enabled: boolean }>("settings://import-prefix", ({ payload }) => {
+      const snapshot = useLibrary.getState().snapshot;
+      if (snapshot && snapshot.dataDirectory === payload.directory) {
+        useLibrary.setState({ snapshot: { ...snapshot, autoArtistPrefixOnImport: payload.enabled } });
+      }
+    }));
     retain(listen("toolbox://request-combo-source", () => { void emitTo("toolbox", "main://combo-source", takeComboExportRequest()).catch(() => {}); }));
     retain(listen<{ rowId: number }>("toolbox://open-row", event => { void revealRow(event.payload.rowId).catch(error => notify(`无法定位图片：${errorText(error)}`, "error")); }));
     retain(listen<{ sampleId: number; requestId: string }>("compare://pick-target", ({ payload }) => {

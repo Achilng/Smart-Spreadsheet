@@ -719,7 +719,7 @@ fn selected_site<'a>(
         .iter()
         .find(|channel| channel.id == preferences.channel_id)
         .or_else(|| settings.channels.first())
-        .ok_or("还没有可用的模型渠道。请先在工具箱「LLM提取」→「渠道设置」里添加渠道和 Key。")?;
+        .ok_or("还没有可用的模型渠道。请先在「设置」→「AI 与模型」→「渠道设置」里添加渠道和 Key。")?;
     let selected_model = if channel.id == preferences.channel_id || preferences.channel_id.is_empty() {
         preferences.model.as_str()
     } else {

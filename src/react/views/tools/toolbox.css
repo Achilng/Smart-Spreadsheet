@@ -10,6 +10,7 @@
 .rt-titlebar { height:var(--topbar-h); flex:none; display:flex; align-items:stretch; padding-left:20px; }
 .rt-brand { align-self:center; display:flex; gap:7px; align-items:baseline; font-size:var(--font-lg); font-weight:700; white-space:nowrap; }
 .rt-brand small { font-size:var(--font-xs); font-weight:400; color:var(--text-3); }
+.rt-brand + .r-window-controls { margin-left:auto; }
 .rt-title-actions { margin-left:auto; margin-right:8px; display:flex; align-items:center; gap:4px; }
 .rt-body { display:flex; flex:1; min-height:0; }
 .rt-nav { width:var(--tool-nav-width); flex:none; display:flex; min-height:0; }

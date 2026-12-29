@@ -107,7 +107,7 @@ pub const GROUPS: &[ToolGroup] = &[
         key: "styleExtraction",
         label: "LLM 提取画师串",
         summary: "对一批图用 AI 渠道在后台提取画师串：估算数量、发起任务、查看进度、暂停/继续/结束/重试失败项、撤销某次任务的写入",
-        guide: "- 发起前必须先 estimate_style_extraction，把要写入的图片张数（affectedRows）和需要真正调用模型的条数（requestPrompts，会消耗 AI 渠道额度）告诉用户；用户明确同意后再用同样的参数 start_style_extraction。requestPrompts 为 0 时不花额度，也要说明。\n- 默认跳过已经提取过的图；用户明确要重新提取时才设 includeProcessed=true（会重新花额度）。allMatching=true 会把全库里正文相同的其它图也一起写入。\n- 渠道用「LLM提取」页里已启用的渠道，不能选；没有可用渠道时告诉用户去 工具箱 →「LLM提取」→「渠道设置」配置。\n- 任务在后台跑，发起后马上返回 jobId；用户问进度时用 get_style_extraction_status。正在跑的任务要先 pause 才能 undo；undo 会还原这次任务写入的画师串（之后又改过的图保留现状）。\n- 任务结果也能在 工具箱 →「LLM提取」→「提取任务」里看和操作。",
+        guide: "- 发起前必须先 estimate_style_extraction，把要写入的图片张数（affectedRows）和需要真正调用模型的条数（requestPrompts，会消耗 AI 渠道额度）告诉用户；用户明确同意后再用同样的参数 start_style_extraction。requestPrompts 为 0 时不花额度，也要说明。\n- 默认跳过已经提取过的图；用户明确要重新提取时才设 includeProcessed=true（会重新花额度）。allMatching=true 会把全库里正文相同的其它图也一起写入。\n- 渠道用「LLM提取」页里已启用的渠道，不能选；没有可用渠道时告诉用户去 设置 →「AI 与模型」→「渠道设置」配置。\n- 任务在后台跑，发起后马上返回 jobId；用户问进度时用 get_style_extraction_status。正在跑的任务要先 pause 才能 undo；undo 会还原这次任务写入的画师串（之后又改过的图保留现状）。\n- 任务结果也能在 工具箱 →「LLM提取」→「提取任务」里看和操作。",
         tools: &["estimate_style_extraction", "start_style_extraction", "get_style_extraction_status", "control_style_extraction"],
     },
     ToolGroup {

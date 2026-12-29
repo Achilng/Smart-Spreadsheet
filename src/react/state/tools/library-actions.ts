@@ -7,6 +7,7 @@ import { notifyCompareLibraryReset, notifyMainStateChanged } from "../../../lib/
 import { errorText, formatCount } from "../../../lib/utils/format";
 import { useLibrary } from "../library";
 import { notify } from "../notices";
+import { ensureToolboxIdle } from "./toolbox-status";
 import { runTask } from "../tasks";
 
 export const useToolProgress = create<{ migration: MigrationProgress | null; phash: PerceptualHashProgress | null }>(() => ({ migration: null, phash: null }));
@@ -28,6 +29,7 @@ export async function chooseMigration() {
     const destination = await open({ directory: true, multiple: false, title: "选择空的数据迁移目标目录" });
     if (typeof destination !== "string") return;
     await toolAction("迁移资料库", async () => {
+      await ensureToolboxIdle("library");
       let unlisten: (() => void) | undefined;
       try {
         unlisten = await listen<MigrationProgress>("migration://progress", event => useToolProgress.setState({ migration: event.payload }));
@@ -43,6 +45,7 @@ export async function resetDataWithConfirmation() {
   try {
     if (!await confirm("将清空所有已导入的数据（图片副本、缩略图、数据库），回到初始导入页面。原始图片文件不受影响。此操作不可撤销，是否继续？", { title: "重置表格", kind: "warning", okLabel: "确认重置", cancelLabel: "取消" })) return;
     await toolAction("重置表格", async () => {
+      await ensureToolboxIdle("library");
       useLibrary.setState({ snapshot: await resetData() }); clearOperationHistory(); notifyCompareLibraryReset(); await notifyMainStateChanged("reset"); notify("表格已重置，请重新导入数据。");
     });
   } catch (error) { notify(errorText(error), "error"); }

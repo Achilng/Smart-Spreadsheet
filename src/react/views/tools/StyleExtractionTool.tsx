@@ -1,3 +1,5 @@
+import { openToolboxWindow } from "../../../lib/windows/toolbox";
+import { registerCloseGuard } from "../../../lib/stores/close-guard";
 import { useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
@@ -21,23 +23,29 @@ function PromptHighlight({ item }: { item: LlmItem }) {
   return <pre className="llm-prompt">{index < 0 ? item.prompt : <>{item.prompt.slice(0, index)}<mark>{item.artists}</mark>{item.prompt.slice(index + item.artists.length)}</>}</pre>;
 }
 
-export default function StyleExtractionTool({ active, settingsRequest = 0 }: { active: boolean; settingsRequest?: number }) {
+export default function StyleExtractionTool({ active, settingsRequest }: { active: boolean; settingsRequest?: number }) {
+  const settings = settingsRequest !== undefined;
   const [snapshot, setSnapshot] = useState<LlmSnapshot | null>(null);
   const [draft, setDraft] = useState<LlmSettings | null>(null);
-  const [dirty, setDirty] = useState(false), [tab, setTab] = useState("tasks"), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  const { selection, error: selectionError } = useToolboxSelection(active);
+  const [dirty, setDirty] = useState(false), [tab, setTab] = useState(settings ? "settings" : "tasks"), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const { selection, error: selectionError } = useToolboxSelection(active && !settings);
   const [scope, setScope] = useState("all"), [include, setInclude] = useState(false), [allMatching, setAllMatching] = useState(false);
   const [estimate, setEstimate] = useState<LlmEstimate | null>(null), [channels, setChannels] = useState<string[]>([]);
   const [channelId, setChannelId] = useState(""), [models, setModels] = useState<string[]>([]);
   const [jobId, setJobId] = useState(""), [page, setPage] = useState(0), [items, setItems] = useState<LlmItem[]>([]);
   const [confirmUndo, setConfirmUndo] = useState(false), [livePage, setLivePage] = useState(0);
   const [matchingResult, setMatchingResult] = useState<ArtistMatchingRefresh | null>(null);
+  const enabledIds = useRef<string[]>([]);
   const initialized = useRef(false), pending = useRef(false), alive = useRef(true);
   const refreshVersion = useRef(0), savedIgnoredTags = useRef<string[]>([]);
   const activeJob = snapshot?.jobs.find(job => job.id === jobId);
   const channel = draft?.channels.find(value => value.id === channelId);
   const enabled = snapshot?.settings.channels.filter(value => value.enabled) ?? [];
   useEffect(() => { if (settingsRequest) setTab("settings"); }, [settingsRequest]);
+
+  useEffect(() => registerCloseGuard(() => dirty ? "AI 与模型的修改尚未保存" : null), [dirty]);
+  const openSettings = () => void openToolboxWindow("llmSettings")
+    .catch(error => notify(`无法打开渠道设置：${errorText(error)}`, "error"));
 
   async function refresh() {
     const version = ++refreshVersion.current;
@@ -46,9 +54,16 @@ export default function StyleExtractionTool({ active, settingsRequest = 0 }: { a
     const previousTags = savedIgnoredTags.current;
     savedIgnoredTags.current = next.settings.ignoredTags;
     setSnapshot(next);
+    // Settings now live in another window. Preserve manual task choices when channels change.
+    const previousIds = enabledIds.current;
+    const nextIds = next.settings.channels.filter(c => c.enabled).map(c => c.id);
+    if (!settings && (previousIds.length !== nextIds.length || nextIds.some((id, i) => previousIds[i] !== id))) {
+      enabledIds.current = nextIds;
+      setChannels(current => nextIds.filter(id => current.includes(id) || !previousIds.includes(id)));
+      setEstimate(null);
+    }
     if (!initialized.current) {
       initialized.current = true; setDraft(next.settings);
-      setChannels(next.settings.channels.filter(c => c.enabled).map(c => c.id));
       setChannelId(next.settings.channels[0]?.id ?? ""); setJobId(next.jobs[0]?.id ?? "");
     } else if (JSON.stringify(previousTags) !== JSON.stringify(next.settings.ignoredTags)) {
       // Apply external whitelist deltas while preserving unrelated unsaved edits.
@@ -78,7 +93,7 @@ export default function StyleExtractionTool({ active, settingsRequest = 0 }: { a
   useEffect(() => { if (snapshot && livePage * 40 >= snapshot.liveTotal && livePage) setLivePage(0); }, [snapshot?.liveTotal, livePage]);
   useEffect(() => { setPage(0); setConfirmUndo(false); setItems([]); }, [jobId]);
   useEffect(() => {
-    if (!active || !snapshot || !jobId) return;
+    if (settings || !active || !snapshot || !jobId) return;
     let cancelled = false;
     void llmItems(snapshot.libraryId, jobId, page).then(result => { if (!cancelled) setItems(result); }).catch(e => { if (!cancelled) setError(errorText(e)); });
     return () => { cancelled = true; };
@@ -95,7 +110,7 @@ export default function StyleExtractionTool({ active, settingsRequest = 0 }: { a
     if (!draft || !snapshot) return;
     const saved = await saveLlmSettings(snapshot.libraryId, draft);
     invalidateArtistHighlights();
-    setDraft(saved); setDirty(false); setChannels(current => saved.channels.filter(c => c.enabled && (current.includes(c.id) || !snapshot.settings.channels.some(old => old.id === c.id))).map(c => c.id));
+    setDraft(saved); setDirty(false);
     setEstimate(null); setMatchingResult(null); await refresh(); notify("设置已保存，画风归类和后续提取均使用最新匹配规则。");
   }
   async function toggleSetting(key: "autoImport" | "autoResume", value: boolean) {
@@ -123,13 +138,17 @@ export default function StyleExtractionTool({ active, settingsRequest = 0 }: { a
   const channelsPicker = <div className="llm-channel-picks">{enabled.map(c => <label key={c.id}><Checkbox checked={channels.includes(c.id)} disabled={busy} onCheckedChange={value => setChannels(current => value ? [...current, c.id] : current.filter(id => id !== c.id))} />{c.name}<small>{c.model} · {c.concurrency} 并发</small></label>)}</div>;
 
   return <ToolPage><div className="llm-tabs" role="tablist" aria-label="LLM 工作台">
-    <Button role="tab" aria-selected={tab === "tasks"} onClick={() => setTab("tasks")}>提取任务</Button>
-    <Button role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}><Settings2 size={15} />渠道设置{dirty ? " · 未保存" : ""}</Button>
-    <Button role="tab" aria-selected={tab === "exchange"} onClick={() => setTab("exchange")}>JSON 导入 / 导出</Button>
-    <Button role="tab" aria-selected={tab === "matching"} onClick={() => setTab("matching")}>复用白名单{dirty ? " · 未保存" : ""}</Button>
+    {settings ? <>
+      <Button role="tab" aria-selected={tab === "settings"} onClick={() => setTab("settings")}><Settings2 size={15} />渠道设置{dirty ? " · 未保存" : ""}</Button>
+      <Button role="tab" aria-selected={tab === "matching"} onClick={() => setTab("matching")}>复用白名单{dirty ? " · 未保存" : ""}</Button>
+    </> : <>
+      <Button role="tab" aria-selected={tab === "tasks"} onClick={() => setTab("tasks")}>提取任务</Button>
+      <Button role="tab" aria-selected={tab === "exchange"} onClick={() => setTab("exchange")}>JSON 导入 / 导出</Button>
+      <Button variant="ghost" onClick={openSettings}><Settings2 size={15} />AI 与模型设置</Button>
+    </>}
   </div>
     <ToolError error={error ?? selectionError} />
-    {snapshot && <ToolCard><div className="llm-preferences"><label><Checkbox checked={snapshot.settings.autoImport} disabled={busy} onCheckedChange={value => void perform(() => toggleSetting("autoImport", value === true))} /><span><strong>自动提取新导入的图片</strong></span></label><label><Checkbox checked={snapshot.settings.autoResume} disabled={busy} onCheckedChange={value => void perform(() => toggleSetting("autoResume", value === true))} /><span><strong>打开资料库时继续未完成的任务</strong><small>手动暂停的除外</small></span></label></div></ToolCard>}
+    {settings && snapshot && <ToolCard><div className="llm-preferences"><label><Checkbox checked={snapshot.settings.autoImport} disabled={busy} onCheckedChange={value => void perform(() => toggleSetting("autoImport", value === true))} /><span><strong>自动提取新导入的图片</strong></span></label><label><Checkbox checked={snapshot.settings.autoResume} disabled={busy} onCheckedChange={value => void perform(() => toggleSetting("autoResume", value === true))} /><span><strong>打开资料库时继续未完成的任务</strong><small>手动暂停的除外</small></span></label></div></ToolCard>}
     {!snapshot && !error && <ToolCard><p>正在读取 LLM 工作台…</p></ToolCard>}
     {tab === "settings" && draft && <ToolCard><div className="rt-row"><div><h3>模型渠道</h3><p>设置和 Key 随资料库一起保存、复制。</p></div><Button onClick={() => { const id = crypto.randomUUID(); setDraft({ ...draft, channels: [...draft.channels, { id, name: `渠道 ${draft.channels.length + 1}`, baseUrl: "", model: "", concurrency: 1, enabled: true, hasKey: false }] }); setChannelId(id); setModels([]); setDirty(true); }} disabled={busy}><Plus size={15} />新增渠道</Button></div>
       <div className="llm-channel-editor"><div className="llm-channel-list">{draft.channels.map(c => <button key={c.id} type="button" className={channelId === c.id ? "is-active" : ""} onClick={() => { setChannelId(c.id); setModels([]); }}><strong>{c.name || "未命名渠道"}</strong><small>{c.enabled ? "已启用" : "已停用"} · {c.model || "尚未填写模型"}</small></button>)}</div>
@@ -137,7 +156,7 @@ export default function StyleExtractionTool({ active, settingsRequest = 0 }: { a
       <div className="rt-fields llm-settings-fields"><label><span>每次调用条数</span><input className="r-input" type="number" min={1} max={100} value={draft.batchSize} onChange={e => { setDraft({ ...draft, batchSize: Number(e.target.value) }); setDirty(true); }} /></label><label><span>推理等级</span><Select label="推理等级" value={draft.reasoning} onChange={reasoning => { setDraft({ ...draft, reasoning }); setDirty(true); }} options={[["low", "低"], ["medium", "中"], ["high", "高"]]} /></label></div><p>地址、模型和并发从下次请求生效；条数和推理等级从新任务生效。</p><Button variant="primary" disabled={busy || !dirty} onClick={() => void perform(saveSettings)}>保存设置</Button>
     </ToolCard>}
     {tab === "tasks" && snapshot && <><ToolCard><h3>新建提取任务</h3><div className="rt-fields"><label>处理范围<Select label="处理范围" value={scope} onChange={value => { setScope(value); setEstimate(null); }} options={[["all", "全部资料库"], ["selected", `主窗口选中图片（${selection?.count ?? 0} 张）`], ["filtered", "主窗口当前筛选结果"]]} /></label><label><Checkbox checked={include} onCheckedChange={value => { setInclude(value === true); setEstimate(null); }} />强制重新提取</label><label><Checkbox checked={allMatching} onCheckedChange={value => { setAllMatching(value === true); setEstimate(null); }} />同时更新全库匹配正文的图片</label></div>
-      <h4>参与渠道</h4>{enabled.length ? channelsPicker : <p>还没有启用的渠道。<Button variant="ghost" onClick={() => setTab("settings")}>前往渠道设置</Button></p>}
+      <h4>参与渠道</h4>{enabled.length ? channelsPicker : <p>还没有启用的渠道。<Button variant="ghost" onClick={openSettings}>前往渠道设置</Button></p>}
       {estimate && <ToolMetrics items={[[estimate.rows, "范围内图片"], [estimate.skipped, "已处理或空正文"], [estimate.uniquePrompts, "去重后正文"], [estimate.affectedRows, "预计更新图片"], [estimate.reusablePrompts, "可直接复用"], [estimate.waitingPrompts, "等待已有任务"], [estimate.requestPrompts, "仍需提取正文"]]} />}
       <div className="rt-actions"><Button disabled={busy || (scope === "selected" && !selection?.count)} onClick={() => void perform(async () => setEstimate(await estimateLlm(snapshot.libraryId, target(), include, allMatching)))}>统计待处理内容</Button><Button variant="primary" disabled={busy || (scope === "selected" && !selection?.count)} onClick={() => void perform(create)}><Play size={14} />开始后台处理</Button></div>{include ? <p className="llm-warning">将重新调用模型，同一正文只提取一次。</p> : <p>忽略白名单标签后，相同正文复用历史结果，换模型也会复用。</p>}<p>处理期间改过正文或画师串的图片会跳过。</p></ToolCard>
       <ToolCard><h3>任务记录</h3>{!snapshot.jobs.length ? <p>暂无任务</p> : <><div className="llm-job-list">{snapshot.jobs.map(job => <button type="button" key={job.id} className={job.id === jobId ? "is-active" : ""} onClick={() => setJobId(job.id)}><span><strong>{states[job.state] ?? job.state}</strong><small>{new Date(job.createdAt).toLocaleString()}</small></span><span>{job.done} / {job.total}<small>{job.failed ? `${job.failed} 条失败` : `${job.applied} 张已应用`}</small></span></button>)}</div>

@@ -50,7 +50,7 @@ export function ArtistHighlightEvents() {
       if (next.snapshot?.dataDirectory !== previous.snapshot?.dataDirectory) invalidateArtistHighlights();
     })];
     const windowType = new URLSearchParams(location.search).get("window") ?? "main";
-    const windowEvent = windowType === "toolbox" ? "main://library-changed" : windowType === "compare" ? "main://library-reset" : "toolbox://app-state-changed";
+    const windowEvent = windowType === "toolbox" || windowType === "settings" ? "main://library-changed" : windowType === "compare" ? "main://library-reset" : "toolbox://app-state-changed";
     for (const event of ["artist-matching://changed", windowEvent]) {
       void listen(event, invalidateArtistHighlights).then(stop => {
         if (disposed) stop(); else cleanups.push(stop);

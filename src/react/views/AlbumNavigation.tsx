@@ -1,11 +1,11 @@
 import { forwardRef, type ComponentProps, type ReactNode } from "react";
-import { Layers, FileText, Folders, FolderInput, Images, Share, Wrench } from "lucide-react";
+import { Layers, FileText, Folders, FolderInput, Images, Settings, Share, Wrench } from "lucide-react";
 import { useWorkspace } from "../state/workspace";
 import { useLibrary } from "../state/library";
 import { useTasks } from "../state/tasks";
 import { useSelection } from "../state/selection";
 import { buildExportItems, exportScopeLabel } from "../state/export-actions";
-import { chooseImageArchive, chooseImageFolder, updateAutoArtistPrefixOnImport } from "../state/import-actions";
+import { chooseImageArchive, chooseImageFolder } from "../state/import-actions";
 import { openToolboxWindow } from "../../lib/windows/toolbox";
 import { notify } from "../state/notices";
 import { errorText } from "../../lib/utils/format";
@@ -18,11 +18,10 @@ const RailButton = forwardRef<HTMLButtonElement, ComponentProps<"button"> & { ic
   return <button ref={ref} type="button" className={`r-rail-item${className ? ` ${className}` : ""}`} {...props}>{icon}{label}</button>;
 });
 
-/** Views on top; library-wide actions (import, export, toolbox) stay fixed at the bottom. */
+/** Workspace views on top, file and application actions at the bottom. */
 export function AlbumNavigation({ onUpdateImport }: { onUpdateImport: () => void }) {
   const view = useWorkspace(state => state.viewMode), setView = useWorkspace(state => state.setView);
   const total = useLibrary(state => state.snapshot?.library?.rowCount ?? 0);
-  const autoArtistPrefix = useLibrary(state => state.snapshot?.autoArtistPrefixOnImport ?? false);
   const busy = useTasks(state => state.busy);
   useSelection();
   return <nav className="r-album-rail" aria-label="视图切换">
@@ -31,11 +30,12 @@ export function AlbumNavigation({ onUpdateImport }: { onUpdateImport: () => void
       <Menu direction="right" disabled={busy} heading="导入图片到图库" trigger={<RailButton disabled={busy} icon={<FolderInput size={20} />} label="导入" />} items={[
         { label: "导入文件夹", action: () => void chooseImageFolder() },
         { label: "导入压缩包", hint: "zip / 7z / rar", action: () => void chooseImageArchive() },
-        { label: "导入时自动补全画师前缀", hint: "仅使用库内明确 artist: 证据", checked: autoArtistPrefix, action: () => void updateAutoArtistPrefixOnImport(!autoArtistPrefix) },
         { label: "更新现有图片", hint: "只更新，不新增；保留 Tag / 分组", separator: true, action: onUpdateImport },
       ]} />
       <Menu direction="right" disabled={!total || busy} heading={`图片导出 · ${exportScopeLabel()}`} trigger={<RailButton disabled={!total || busy} icon={<Share size={20} />} label="导出" />} items={buildExportItems()} />
+      <div className="r-rail-divider" />
       <RailButton icon={<Wrench size={20} />} label="工具箱" onClick={() => void openToolboxWindow().catch(error => notify(`无法打开工具箱：${errorText(error)}`, "error"))} />
+      <RailButton icon={<Settings size={20} />} label="设置" onClick={() => void openToolboxWindow("settings").catch(error => notify(`无法打开设置：${errorText(error)}`, "error"))} />
     </div>
   </nav>;
 }

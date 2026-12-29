@@ -23,7 +23,7 @@ pub(crate) fn build_hidden_until_ready(builder: WebviewWindowBuilder<'_, tauri::
     Ok(())
 }
 
-/// 打开应用内部的单实例工具箱窗口。
+/// 工具箱和设置各自只打开一个窗口。
 ///
 /// 使用 `WebviewUrl::App` 明确加载内置前端资源，避免动态 URL 被系统浏览器接管。
 #[tauri::command]
@@ -33,18 +33,23 @@ pub(crate) async fn open_toolbox_window(
 ) -> Result<(), String> {
     let (target, event) = match target.as_deref() {
         None => (None, None),
+        Some("settings") => (Some("settings"), None),
         Some("llmSettings") => (Some("llmSettings"), Some("toolbox://open-llm-settings")),
         Some("update") => (Some("update"), Some("toolbox://open-update")),
         Some("comboExport") => (Some("comboExport"), Some("toolbox://open-combo-export")),
         Some("imageExport") => (Some("imageExport"), Some("toolbox://open-image-export")),
         Some(other) => return Err(format!("未知的工具箱页面：{other}")),
     };
-    if let Some(toolbox) = app.get_webview_window("toolbox") {
+    let (label, title) = match target {
+        Some("settings" | "llmSettings" | "update") => ("settings", "设置"),
+        _ => ("toolbox", "工具箱"),
+    };
+    if let Some(toolbox) = app.get_webview_window(label) {
         toolbox.show().map_err(error_text)?;
         toolbox.unminimize().map_err(error_text)?;
         toolbox.set_focus().map_err(error_text)?;
         if let Some(event) = event {
-            toolbox.emit_to("toolbox", event, ()).map_err(error_text)?;
+            toolbox.emit_to(label, event, ()).map_err(error_text)?;
         }
         return Ok(());
     }
@@ -52,13 +57,13 @@ pub(crate) async fn open_toolbox_window(
     build_hidden_until_ready(
         WebviewWindowBuilder::new(
             &app,
-            "toolbox",
+            label,
             WebviewUrl::App(match target {
-                Some(target) => format!("index.html?window=toolbox&target={target}").into(),
+                Some(target) => format!("index.html?window={label}&target={target}").into(),
                 None => "index.html?window=toolbox".into(),
             }),
         )
-        .title("工具箱")
+        .title(title)
         .inner_size(960.0, 680.0)
         .min_inner_size(760.0, 520.0)
         .center()

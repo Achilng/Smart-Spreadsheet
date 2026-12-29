@@ -107,7 +107,7 @@ function PreferencesForm({ state, catalogs, loadModels, onClose, onSaved }: {
       <Button onClick={onClose} disabled={saving}>取消</Button>
       <Button variant="primary" onClick={() => void save()} disabled={saving || !(model || channel?.model.trim())}>{saving ? "正在保存…" : "保存"}</Button>
     </>}>
-    {!channel ? <p className="ag-hint">还没有模型渠道，请先到工具箱的「模型设置」里添加。</p> : <div className="ag-form">
+    {!channel ? <p className="ag-hint">还没有模型渠道，请先到「设置 → AI 与模型」里添加。</p> : <div className="ag-form">
       <div className="ag-model-settings">
         <div className="field"><span className="field-label">渠道</span>
           <Select label="渠道" value={channel.id} onChange={changeChannel} disabled={saving}
@@ -129,7 +129,7 @@ function PreferencesForm({ state, catalogs, loadModels, onClose, onSaved }: {
           <span>{model || (channel.model ? `跟随渠道默认 · ${channel.model}` : "选择或输入模型")}</span><ChevronDown size={14} aria-hidden="true" />
         </button>
         <div className="ag-hint ag-model-status" role="status">
-          {!channel.hasKey ? "请在工具箱为此渠道填写 Key。也可以先手动填写模型名称。"
+          {!channel.hasKey ? "请在「设置 → AI 与模型」为此渠道填写 Key。也可以先手动填写模型名称。"
             : catalog?.error ? `${catalog.error}${catalog.models?.length ? " 仍可使用上次获取的列表。" : " 也可以手动填写模型名称。"}`
             : catalog?.models?.length ? `渠道返回 ${catalog.models.length} 个模型`
             : catalog?.loading ? "正在读取渠道的模型列表…"

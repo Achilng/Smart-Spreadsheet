@@ -5,7 +5,7 @@ import { notify } from "./notices";
 const setNotice = ({ text, tone }: { text: string; tone: "success" | "error" }) => notify(text, tone);
 import { reloadRows, useLibrary } from "./library";
 import { useTasks } from "./tasks";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import {
@@ -24,7 +24,9 @@ export async function updateAutoArtistPrefixOnImport(enabled: boolean): Promise<
   if (useTasks.getState().busy || !useLibrary.getState().snapshot?.dataDirectory) return;
   useTasks.setState({ busy: true, label: "保存导入设置" });
   try {
-    useLibrary.setState({ snapshot: await setAutoArtistPrefixOnImport(enabled) });
+    const snapshot = await setAutoArtistPrefixOnImport(enabled);
+    useLibrary.setState({ snapshot });
+    void emitTo("main", "settings://import-prefix", { directory: snapshot.dataDirectory, enabled }).catch(() => {});
     setNotice({
       tone: "success",
       text: enabled

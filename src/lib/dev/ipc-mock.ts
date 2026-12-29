@@ -904,6 +904,7 @@ export function installIpcMock(): void {
         case "verify_original_files": return { total: 0, processed: 0, relinked: 0, recovered: 0, newlyMissing: 0, missing: 0 };
         case "backfill_vibe_statuses":
         case "backfill_style_signatures": return { total: 0, processed: 0, updated: 0, unreadable: 0 };
+        case "plugin:window|get_all_windows": return ["main"];
         case "plugin:window|is_maximized": return false;
         case "plugin:window|is_focused": return true;
         case "plugin:event|listen": {
@@ -1049,7 +1050,12 @@ export function installIpcMock(): void {
             requestId: payload.payload, selected: false, selection: { kind: "explicit", rowIds: [] },
           });
           return null;
-        case "open_toolbox_window":
+        case "open_toolbox_window": {
+          const target = String(payload.target ?? "");
+          const type = ["settings", "llmSettings", "update"].includes(target) ? "settings" : "toolbox";
+          window.open(`?mock=1&window=${type}&target=${encodeURIComponent(target)}`, type);
+          return null;
+        }
         case "plugin:resources|close":
         case "plugin:window|minimize":
         case "plugin:window|maximize":

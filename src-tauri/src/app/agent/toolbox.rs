@@ -178,7 +178,7 @@ fn extraction(app: &AppHandle, runtime: &AppRuntime, start: bool, arguments: &Va
         }));
     }
     if estimate.request_prompts > 0 && channels.is_empty() {
-        return Err("还没有启用并填好 Key 的 LLM 提取渠道。请让用户到 工具箱 →「LLM提取」→「渠道设置」里配置。".into());
+        return Err("还没有启用并填好 Key 的 LLM 提取渠道。请让用户到 设置 →「AI 与模型」→「渠道设置」里配置。".into());
     }
     let job = runtime.llm_db(&library, |db| db.llm_create(Some(&selection), args.include_processed, args.all_matching, channels, false))?;
     let Some(job) = job else {

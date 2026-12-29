@@ -73,6 +73,7 @@
 .r-window-controls button.close:hover { background: #e81123; color: #fff; }
 
 /* ---- Navigation rail ---- */
+.r-rail-divider { height: 1px; margin: 4px 10px; background: var(--border); }
 .r-album-rail {
   display: flex;
   flex-direction: column;
@@ -80,7 +81,8 @@
   gap: 4px;
   width: var(--rail-width);
   padding: 14px 8px;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .r-rail-item {
   display: flex;
@@ -230,7 +232,7 @@
 .r-list-note { padding: 8px; color: var(--text-3); font-size: var(--font-sm); overflow-wrap: anywhere; }
 
 /* ---- Main canvas ---- */
-.r-main-area { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.r-main-area { container: image-area / inline-size; position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .r-refresh-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 5; height: 2px; overflow: hidden; pointer-events: none; animation: r-fade-in 100ms linear 200ms backwards; }
 .r-refresh-bar::after { content: ""; position: absolute; width: 40%; height: 100%; border-radius: 2px; background: var(--accent); animation: r-progress 1s var(--ease-out) infinite; }
 
@@ -350,6 +352,11 @@
 
 }
 .r-selection-bar > div { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+@container image-area (max-width: 540px) {
+  .r-selection-bar { padding: 6px 8px; gap: 4px 8px; }
+  .r-selection-bar > div { gap: 3px; }
+  .r-selection-bar .btn:not(.btn-icon) { padding-inline: 6px; gap: 3px; }
+}
 .r-selection-bar > * { animation: r-content-in var(--dur-base) var(--ease-out) backwards; }
 .r-selection-bar > div { animation-delay: var(--stagger-step); }
 .r-selection-bar strong { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -539,6 +546,6 @@
   .r-brand { display: none; }
   .r-topbar { padding-left: calc(var(--rail-width) + 8px); }
 }
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-height: 660px) {
   .r-rail-item { min-height: 52px; }
 }

@@ -6,7 +6,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { Download, RefreshCw } from "lucide-react";
 import { errorText } from "../../../lib/utils/format";
 import { useTasks, runTask } from "../../state/tasks";
-import { useHistory } from "../../state/history";
+import { ensureToolboxIdle } from "../../state/tools/toolbox-status";
 import { notify } from "../../state/notices";
 import { Button } from "../../ui/controls";
 import { ToolCard, ToolError, ToolPage, ToolProgress } from "./shared";
@@ -45,8 +45,8 @@ export default function AppUpdateTool({ updateRequest = 0 }: { updateRequest?: n
   const [checked, setChecked] = useState<Date | null>(null), [error, setError] = useState(""), [downloaded, setDownloaded] = useState(0), [total, setTotal] = useState<number | null>(null);
   const [notes, setNotes] = useState<ReleaseNote[]>([]), [notesState, setNotesState] = useState<NotesState>("idle");
   const resource = useRef<Update | null>(null), mounted = useRef(false), operation = useRef(false), notesRequest = useRef<AbortController | null>(null);
-  const tasks = useTasks(), history = useHistory(), working = ["checking", "downloading", "installing"].includes(status);
-  const blocked = tasks.busy || history.busy ? "还有任务正在进行，请等待任务结束后再更新。" : history.undoCount + history.redoCount > 0 ? "工具箱仍有可撤回或重做的修改。请关闭并重新打开工具箱，确认放弃这些记录后再更新。" : null;
+  const tasks = useTasks(), working = ["checking", "downloading", "installing"].includes(status);
+  const blocked = tasks.busy ? "还有任务正在进行，请等待任务结束后再更新。" : null;
   useEffect(() => {
     mounted.current = true; let disposed = false;
     void getVersion().then(value => { if (!disposed) setVersion(value); }).catch(error => { if (!disposed) { setVersion("未知"); notify(`无法读取当前版本：${errorText(error)}`, "error"); } });
@@ -80,11 +80,12 @@ export default function AppUpdateTool({ updateRequest = 0 }: { updateRequest?: n
   async function install() {
     if (!update || operation.current || blocked) return; operation.current = true;
     try {
-      if (!await confirm(`将下载并安装智能表格 ${update.version}。安装时主窗口和工具箱会关闭，完成后自动重新打开。是否继续？`, { title: "安装应用更新", kind: "warning", okLabel: "下载并安装", cancelLabel: "取消" })) return;
-      if (useHistory.getState().undoCount + useHistory.getState().redoCount > 0) throw new Error("仍有可撤回或重做的修改，请先处理这些记录。");
+      await ensureToolboxIdle("update");
+      if (!await confirm(`将下载并安装智能表格 ${update.version}。安装时将关闭所有窗口，完成后自动重新打开。是否继续？`, { title: "安装应用更新", kind: "warning", okLabel: "下载并安装", cancelLabel: "取消" })) return;
       await runTask("安装应用更新", async () => {
         setStatus("downloading"); setDownloaded(0); setTotal(null);
         await update.download(event => { if (event.event === "Started") setTotal(event.data.contentLength ?? null); else if (event.event === "Progress") setDownloaded(value => value + event.data.chunkLength); }, { timeout: 120_000 });
+        await ensureToolboxIdle("update");
         setStatus("installing"); await update.install(); await relaunch();
       });
     } catch (cause) { setError(errorText(cause)); setStatus("error"); notify(`更新安装失败：${errorText(cause)}`, "error"); }

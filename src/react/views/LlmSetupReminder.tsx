@@ -37,7 +37,7 @@ export function LlmSetupReminder() {
       } catch (error) {
         if (!cancelled) {
           checked.current = true;
-          notify(`无法检查 LLM Key 设置，可稍后在工具箱查看：${errorText(error)}`, "error");
+          notify(`无法检查 LLM Key 设置，可稍后在「设置 → AI 与模型」查看：${errorText(error)}`, "error");
         }
       }
     }

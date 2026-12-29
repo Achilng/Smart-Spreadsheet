@@ -21,5 +21,6 @@ export async function notifyMainStateChanged(kind: MainStateChange): Promise<voi
 }
 
 export function notifyToolboxLibraryChanged(origin: "main" | "toolbox"): void {
+  void emitTo("settings", "main://library-changed", origin).catch(() => {});
   void emitTo("toolbox", "main://library-changed", origin).catch(() => {});
 }

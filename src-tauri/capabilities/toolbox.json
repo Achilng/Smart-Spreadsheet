@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "toolbox",
-  "description": "Toolbox window permissions",
-  "windows": ["toolbox"],
+  "description": "Toolbox and settings window permissions",
+  "windows": ["toolbox", "settings"],
   "permissions": [
     "core:default",
     "dialog:default",
