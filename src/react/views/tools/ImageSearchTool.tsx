@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ImageUp } from "lucide-react";
 import { getRowsByIds, searchSimilarImages, type SimilarImageMatch } from "../../../lib/api";
 import { errorText, formatCount } from "../../../lib/utils/format";
 import { trimPageCache } from "../../../lib/utils/page-cache";
-import { createRequestQueue } from "../../../lib/utils/request-queue";
 import { openRowInMainWindow } from "../../../lib/windows/toolbox";
 import { useNativeDrop } from "../../state/tools/use-native-drop";
 import { dismissNotice, notify, useNotices } from "../../state/notices";
@@ -25,23 +25,25 @@ async function readNames(matches: SimilarImageMatch[], page: number): Promise<Na
 }
 
 function useNames({ matches, initial }: Results, active: boolean, first: number, end: number) {
-  const [enqueue] = useState(createRequestQueue);
+  const pending = useRef(false);
   const [pages, setPages] = useState(() => new Map<number, Names | string>([[0, initial]]));
   const startPage = Math.floor(first / PAGE_SIZE), endPage = Math.ceil(end / PAGE_SIZE);
   const needed = useMemo(() => Array.from({ length: endPage - startPage }, (_, i) => startPage + i), [startPage, endPage]);
-  const missing = needed.find(page => !pages.has(page));
   const failed = needed.find(page => typeof pages.get(page) === "string");
   const error = failed !== undefined ? pages.get(failed) : undefined;
 
+  // Finish one page before choosing the next from the latest viewport. Overlapping ranges share the request.
+  const receive = useEffectEvent((page: number, names: Names | string) => {
+    pending.current = false;
+    setPages(previous => trimPageCache(new Map(previous).set(page, names), new Set([0, ...needed]), 4));
+  });
   useEffect(() => {
-    if (!active || missing === undefined) return;
-    let current = true;
-    void enqueue(() => current, () => readNames(matches, missing)).catch(errorText).then(names => {
-      if (!current || names === undefined) return;
-      setPages(previous => trimPageCache(new Map(previous).set(missing, names), new Set([0, ...needed]), 4));
-    });
-    return () => { current = false; };
-  }, [active, enqueue, matches, missing, needed]);
+    if (!active || pending.current) return;
+    const missing = needed.find(page => !pages.has(page));
+    if (missing === undefined) return;
+    pending.current = true;
+    void readNames(matches, missing).catch(errorText).then(names => receive(missing, names));
+  }, [active, matches, needed, pages]);
 
   useEffect(() => {
     if (!active || failed === undefined || typeof error !== "string") return;
@@ -68,7 +70,8 @@ function useGrid(count: number, active: boolean) {
     const card = node?.firstElementChild;
     if (!active || count <= PAGE_SIZE || !panel || !node || !card) return;
     let columns: number, stride = 0, gap: number, excess: number;
-    const scroll = () => {
+    let previous: typeof range | undefined;
+    const scroll = (event?: Event) => {
       if (!stride) return;
       const top = panel.scrollTop - node.offsetTop;
       const total = Math.ceil(count / columns);
@@ -76,9 +79,15 @@ function useGrid(count: number, active: boolean) {
       const shift = excess ? Math.round(excess * Math.max(0, Math.min(1, top / travel))) : 0;
       const first = Math.min(total - 1, Math.max(0, Math.floor((top + shift) / stride) - 1));
       const end = Math.max(first + 1, Math.min(total, Math.ceil((top + shift + panel.clientHeight) / stride) + 1));
-      setRange(previous => previous.columns === columns && previous.stride === stride && previous.gap === gap
+      if (previous && previous.columns === columns && previous.stride === stride && previous.gap === gap
         && previous.first === first && previous.end === end && previous.shift === shift && previous.excess === excess
-        ? previous : { columns, stride, gap, first, end, shift, excess });
+      ) return;
+      const jump = event && previous && (first >= previous.end || end <= previous.first);
+      const next = { columns, stride, gap, first, end, shift, excess };
+      previous = next;
+      // A distant jump has no overlapping cards to display until the new window mounts.
+      if (jump) flushSync(() => setRange(next));
+      else setRange(next);
     };
     const observer = new ResizeObserver(() => {
       if (!node.clientWidth) return;
