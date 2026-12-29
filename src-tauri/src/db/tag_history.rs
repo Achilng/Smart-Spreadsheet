@@ -76,10 +76,10 @@ impl Database {
                         .query_map([tag], |row| row.get(0))?
                         .collect::<Result<Vec<i64>, _>>()?
                 };
-                #[cfg(windows)]
-                prepare_write(row_ids.len());
-                add_tags(&transaction, std::slice::from_ref(tag))?;
                 if !row_ids.is_empty() {
+                    #[cfg(windows)]
+                    prepare_write(row_ids.len());
+                    add_tags(&transaction, std::slice::from_ref(tag))?;
                     changes.added.push(TagAssociationChange {
                         tag: tag.clone(),
                         row_ids,
@@ -98,10 +98,10 @@ impl Database {
                         .query_map([tag], |row| row.get(0))?
                         .collect::<Result<Vec<i64>, _>>()?
                 };
-                #[cfg(windows)]
-                prepare_write(row_ids.len());
-                remove_tags(&transaction, std::slice::from_ref(tag))?;
                 if !row_ids.is_empty() {
+                    #[cfg(windows)]
+                    prepare_write(row_ids.len());
+                    remove_tags(&transaction, std::slice::from_ref(tag))?;
                     changes.removed.push(TagAssociationChange {
                         tag: tag.clone(),
                         row_ids,
