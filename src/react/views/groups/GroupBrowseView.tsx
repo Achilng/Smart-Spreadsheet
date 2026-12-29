@@ -74,7 +74,7 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
       onVisiblePages={pages => showGroupPages(opened, pages)} /> :
     <SectionList key={`${directory}:${positionKey}`} positionKey={positionKey} loading={groups.loading || groups.expanded.some(key => !groups.members[key] || groups.members[key].loading)} version={groups.version}>
       {!albumOpen && !sorted.length && !showUngrouped && !groups.loading && !groups.error && <p className="r-group-status">{hasActiveFilters(query) || search.trim() ? "没有符合筛选条件的分组。" : "暂无图片分组。"}</p>}
-      {shelf ? <GroupAlbumShelf groups={sorted} ungroupedCount={showUngrouped ? groups.ungroupedCount : 0} version={groups.version} onOpen={openAlbum} menuFor={albumActions} /> : <SectionBrowseList sections={sections} scope="groups" />}
+      {shelf ? <GroupAlbumShelf groups={sorted} ungroupedCount={showUngrouped ? groups.ungroupedCount : 0} version={groups.version} onOpen={openAlbum} menuFor={albumActions} /> : <SectionBrowseList sections={sections} scope="groups" showPages={showGroupPages} />}
     </SectionList>}
     </FilterLayout>
     <GroupManageDialog open={managing} onOpenChange={setManaging} /><DeleteGroupDialog group={deleting} onClose={() => setDeleting(null)} /><MergeGroupDialog group={merging} onClose={() => setMerging(null)} />
