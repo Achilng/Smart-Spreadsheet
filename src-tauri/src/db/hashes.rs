@@ -74,7 +74,9 @@ impl Database {
             "SELECT id, image_path, stored_image_path
              FROM rows
              WHERE perceptual_hash IS NULL
-             ORDER BY id",
+             ORDER BY id
+             LIMIT (SELECT COUNT(*) FROM rows)
+                 - (SELECT COUNT(*) FROM rows WHERE perceptual_hash IS NOT NULL)",
         )?;
         let candidates = statement
             .query_map([], |row| {
@@ -120,7 +122,8 @@ impl Database {
 
     pub fn missing_perceptual_hash_count(&self) -> Result<usize, DatabaseError> {
         let count: i64 = self.connection.query_row(
-            "SELECT COUNT(*) FROM rows WHERE perceptual_hash IS NULL",
+            "SELECT (SELECT COUNT(*) FROM rows)
+                  - (SELECT COUNT(*) FROM rows WHERE perceptual_hash IS NOT NULL)",
             [],
             |row| row.get(0),
         )?;
