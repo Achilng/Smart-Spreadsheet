@@ -131,13 +131,28 @@ impl Database {
     }
 
     pub fn all_perceptual_hashes(&self) -> Result<Vec<(i64, String)>, DatabaseError> {
+        let mut hashes = Vec::new();
+        self.visit_perceptual_hashes(|id, hash| hashes.push((id, hash.to_owned())))?;
+        Ok(hashes)
+    }
+
+    pub(crate) fn visit_perceptual_hashes(
+        &self,
+        mut visit: impl FnMut(i64, &str),
+    ) -> Result<(), DatabaseError> {
         let mut statement = self.connection.prepare(
             "SELECT id, perceptual_hash FROM rows WHERE perceptual_hash IS NOT NULL",
         )?;
-        let results = statement
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(results)
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get(0)?;
+            match row.get_ref(1)?.as_str() {
+                Ok(hash) => visit(id, hash),
+                // Keep rusqlite's original column and UTF-8 errors for malformed rows.
+                Err(_) => visit(id, &row.get::<_, String>(1)?),
+            }
+        }
+        Ok(())
     }
 }
 
