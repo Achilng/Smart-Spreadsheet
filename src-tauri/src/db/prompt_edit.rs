@@ -1,3 +1,8 @@
+use std::borrow::Cow;
+use std::io::Write;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +32,7 @@ pub struct SinglePromptEditResult {
 #[derive(Serialize, Deserialize)]
 #[serde(
     tag = "kind",
+    deny_unknown_fields,
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
@@ -51,27 +57,147 @@ impl PromptEdit {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PromptRowChange {
     row_id: i64,
     positive_prompt: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "Option::<OriginalArtists>::deserialize")]
     original_artists: Option<OriginalArtists>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OriginalArtists {
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
     artists: Option<String>,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
     artist_llm: Option<String>,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
     character_hash: Option<String>,
 }
 
+const BLOCK_ROWS: usize = 256;
+const MIN_BLOCK_BYTES: usize = 64 * 1024;
+const MAX_BLOCK_BYTES: usize = 1024 * 1024;
+
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum PromptBlock {
+    Raw(Vec<PromptRowChange>),
+    Zlib {
+        count: usize,
+        bytes: usize,
+        data: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PromptChanges {
     edit: PromptEdit,
-    rows: Vec<PromptRowChange>,
+    row_ids: Vec<i64>,
+    blocks: Vec<PromptBlock>,
+}
+
+fn invalid_history() -> DatabaseError {
+    DatabaseError::IntegrityCheckFailed("提示词编辑记录无效".into())
+}
+
+impl PromptBlock {
+    fn compress(rows: &[PromptRowChange]) -> Option<Self> {
+        let raw = serde_json::to_vec(rows).ok()?;
+        if raw.len() > MAX_BLOCK_BYTES {
+            return None;
+        }
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        let (sample, rest) = raw.split_at(raw.len().min(16 * 1024));
+        encoder.write_all(sample).ok()?;
+        encoder.flush().ok()?;
+        if encoder.get_ref().len() * 4 >= sample.len() * 3 {
+            return None;
+        }
+        encoder.write_all(rest).ok()?;
+        let packed = encoder.finish().ok()?;
+        if packed.len().div_ceil(3) * 4 >= raw.len() {
+            return None;
+        }
+        Some(Self::Zlib {
+            count: rows.len(),
+            bytes: raw.len(),
+            data: STANDARD.encode(packed),
+        })
+    }
+
+    fn decode(&self) -> Result<Cow<'_, [PromptRowChange]>, DatabaseError> {
+        match self {
+            Self::Raw(rows) if (1..=BLOCK_ROWS).contains(&rows.len()) => Ok(Cow::Borrowed(rows)),
+            Self::Zlib { count, bytes, data }
+                if (2..=BLOCK_ROWS).contains(count)
+                    && *bytes <= MAX_BLOCK_BYTES
+                    && data.len() < *bytes =>
+            {
+                let packed = STANDARD.decode(data).map_err(|_| invalid_history())?;
+                let mut raw = vec![0; bytes + 1];
+                let mut decoder = Decompress::new(true);
+                let status = decoder
+                    .decompress(&packed, &mut raw, FlushDecompress::Finish)
+                    .map_err(|_| invalid_history())?;
+                if status != Status::StreamEnd
+                    || decoder.total_in() != packed.len() as u64
+                    || decoder.total_out() != *bytes as u64
+                {
+                    return Err(invalid_history());
+                }
+                let rows: Vec<PromptRowChange> =
+                    serde_json::from_slice(&raw[..*bytes]).map_err(|_| invalid_history())?;
+                if rows.len() != *count {
+                    return Err(invalid_history());
+                }
+                Ok(Cow::Owned(rows))
+            }
+            _ => Err(invalid_history()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct PromptHistory {
+    row_ids: Vec<i64>,
+    blocks: Vec<PromptBlock>,
+    pending: Vec<PromptRowChange>,
+    text_bytes: usize,
+}
+
+impl PromptHistory {
+    fn push(&mut self, row: PromptRowChange) {
+        let mut bytes = row.positive_prompt.len();
+        if let Some(prior) = &row.original_artists {
+            bytes += prior.artists.as_ref().map_or(0, String::len)
+                + prior.artist_llm.as_ref().map_or(0, String::len);
+        }
+        if self.pending.len() == BLOCK_ROWS || self.text_bytes + bytes > MAX_BLOCK_BYTES / 2 {
+            self.flush();
+        }
+        self.row_ids.push(row.row_id);
+        self.pending.push(row);
+        self.text_bytes += bytes;
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let rows = std::mem::take(&mut self.pending);
+        let packed =
+            if rows.len() == BLOCK_ROWS || (self.text_bytes >= MIN_BLOCK_BYTES && rows.len() > 1) {
+                PromptBlock::compress(&rows)
+            } else {
+                None
+            };
+        self.blocks.push(packed.unwrap_or(PromptBlock::Raw(rows)));
+        self.text_bytes = 0;
+    }
 }
 
 #[derive(Serialize)]
@@ -195,11 +321,15 @@ impl Database {
         selection: &RowSelection,
         edit: PromptEdit,
     ) -> Result<PromptEditWithHistory, TagMutationError> {
-        let mut rows = Vec::new();
-        let result = self.edit_selected_prompts(selection, &edit, Some(&mut rows))?;
+        let mut history = PromptHistory::default();
+        let result = self.edit_selected_prompts(selection, &edit, Some(&mut history))?;
         Ok(PromptEditWithHistory {
             affected_rows: result.affected_rows,
-            changes: PromptChanges { edit, rows },
+            changes: PromptChanges {
+                edit,
+                row_ids: history.row_ids,
+                blocks: history.blocks,
+            },
         })
     }
 
@@ -207,9 +337,8 @@ impl Database {
         &mut self,
         selection: &RowSelection,
         edit: &PromptEdit,
-        mut changes: Option<&mut Vec<PromptRowChange>>,
+        mut changes: Option<&mut PromptHistory>,
     ) -> Result<PromptEditResult, TagMutationError> {
-        const BATCH_SIZE: usize = 256;
         let needle = edit.needle();
         if needle.is_empty() {
             return Ok(PromptEditResult { affected_rows: 0 });
@@ -233,7 +362,7 @@ impl Database {
                     CASE WHEN ?3 THEN r.artists END, CASE WHEN ?3 THEN r.artist_llm END
              FROM {TARGET_ROWS_TABLE} AS t CROSS JOIN rows AS r ON r.id = t.id
              WHERE t.id >= ?1 AND INSTR(r.positive_prompt, ?2) > 0
-             ORDER BY t.id LIMIT {BATCH_SIZE}"
+             ORDER BY t.id LIMIT {BLOCK_ROWS}"
         ))?;
         let mut update = transaction.prepare(update_sql)?;
         let mut protected_artists =
@@ -253,7 +382,7 @@ impl Database {
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             next_id = batch
-                .get(BATCH_SIZE - 1)
+                .get(BLOCK_ROWS - 1)
                 .and_then(|row| row.0.checked_add(1));
             for (row_id, positive_prompt, character, artists, artist_llm) in batch {
                 let Some(new_prompt) = edit.rewrite(&positive_prompt) else {
@@ -296,6 +425,9 @@ impl Database {
                 });
             }
         }
+        if let Some(history) = changes {
+            history.flush();
+        }
         drop(select);
         drop(update);
         drop(protected_artists);
@@ -312,8 +444,11 @@ impl Database {
         changes: &PromptChanges,
         reverse: bool,
     ) -> Result<u64, DatabaseError> {
-        let invalid_history = || DatabaseError::IntegrityCheckFailed("提示词编辑记录无效".into());
-        if changes.edit.needle().is_empty() {
+        if changes.edit.needle().is_empty()
+            || changes.row_ids.is_empty()
+            || changes.row_ids[0] <= 0
+            || changes.row_ids.windows(2).any(|ids| ids[0] >= ids[1])
+        {
             return Err(invalid_history());
         }
         let transaction = self
@@ -331,69 +466,80 @@ impl Database {
         )?;
         let mut restore_llm =
             transaction.prepare("UPDATE rows SET artist_llm = ?2 WHERE id = ?1")?;
-        let mut previous_id = 0;
-        for row in &changes.rows {
-            if row.row_id <= previous_id {
-                return Err(invalid_history());
-            }
-            previous_id = row.row_id;
-            let rewritten = changes
-                .edit
-                .rewrite(&row.positive_prompt)
-                .ok_or_else(invalid_history)?;
-            let original = row.original_artists.as_ref();
-            let old_llm = original.and_then(|a| a.artist_llm.as_deref());
-            let new_llm = old_llm.filter(|_| rewritten == row.positive_prompt);
-            let (character, protected): (Option<String>, Option<String>) = current
-                .query_row(params![row.row_id, new_llm.is_some()], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
-                .optional()?
-                .ok_or(DatabaseError::RowNotFound(row.row_id))?;
-            let character = character.as_deref();
-            let old_artists = match original {
-                Some(prior) if prior.character_hash != character.map(prompt_hash) => {
+        let mut ids = changes.row_ids.iter();
+        for block in &changes.blocks {
+            let rows = block.decode()?;
+            for row in rows.iter() {
+                if ids.next() != Some(&row.row_id)
+                    || !row.positive_prompt.contains(changes.edit.needle())
+                {
+                    return Err(invalid_history());
+                }
+                let rewritten = changes
+                    .edit
+                    .rewrite(&row.positive_prompt)
+                    .ok_or_else(invalid_history)?;
+                let original = row.original_artists.as_ref();
+                let old_llm = original.and_then(|a| a.artist_llm.as_deref());
+                let new_llm = old_llm.filter(|_| rewritten == row.positive_prompt);
+                let (character, protected): (Option<String>, Option<String>) = current
+                    .query_row(params![row.row_id, new_llm.is_some()], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })
+                    .optional()?
+                    .ok_or(DatabaseError::RowNotFound(row.row_id))?;
+                let character = character.as_deref();
+                let old_artists = match original {
+                    Some(prior) if prior.character_hash != character.map(prompt_hash) => {
+                        return Err(DatabaseError::PromptEditConflict(row.row_id));
+                    }
+                    Some(prior) => prior.artists.clone(),
+                    None => combined_artists(&row.positive_prompt, character),
+                };
+                let new_artists = if new_llm.is_some() {
+                    protected
+                } else {
+                    combined_artists(&rewritten, character)
+                };
+                let before = (&row.positive_prompt, old_artists, old_llm);
+                let after = (&rewritten, new_artists, new_llm);
+                if before == after {
+                    return Err(invalid_history());
+                }
+                let ((expected, expected_artists, expected_llm), (prompt, artists, llm)) =
+                    if reverse {
+                        (after, before)
+                    } else {
+                        (before, after)
+                    };
+                let written = update.execute(params![
+                    row.row_id,
+                    prompt,
+                    artists,
+                    crate::pipeline::style_signature_of(Some(prompt)),
+                    expected,
+                    expected_artists,
+                    expected_llm
+                ])?;
+                if written != 1 {
                     return Err(DatabaseError::PromptEditConflict(row.row_id));
                 }
-                Some(prior) => prior.artists.clone(),
-                None => combined_artists(&row.positive_prompt, character),
-            };
-            let new_artists = if new_llm.is_some() {
-                protected
-            } else {
-                combined_artists(&rewritten, character)
-            };
-            let before = (&row.positive_prompt, old_artists, old_llm);
-            let after = (&rewritten, new_artists, new_llm);
-            let ((expected, expected_artists, expected_llm), (prompt, artists, llm)) = if reverse {
-                (after, before)
-            } else {
-                (before, after)
-            };
-            let written = update.execute(params![
-                row.row_id,
-                prompt,
-                artists,
-                crate::pipeline::style_signature_of(Some(prompt)),
-                expected,
-                expected_artists,
-                expected_llm
-            ])?;
-            if written != 1 {
-                return Err(DatabaseError::PromptEditConflict(row.row_id));
+                if let Some(llm) = llm
+                    && restore_llm.execute(params![row.row_id, llm])? != 1
+                {
+                    return Err(DatabaseError::RowNotFound(row.row_id));
+                }
             }
-            if let Some(llm) = llm
-                && restore_llm.execute(params![row.row_id, llm])? != 1
-            {
-                return Err(DatabaseError::RowNotFound(row.row_id));
-            }
+        }
+        if ids.next().is_some() {
+            return Err(invalid_history());
         }
         drop(current);
         drop(update);
         drop(restore_llm);
         transaction.commit()?;
         self.bump_data_version();
-        Ok(changes.rows.len() as u64)
+        Ok(changes.row_ids.len() as u64)
     }
 }
 

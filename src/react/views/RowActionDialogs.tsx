@@ -30,15 +30,15 @@ export function RowActionDialogs() {
 }
 
 function syncPromptChange(label: string, changes: PromptChanges): Promise<void> {
-  const impact = () => ({ kind: "text" as const, rowIds: changes.rows.map(row => row.rowId) });
+  const impact = { kind: "text" as const, rowIds: changes.rowIds };
   const restore = async (reverse: boolean) => {
     await applyPromptChanges(changes, reverse);
-    await afterLibraryMutation({ impact: impact() });
+    await afterLibraryMutation({ impact });
   };
   return afterLibraryMutation({
-    impact: impact(),
+    impact,
     history: async () => {
-      if (changes.rows.length) recordHistory({ label, undo: () => restore(true), redo: () => restore(false) });
+      if (changes.rowIds.length) recordHistory({ label, undo: () => restore(true), redo: () => restore(false) });
     },
   });
 }
