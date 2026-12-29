@@ -283,21 +283,26 @@ impl Database {
                 maximum: MAX_PAGE_SIZE,
             });
         }
-        self.ensure_filtered_rows(query)?;
-        if album_key.is_none() && sort != SortMode::RecentlyUpdated && search_row_id(&query.search).is_none() {
+        let total = self.ensure_filtered_rows(query)?;
+        if album_key.is_none() && search_row_id(&query.search).is_none() {
             let mut matched = self.connection.prepare(&format!(
                 "SELECT 1 FROM {FILTERED_ROWS_TABLE} WHERE id = ?1"
             ))?;
             for &id in ids {
-                if matched.exists([id])? {
+                if !matched.exists([id])? {
+                    continue;
+                }
+                let position = if sort == SortMode::RecentlyUpdated {
+                    self.recent_position(id, Some(total))?
+                } else {
                     let before = if sort == SortMode::TimeAsc { "<" } else { ">" };
-                    let position = self.connection.query_row(
+                    self.connection.query_row(
                         &format!("SELECT COUNT(*) FROM {FILTERED_ROWS_TABLE} WHERE id {before} ?1"),
                         [id],
                         |row| row.get(0),
-                    )?;
-                    return Ok(Some((id, position)));
-                }
+                    )?
+                };
+                return Ok(Some((id, position)));
             }
             return Ok(None);
         }
@@ -445,26 +450,63 @@ impl Database {
         row_id: i64,
         sort: SortMode,
     ) -> Result<u64, DatabaseError> {
-        let exists: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM rows WHERE id = ?1)",
-            [row_id],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(DatabaseError::RowNotFound(row_id));
-        }
-        let before = match sort {
-            SortMode::TimeAsc => "id < ?1",
-            SortMode::TimeDesc => "id > ?1",
-            SortMode::RecentlyUpdated => "(COALESCE(updated_at, ''), id) >
-                (SELECT COALESCE(updated_at, ''), id FROM rows WHERE id = ?1)",
+        use rusqlite::OptionalExtension;
+
+        let index = if sort == SortMode::RecentlyUpdated {
+            self.recent_position(row_id, None)?
+        } else {
+            let (op, edge) = if sort == SortMode::TimeAsc {
+                ("<", "MIN(id) + ?2")
+            } else {
+                (">", "MAX(id) - ?2")
+            };
+            // 首屏附近只数一小段主键。深跳转让 SQLite 用覆盖索引计数，避免读取整行提示词。
+            self.connection.query_row(
+                &format!(
+                    "SELECT CASE WHEN ?1 {op} (SELECT {edge} FROM rows)
+                         THEN (SELECT COUNT(*) FROM rows WHERE id {op} ?1)
+                         ELSE (SELECT COUNT(*) FILTER (WHERE id {op} ?1) FROM rows)
+                     END FROM rows WHERE id = ?1"
+                ),
+                params![row_id, MAX_PAGE_SIZE],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(DatabaseError::RowNotFound(row_id))?
         };
-        let index: i64 = self.connection.query_row(
-            &format!("SELECT COUNT(*) FROM rows WHERE {before}"),
+        u64::try_from(index).map_err(|_| DatabaseError::CountOverflow)
+    }
+
+    fn recent_position(&self, row_id: i64, filtered_total: Option<u64>) -> Result<i64, DatabaseError> {
+        use rusqlite::OptionalExtension;
+
+        let source = match filtered_total {
+            None => "rows".to_owned(),
+            Some(total) => {
+                // 筛选结果只有一页时，固定从这批 ID 查行，避免遍历整个图库的时间索引。
+                let join = if total <= u64::from(MAX_PAGE_SIZE) { "CROSS JOIN" } else { "JOIN" };
+                format!("{FILTERED_ROWS_TABLE} AS matched {join} rows ON rows.id = matched.id")
+            }
+        };
+        // 分开统计较新记录和同一时间内 ID 更大的记录，两个范围都能用时间索引。
+        // 旧库中 NULL 和空串排在一起，只有目标时间为空时才需合并两者再比较 ID。
+        self.connection.query_row(
+            &format!(
+                "SELECT CASE WHEN target.updated_at > '' THEN
+                     (SELECT COUNT(*) FROM {source}
+                      WHERE rows.updated_at > target.updated_at) +
+                     (SELECT COUNT(*) FROM {source}
+                      WHERE rows.updated_at = target.updated_at AND rows.id > target.id)
+                 ELSE
+                     (SELECT COUNT(*) FROM {source}
+                      WHERE (COALESCE(rows.updated_at, ''), rows.id) > ('', target.id))
+                 END FROM rows AS target WHERE target.id = ?1"
+            ),
             [row_id],
             |row| row.get(0),
-        )?;
-        u64::try_from(index).map_err(|_| DatabaseError::CountOverflow)
+        )
+        .optional()?
+        .ok_or(DatabaseError::RowNotFound(row_id))
     }
 
     pub fn get_group_members(
