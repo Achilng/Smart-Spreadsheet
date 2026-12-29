@@ -341,26 +341,30 @@ fn prune_derived_cache_if_needed(
         return;
     }
 
-    let Ok(entries) = fs::read_dir(directory.thumbnail_cache_path()) else {
+    let cache = directory.thumbnail_cache_path();
+    let Ok(entries) = fs::read_dir(&cache) else {
         return;
     };
     let mut total_bytes = 0_u64;
     let mut cached_files = Vec::new();
     for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
         let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !path.is_file() || !name.starts_with("row-") || !name.ends_with(".png") {
+        let text = name.to_string_lossy();
+        if !text.starts_with("row-") || !text.ends_with(".png") {
             continue;
         }
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
+        // Windows 的目录枚举已经带回文件信息，只有符号链接需要额外查询目标。
+        if !metadata.is_file() && !(metadata.is_symlink() && entry.path().is_file()) {
+            continue;
+        }
         total_bytes = total_bytes.saturating_add(metadata.len());
         cached_files.push((
             metadata.modified().unwrap_or(UNIX_EPOCH),
             metadata.len(),
-            path,
+            name,
         ));
     }
     if total_bytes <= DERIVED_CACHE_MAX_BYTES {
@@ -368,7 +372,8 @@ fn prune_derived_cache_if_needed(
     }
 
     cached_files.sort_unstable_by_key(|(modified, _, _)| *modified);
-    for (_, bytes, path) in cached_files {
+    for (_, bytes, name) in cached_files {
+        let path = cache.join(name);
         if path == protected_path {
             continue;
         }
