@@ -62,7 +62,10 @@ impl Database {
     /// 全库所有文件夹来源的行，供启动时逐行核对。
     pub fn original_file_records(&self) -> Result<Vec<OriginalFileRecord>, DatabaseError> {
         let mut statement = self.connection.prepare(&format!(
-            "SELECT {RECORD_COLUMNS} FROM rows {FOLDER_ROWS} ORDER BY rows.id"
+            "SELECT {RECORD_COLUMNS} FROM rows {FOLDER_ROWS} ORDER BY rows.id
+             LIMIT CASE WHEN EXISTS (
+                 SELECT 1 FROM import_batches WHERE source_type = 'folder'
+             ) THEN -1 ELSE 0 END"
         ))?;
         Ok(statement
             .query_map([], read_record)?
@@ -135,55 +138,57 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut changed = 0;
-        for update in updates {
-            changed += apply_one(&transaction, update)?;
-        }
+        let changed = apply_updates(&transaction, updates)?;
         transaction.commit()?;
         Ok(changed)
     }
 }
 
-fn apply_one(transaction: &Transaction<'_>, update: &OriginalFileUpdate) -> Result<usize, DatabaseError> {
-    match update {
-        OriginalFileUpdate::Found {
-            row_id,
-            path,
-            size,
-            mtime,
-            file_id,
-        } => {
-            let identity = file_identity(path);
-            // 位置已被另一行占用时不能挪过去，只能当作没找到。
-            let taken: bool = transaction.query_row(
-                "SELECT EXISTS (SELECT 1 FROM rows WHERE identity = ?1 AND id <> ?2)",
-                params![identity, row_id],
-                |row| row.get(0),
-            )?;
-            if taken {
-                return apply_one(transaction, &OriginalFileUpdate::Missing { row_id: *row_id });
+fn apply_updates(
+    transaction: &Transaction<'_>,
+    updates: &[OriginalFileUpdate],
+) -> Result<usize, DatabaseError> {
+    let mut taken = transaction.prepare("SELECT 1 FROM rows WHERE identity = ?1 AND id <> ?2")?;
+    let mut found = transaction.prepare(
+        "UPDATE rows SET
+            identity = ?2,
+            image_path = ?3,
+            source_size = COALESCE(?4, source_size),
+            source_mtime = COALESCE(?5, source_mtime),
+            source_file_id = COALESCE(?6, source_file_id),
+            original_missing = 0
+         WHERE id = ?1
+           AND (identity IS NOT ?2 OR image_path IS NOT ?3
+                OR source_size IS NOT COALESCE(?4, source_size)
+                OR source_mtime IS NOT COALESCE(?5, source_mtime)
+                OR source_file_id IS NOT COALESCE(?6, source_file_id)
+                OR original_missing <> 0)",
+    )?;
+    let mut missing = transaction.prepare(
+        "UPDATE rows SET identity = ?2, original_missing = 1
+         WHERE id = ?1 AND (identity IS NOT ?2 OR original_missing <> 1)",
+    )?;
+    let mut changed = 0;
+    for update in updates {
+        let row_id = match update {
+            OriginalFileUpdate::Found {
+                row_id,
+                path,
+                size,
+                mtime,
+                file_id,
+            } => {
+                let identity = file_identity(path);
+                if !taken.exists(params![identity, row_id])? {
+                    changed +=
+                        found.execute(params![row_id, identity, path, size, mtime, file_id])?;
+                    continue;
+                }
+                row_id
             }
-            Ok(transaction.execute(
-                "UPDATE rows SET
-                    identity = ?2,
-                    image_path = ?3,
-                    source_size = COALESCE(?4, source_size),
-                    source_mtime = COALESCE(?5, source_mtime),
-                    source_file_id = COALESCE(?6, source_file_id),
-                    original_missing = 0
-                 WHERE id = ?1
-                   AND (identity IS NOT ?2 OR image_path IS NOT ?3
-                        OR source_size IS NOT COALESCE(?4, source_size)
-                        OR source_mtime IS NOT COALESCE(?5, source_mtime)
-                        OR source_file_id IS NOT COALESCE(?6, source_file_id)
-                        OR original_missing <> 0)",
-                params![row_id, identity, path, size, mtime, file_id],
-            )?)
-        }
-        OriginalFileUpdate::Missing { row_id } => Ok(transaction.execute(
-            "UPDATE rows SET identity = ?2, original_missing = 1
-             WHERE id = ?1 AND (identity IS NOT ?2 OR original_missing <> 1)",
-            params![row_id, detached_identity(*row_id)],
-        )?),
+            OriginalFileUpdate::Missing { row_id } => row_id,
+        };
+        changed += missing.execute(params![row_id, detached_identity(*row_id)])?;
     }
+    Ok(changed)
 }
