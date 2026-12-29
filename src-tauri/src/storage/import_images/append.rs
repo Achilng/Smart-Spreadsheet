@@ -1,6 +1,7 @@
 use super::files::{move_rejected_image, validate_rejected_directory};
 use super::metadata::{
-    MetadataInspection, ParsedImage, ProcessImageContext, build_new_row, inspect_metadata,
+    MetadataInspection, ParsedImage, ProcessImageContext, build_new_row, finish_perceptual_hashes,
+    inspect_metadata,
 };
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
@@ -13,7 +14,6 @@ use crate::db::{
 use crate::pipeline::scan::{SourceImage, collect_png_files};
 use crate::pipeline::{cancel, parallel};
 use crate::storage::content_hash::sha256_file;
-use crate::storage::perceptual_hash::compute_phash;
 use crate::storage::{
     DataDirectory, OriginalCheck, StagingDir, StorageError, canonical_display_path,
     check_original, read_file_id,
@@ -274,28 +274,8 @@ impl DataDirectory {
             }
         }
 
-        // 并行计算感知哈希，再串行构建行（Archive 需要文件操作）。
-        let phash_total = new_jobs.len();
-        reporter.emit(ImageImportStage::PerceptualHashing, 0, phash_total, true);
-        let phash_jobs: Vec<PathBuf> = new_jobs
-            .iter()
-            .map(|(_, img, _)| img.source.absolute_path.clone())
-            .collect();
-        let phashes = parallel::parallel_map_cancellable(
-            phash_jobs,
-            parallel::worker_count(phash_total),
-            cancel::flag(),
-            |_, path| compute_phash(&path).ok(),
-            |completed| {
-                reporter.emit(
-                    ImageImportStage::PerceptualHashing,
-                    completed,
-                    phash_total,
-                    completed == phash_total,
-                );
-            },
-        )
-        .ok_or(ImageImportError::Cancelled)?;
+        finish_perceptual_hashes(new_jobs.iter_mut().map(|(_, image, _)| image), &reporter)
+            .ok_or(ImageImportError::Cancelled)?;
 
         let staging = StagingDir::create(&self.files_path())?;
         let process_context = ProcessImageContext {
@@ -308,9 +288,7 @@ impl DataDirectory {
         // 逐张响应取消（staging 由 Drop 清理），并让进度条走 Copying 阶段。
         let copy_total = new_jobs.len();
         reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        for (copied, ((index, image, content_hash), perceptual_hash)) in
-            new_jobs.into_iter().zip(phashes).enumerate()
-        {
+        for (copied, (index, image, content_hash)) in new_jobs.into_iter().enumerate() {
             if cancel::is_requested() {
                 return Err(ImageImportError::Cancelled);
             }
@@ -320,7 +298,6 @@ impl DataDirectory {
                 index,
                 &process_context,
                 content_hash,
-                perceptual_hash,
             )?;
             indexed_rows.push((index, row));
             reporter.emit(

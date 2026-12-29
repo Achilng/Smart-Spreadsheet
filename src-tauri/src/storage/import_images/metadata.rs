@@ -1,9 +1,14 @@
+use super::progress::ProgressReporter;
+use super::types::{ImageImportProgress, ImageImportStage};
 use crate::db::{NewRow, SourceType};
 use crate::pipeline::scan::SourceImage;
 use crate::pipeline::{
-    artist_string, metadata_fingerprint, parse_novelai_metadata, read_metadata::read_novelai_metadata,
+    artist_string, cancel, metadata_fingerprint, parallel, parse_novelai_metadata, png_text,
+    read_metadata::read_novelai_metadata,
 };
+use crate::storage::perceptual_hash::{compute_phash, phash_of};
 use chrono::{DateTime, Local};
+use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
@@ -23,6 +28,7 @@ pub(super) struct ParsedImage {
     pub(super) negative_prompt: Option<String>,
     pub(super) artists: Option<String>,
     pub(super) metadata_fingerprint: Option<String>,
+    pub(super) perceptual_hash: Option<String>,
     pub(super) vibe_reference_count: u32,
     pub(super) vibe_signature: Option<String>,
     pub(super) vibe_details: String,
@@ -43,11 +49,23 @@ pub(super) enum MetadataInspection {
 }
 
 pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
-    let dimensions = ::image::image_dimensions(&image.absolute_path).ok();
-    let read = read_novelai_metadata(&image.absolute_path, None);
-    let chunks = read.chunks;
+    let path = &image.absolute_path;
+    let header = ImageReader::open(path)
+        .ok()
+        .and_then(|reader| reader.into_decoder().ok())
+        .map(|decoder| (decoder.dimensions(), decoder.color_type().has_alpha()));
+    let dimensions = header.map(|(size, _)| size);
+    // 不含透明通道的图片没有隐藏信息，去重通过后再解码。其余图片只解码一次。
+    let decoded = match header {
+        Some((_, false)) => None,
+        _ => image::open(path).ok(),
+    };
+    let chunks = match &decoded {
+        Some(DynamicImage::ImageRgba8(rgba)) => read_novelai_metadata(path, Some(rgba)).chunks,
+        Some(other) => read_novelai_metadata(path, Some(&other.to_rgba8())).chunks,
+        None => png_text::read_png_text_chunks(path).unwrap_or_default(),
+    };
     let metadata = parse_novelai_metadata(&chunks);
-    let metadata_fingerprint = metadata_fingerprint(&chunks);
     let artists = artist_string(&metadata.positive_prompt, Some(&metadata.character_prompt));
     let positive_prompt = nonempty_string(metadata.positive_prompt);
     let character_prompt = nonempty_string(metadata.character_prompt);
@@ -61,7 +79,8 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         character_prompt,
         negative_prompt,
         artists,
-        metadata_fingerprint,
+        metadata_fingerprint: metadata_fingerprint(&chunks),
+        perceptual_hash: decoded.as_ref().map(phash_of),
         vibe_reference_count: metadata.vibe_reference_count,
         vibe_signature: metadata.vibe_signature,
         vibe_details: metadata.vibe_details,
@@ -77,13 +96,40 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     }))
 }
 
+pub(super) fn finish_perceptual_hashes<'a>(
+    images: impl ExactSizeIterator<Item = &'a mut ParsedImage>,
+    reporter: &ProgressReporter<impl Fn(ImageImportProgress) + Sync>,
+) -> Option<()> {
+    let total = images.len();
+    let stage = ImageImportStage::PerceptualHashing;
+    reporter.emit(stage, 0, total, true);
+    if cancel::is_requested() {
+        return None;
+    }
+    let pending: Vec<_> = images
+        .filter(|image| image.perceptual_hash.is_none())
+        .collect();
+    let ready = total - pending.len();
+    if ready > 0 {
+        reporter.emit(stage, ready, total, ready == total);
+    }
+    let workers = parallel::worker_count(pending.len());
+    parallel::parallel_map_cancellable(
+        pending,
+        workers,
+        cancel::flag(),
+        |_, image| image.perceptual_hash = compute_phash(&image.source.absolute_path).ok(),
+        |done| reporter.emit(stage, ready + done, total, ready + done == total),
+    )
+    .map(|_| ())
+}
+
 pub(super) fn build_new_row(
     image: ParsedImage,
     identity: &str,
     scan_index: usize,
     context: &ProcessImageContext<'_>,
     content_hash: Option<String>,
-    perceptual_hash: Option<String>,
 ) -> Result<NewRow, std::io::Error> {
     let source_file_id = match context.source_type {
         SourceType::Archive => None,
@@ -127,7 +173,7 @@ pub(super) fn build_new_row(
         source_mtime: image.source.modified_nanos,
         source_file_id,
         content_hash,
-        perceptual_hash,
+        perceptual_hash: image.perceptual_hash,
         metadata_fingerprint: image.metadata_fingerprint,
         time: image.source.created.map(format_local_time),
         positive_prompt: image.positive_prompt,
