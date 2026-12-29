@@ -7,10 +7,13 @@ use crate::pipeline::{
     artist_string, cancel, metadata_fingerprint, parallel, parse_novelai_metadata, png_text,
     read_metadata::read_novelai_metadata,
 };
+use crate::storage::content_hash::sha256_file;
 use crate::storage::perceptual_hash::{compute_phash, phash_of};
 use chrono::{DateTime, Local};
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -30,6 +33,7 @@ pub(super) struct ParsedImage {
     pub(super) artists: Option<String>,
     pub(super) metadata_fingerprint: Option<String>,
     pub(super) perceptual_hash: Option<String>,
+    decoded_hash: Option<String>,
     decode_bytes: u64,
     pub(super) vibe_reference_count: u32,
     pub(super) vibe_signature: Option<String>,
@@ -50,6 +54,47 @@ pub(super) enum MetadataInspection {
     Rejected(SourceImage),
 }
 
+struct PngInput {
+    file: fs::File,
+    digest: Option<Sha256>,
+}
+
+impl Read for PngInput {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf)?;
+        if let Some(digest) = &mut self.digest {
+            digest.update(&buf[..n]);
+        }
+        Ok(n)
+    }
+}
+
+impl Seek for PngInput {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        // 只有从头顺序读取的摘要能证明解码内容与文件一致。
+        self.digest = None;
+        self.file.seek(pos)
+    }
+}
+
+fn decode_png(path: &Path) -> Option<(DynamicImage, Option<String>)> {
+    let mut input = PngInput {
+        file: fs::File::open(path).ok()?,
+        digest: Some(Sha256::new()),
+    };
+    let reader = BufReader::with_capacity(64 * 1024, &mut input);
+    let pixels = ImageReader::with_format(reader, ImageFormat::Png)
+        .decode()
+        .ok()?;
+    // 解码器可能在像素数据结束时提前返回。缓冲区预读的字节已计入摘要。
+    let digest = if input.digest.is_some() && io::copy(&mut input, &mut io::sink()).is_ok() {
+        input.digest.map(|hash| format!("{:x}", hash.finalize()))
+    } else {
+        None
+    };
+    Some((pixels, digest))
+}
+
 pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     let path = &image.absolute_path;
     let header = ImageReader::open(path)
@@ -66,11 +111,11 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     });
     let _permit = has_alpha.then(|| DecodePermit::acquire_import(decode_bytes));
     let decoded = if has_alpha && !cancel::is_requested() {
-        image::open(path).ok()
+        decode_png(path)
     } else {
         None
     };
-    let chunks = match &decoded {
+    let chunks = match decoded.as_ref().map(|(pixels, _)| pixels) {
         Some(DynamicImage::ImageRgba8(rgba)) => read_novelai_metadata(path, Some(rgba)).chunks,
         Some(other) => read_novelai_metadata(path, Some(&other.to_rgba8())).chunks,
         None => png_text::read_png_text_chunks(path).unwrap_or_default(),
@@ -83,6 +128,10 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     if positive_prompt.is_none() && character_prompt.is_none() && negative_prompt.is_none() {
         return MetadataInspection::Rejected(image);
     }
+    let (perceptual_hash, decoded_hash) = match decoded {
+        Some((pixels, Some(hash))) => (Some(phash_of(&pixels)), Some(hash)),
+        _ => (None, None),
+    };
     MetadataInspection::Valid(Box::new(ParsedImage {
         source: image,
         positive_prompt,
@@ -90,7 +139,8 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         negative_prompt,
         artists,
         metadata_fingerprint: metadata_fingerprint(&chunks),
-        perceptual_hash: decoded.as_ref().map(phash_of),
+        perceptual_hash,
+        decoded_hash,
         decode_bytes,
         vibe_reference_count: metadata.vibe_reference_count,
         vibe_signature: metadata.vibe_signature,
@@ -117,25 +167,24 @@ pub(super) fn finish_perceptual_hashes<'a>(
     if cancel::is_requested() {
         return None;
     }
-    let pending: Vec<_> = images
-        .filter(|image| image.perceptual_hash.is_none())
-        .collect();
-    let ready = total - pending.len();
-    if ready > 0 {
-        reporter.emit(stage, ready, total, ready == total);
-    }
-    let workers = parallel::worker_count(pending.len());
     parallel::parallel_map_cancellable(
-        pending,
-        workers,
+        images.collect(),
+        parallel::worker_count(total),
         cancel::flag(),
         |_, image| {
+            let path = &image.source.absolute_path;
+            // 元数据读取后源图可能已原位改写，文件编号、大小和时间都可能不变。
+            if let Some(expected) = image.decoded_hash.take()
+                && sha256_file(path).is_ok_and(|actual| actual == expected)
+            {
+                return;
+            }
             let _permit = DecodePermit::acquire_import(image.decode_bytes);
             if !cancel::is_requested() {
-                image.perceptual_hash = compute_phash(&image.source.absolute_path).ok();
+                image.perceptual_hash = compute_phash(path).ok();
             }
         },
-        |done| reporter.emit(stage, ready + done, total, ready + done == total),
+        |done| reporter.emit(stage, done, total, done == total),
     )
     .map(|_| ())
 }
