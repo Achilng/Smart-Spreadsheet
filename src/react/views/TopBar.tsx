@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Bookmarks } from "./Bookmarks";
-import { ArrowLeft, ArrowRight, CornerDownLeft, Crosshair, MessagesSquare } from "lucide-react";
+import { ChevronLeft, ChevronRight, CornerDownLeft, Crosshair, MessagesSquare } from "lucide-react";
 import { useWorkspace } from "../state/workspace";
 import { setQuery, useLibrary, useRows } from "../state/library";
-import { errorText, formatCount } from "../../lib/utils/format";
+import { errorText } from "../../lib/utils/format";
 import { openAgentWindow } from "../../lib/api/agent";
 import { Button, Hint, SearchField } from "../ui/controls";
 import { WindowControls } from "../ui/WindowControls";
@@ -37,6 +37,22 @@ export function TopBar() {
   const hit = numberHit?.id === id && input === search ? numberHit : null;
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const composing = useRef(false);
+  const searchField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.key.toLowerCase() !== "f") return;
+      const field = searchField.current;
+      if (!field || event.defaultPrevented || event.isComposing || composing.current) return;
+      const target = event.target;
+      if (target !== field && target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return;
+      event.preventDefault();
+      field.focus();
+      field.select();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
   useEffect(() => { clearTimeout(searchTimer.current); setInput(search); }, [search, navigation.token, view]);
   useEffect(() => () => clearTimeout(searchTimer.current), []);
   const applySearch = (value: string) => {
@@ -51,16 +67,26 @@ export function TopBar() {
   };
   return <header className="r-topbar" data-tauri-drag-region>
     <div className="r-topbar-start" data-tauri-drag-region>
-      <div className="r-brand" data-tauri-drag-region><span data-tauri-drag-region>智能表格</span><small data-tauri-drag-region>{formatCount(total)} 张图片</small></div>
+      <div className="r-brand" data-tauri-drag-region>
+        <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
+          <rect width="21" height="20" rx="5" fill="#92bffe" transform="translate(1 5) rotate(-10)" />
+          <rect x="5" y="6" width="22" height="20" rx="5" fill="#2772ed" />
+          <path fill="white" d="M8 21l4-5q1-1 2 0l2 2 3-4q1-1 2 0l3 5q0 3-3 3H10q-2 0-2-1Z" />
+          <circle cx="12" cy="12" r="2.2" fill="white" />
+        </svg>
+        <span data-tauri-drag-region>智能表格</span>
+      </div>
       <div className="r-history" role="group" aria-label="浏览历史">
-        <Hint text={navigation.back ? `后退到 ${navigation.back}` : "没有可后退的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.back || navigation.restoring} aria-label="后退" onClick={() => void navigateHistory(-1)}><ArrowLeft size={16} /></Button></Hint>
-        <Hint text={navigation.forward ? `前进到 ${navigation.forward}` : "没有可前进的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.forward || navigation.restoring} aria-label="前进" onClick={() => void navigateHistory(1)}><ArrowRight size={16} /></Button></Hint>
+        <Hint text={navigation.back ? `后退到 ${navigation.back}` : "没有可后退的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.back || navigation.restoring} aria-label="后退" onClick={() => void navigateHistory(-1)}><ChevronLeft size={18} /></Button></Hint>
+        <Hint text={navigation.forward ? `前进到 ${navigation.forward}` : "没有可前进的浏览记录"}><Button variant="ghost" size="icon" disabled={!navigation.forward || navigation.restoring} aria-label="前进" onClick={() => void navigateHistory(1)}><ChevronRight size={18} /></Button></Hint>
         <Bookmarks />
       </div>
     </div>
-    {view === "promptDocs" ? <div data-tauri-drag-region /> : <SearchField placeholder={materialMode ? "搜索素材名称 / 文本内容…" : "搜索编号 / 文件名 / 提示词 / 画师…"} aria-label={materialMode ? "搜索素材名称和文本" : "搜索编号、文件名、提示词和画师"} value={input}
+    {view === "promptDocs" ? <div data-tauri-drag-region /> : <SearchField ref={searchField} aria-keyshortcuts="Control+F"
+      placeholder={materialMode ? "搜索素材名称 / 文本内容…" : "搜索编号、文件名、提示词或画师"}
+      aria-label={materialMode ? "搜索素材名称和文本" : "搜索编号、文件名、提示词和画师"} value={input}
       data-tooltip={materialMode ? undefined : "输入数字优先显示同编号图片，输入 #202 只查编号。按回车在图库中定位。"}
-      endAction={hit && <button className="r-search-locate" type="button" disabled={navigation.restoring}
+      endAction={!input ? <kbd aria-hidden="true">Ctrl F</kbd> : hit && <button className="r-search-locate" type="button" disabled={navigation.restoring}
         data-tooltip={`${hit.outside ? `#${hit.id} 不在当前筛选范围内，` : ""}在完整图库中定位 #${hit.id}（Enter）`}
         aria-label={`在图库中定位 #${hit.id}`} onMouseDown={event => event.preventDefault()} onClick={() => void locateImage(hit.id)}>
         <Crosshair size={14} /><span>{hit.outside ? "在图库中定位" : `定位 #${hit.id}`}</span><CornerDownLeft size={12} />
