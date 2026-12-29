@@ -89,19 +89,26 @@
   border: 0;
   border-radius: 5px;
   background: var(--card-glass);
-  backdrop-filter: var(--card-blur);
   color: var(--card-ink);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 140ms ease-out, background-color 140ms ease-out;
+  transition: opacity 140ms ease-out, background-color 140ms ease-out, backdrop-filter 0s 140ms;
 }
 .r-card-content .r-card-favorite { right: var(--card-inset); }
 .r-card:is(:hover, :has(:focus-visible)) :is(.r-card-checkbox, .r-card-favorite),
 .r-card[data-selecting="true"] .r-card-checkbox,
-.r-card-favorite[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+.r-card-favorite[aria-pressed="true"] {
+  opacity: 1; pointer-events: auto;
+  backdrop-filter: var(--card-blur);
+  transition-delay: 0s;
+}
 @media (hover: none) {
-  .r-card-content .r-card-favorite, .r-card-content .r-card-checkbox { opacity: 1; pointer-events: auto; }
+  .r-card-content .r-card-favorite, .r-card-content .r-card-checkbox {
+    opacity: 1; pointer-events: auto;
+    backdrop-filter: var(--card-blur);
+    transition-delay: 0s;
+  }
 }
 
 /* Keep a generous hit area around the smaller checkbox. */
@@ -174,14 +181,13 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  backdrop-filter: var(--card-blur);
 }
 /* Keep the photograph visible through each badge, including on dark cards. */
 .r-card-meta {
   --card-glass: rgb(255 255 255 / 66%);
-  --card-blur: blur(7px);
   --card-ink: #1e293b;
 }
+.r-card-number { backdrop-filter: blur(7px); }
 .r-card-number, .r-card-meta .version-badge, .r-card-tags > span {
   box-shadow: 0 1px 3px rgb(16 24 40 / 12%);
 }
@@ -234,11 +240,20 @@
 .r-card-tags :is(.r-tag-after-three, .r-tag-after-two, .r-tag-rest, .r-tag-total) { display: none; }
 .r-card-tags, .r-card-meta .version-badge {
   opacity: var(--card-label-opacity, 0);
-  transition: opacity 140ms ease-out var(--card-label-delay, 0ms);
+}
+/* Chromium keeps a separate layer for each backdrop even at zero opacity.
+   Keep the blur for the fade out, then release it. */
+.r-card-tags > span, .r-card-meta .version-badge { backdrop-filter: var(--card-label-blur, none); }
+.r-card-tags, .r-card-tags > span, .r-card-meta .version-badge {
+  transition: opacity 140ms ease-out var(--card-label-delay, 0ms), backdrop-filter 0s var(--card-label-release, 140ms);
 }
 .r-gallery-label-toggle { padding-inline: 10px; }
 .r-main-area:has(.r-gallery-label-toggle[data-visible="true"]),
-.r-card:is(:hover, :has(:focus-visible)) { --card-label-opacity: 1; }
+.r-card:is(:hover, :has(:focus-visible)) {
+  --card-label-opacity: 1;
+  --card-label-blur: blur(7px);
+  --card-label-release: 0s;
+}
 .r-card:hover { --card-label-delay: 90ms; }
 
 /* Collapse whole badges before shortening category names or status text. */
