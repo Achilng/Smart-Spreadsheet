@@ -711,11 +711,31 @@ impl Database {
 
     pub fn filtered_clusters(&mut self, dedupe: DedupeMode, query: &RowQuery) -> Result<Vec<DedupeCluster>, DatabaseError> {
         let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else { return Ok(Vec::new()); };
-        self.with_filtered_rows(query, |db, _| {
-            let mut statement = db.connection.prepare(&format!(
-                "SELECT g.dedupe_key, g.cnt, NULLIF(da.alias, '')
-                 FROM (
-                     SELECT dedupe_key, COUNT(*) AS cnt
+        self.with_filtered_rows(query, |db, total| {
+            if total < 2 {
+                return Ok(Vec::new());
+            }
+            let groups = if dedupe == DedupeMode::PositivePrompt
+                && total <= 2_048
+                && total <= query_total_count(&db.connection, "rows")? / 32
+            {
+                // 稀疏筛选用同键最小行号分组，避免扫描整张索引或为每条命中暂存长提示词。
+                format!(
+                    "WITH candidates AS (
+                         SELECT matched.id, {key_expression} AS prompt_key
+                         FROM {FILTERED_ROWS_TABLE} AS matched CROSS JOIN rows ON rows.id = matched.id
+                     ), grouped AS (
+                         SELECT MIN(id) AS member, COUNT(*) AS cnt FROM candidates
+                         GROUP BY (SELECT MIN(rows.id) FROM rows WHERE {key_expression} = candidates.prompt_key)
+                         HAVING cnt >= 2
+                     )
+                     SELECT {key_expression} AS dedupe_key, grouped.cnt
+                     FROM grouped JOIN rows ON rows.id = grouped.member
+                     WHERE {key_expression} IS NOT NULL"
+                )
+            } else {
+                format!(
+                    "SELECT dedupe_key, COUNT(*) AS cnt
                      FROM (
                          SELECT {key_expression} AS dedupe_key
                          FROM rows
@@ -723,8 +743,12 @@ impl Database {
                      )
                      WHERE dedupe_key IS NOT NULL
                      GROUP BY dedupe_key
-                     HAVING cnt >= 2
-                 ) g
+                     HAVING cnt >= 2"
+                )
+            };
+            let mut statement = db.connection.prepare(&format!(
+                "SELECT g.dedupe_key, g.cnt, NULLIF(da.alias, '')
+                 FROM ({groups}) g
                  LEFT JOIN dedupe_aliases da ON da.mode = ?1 AND da.key = g.dedupe_key
                  ORDER BY g.cnt DESC, g.dedupe_key"
             ))?;
