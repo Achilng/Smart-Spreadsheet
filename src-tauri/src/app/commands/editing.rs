@@ -1,4 +1,4 @@
-use super::error_text;
+use super::{error_text, run_database_task};
 use crate::app::AppRuntime;
 use crate::db::{
     MutableRowState, PromptChanges, PromptEdit, PromptEditWithHistory, RowSelection,
@@ -29,14 +29,15 @@ pub(crate) fn set_favorite(
 }
 
 #[tauri::command]
-pub(crate) fn set_selection_favorite(
+pub(crate) async fn set_selection_favorite(
     selection: RowSelection,
     favorite: bool,
-    runtime: State<'_, AppRuntime>,
+    app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    runtime
-        .set_selection_favorite(&selection, favorite)
-        .map_err(error_text)
+    run_database_task(app, move |runtime| {
+        runtime.set_selection_favorite(&selection, favorite)
+    })
+    .await
 }
 
 #[tauri::command]
