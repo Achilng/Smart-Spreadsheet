@@ -36,6 +36,7 @@ mod prompt_edit;
 mod query;
 mod quick_edit;
 mod search;
+mod search_blocks;
 mod settings;
 mod tags;
 mod tag_history;

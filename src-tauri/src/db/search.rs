@@ -41,12 +41,16 @@ pub(super) fn normalize_search(search: &str) -> String {
 fn normalize_column(text: &str) -> String {
     // SQLite LOWER historically folds ASCII only. Preserve its matching semantics.
     let mut normalized = String::with_capacity(text.len());
+    append_normalized(&mut normalized, text);
+    normalized
+}
+
+pub(super) fn append_normalized(normalized: &mut String, text: &str) {
     normalized.extend(
         text.chars()
             .filter(|c| !is_search_separator(*c))
             .map(|c| c.to_ascii_lowercase()),
     );
-    normalized
 }
 
 // 每行 8 字节 ID + 64 字节掩码。最多约 72 MiB，剩余行仍由原查询扫描。

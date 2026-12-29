@@ -12,7 +12,7 @@ use super::search::{
 };
 #[cfg(test)]
 use super::search::SEARCH_SEPARATORS;
-use super::{Database, DatabaseError};
+use super::{Database, DatabaseError, search_blocks};
 
 pub const MAX_PAGE_SIZE: u32 = 500;
 /// 主查询的筛选结果缓存表：随 `Database::query_cache` 一起跨调用复用。
@@ -252,15 +252,19 @@ impl Database {
             && word.starts_with(prefix)
             && cache.total_count <= query_total_count(transaction, "rows")? / 4
         {
-            transaction.execute(
-                &format!(
-                    "DELETE FROM {FILTERED_ROWS_TABLE} AS candidate
-                     WHERE NOT EXISTS (SELECT 1 FROM main.row_search_v1 AS search_text
-                         WHERE search_text.id = candidate.id AND ({}))",
-                    match_parameter(1)
-                ),
-                [word],
-            )?;
+            if search_blocks::exists(transaction)? {
+                search_blocks::refine(transaction, FILTERED_ROWS_TABLE, word)?;
+            } else {
+                transaction.execute(
+                    &format!(
+                        "DELETE FROM {FILTERED_ROWS_TABLE} AS candidate
+                         WHERE NOT EXISTS (SELECT 1 FROM main.row_search_v1 AS search_text
+                             WHERE search_text.id = candidate.id AND ({}))",
+                        match_parameter(1)
+                    ),
+                    [word],
+                )?;
+            }
         } else {
             create_filtered_rows_table(transaction, FILTERED_ROWS_TABLE)?;
             populate_filtered_rows(
@@ -1017,6 +1021,7 @@ pub(super) fn populate_filtered_rows(
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
+    let mut narrow_tags = false;
     if !tags.is_empty() {
         let ids = tagged_row_ids(tags, mode, &mut filter_params);
         if ids_only {
@@ -1031,7 +1036,14 @@ pub(super) fn populate_filtered_rows(
             )?;
             return Ok(());
         }
-        let source = if text_search && !needs_rows { "search_text" } else { "rows" };
+        if text_search {
+            narrow_tags = connection.query_row(
+                &format!("SELECT NOT EXISTS(SELECT 1 FROM ({ids}) LIMIT 1 OFFSET 2048)"),
+                params_from_iter(filter_params.iter()),
+                |row| row.get(0),
+            )?;
+        }
+        let source = if text_search && !needs_rows && !narrow_tags { "search_text" } else { "rows" };
         conditions.push(format!("{source}.id IN ({ids})"));
     }
     let predicate = if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") };
@@ -1040,7 +1052,11 @@ pub(super) fn populate_filtered_rows(
         predicate = format!("({predicate}) AND rows.id = {id}");
     } else if text_search {
         let mut grams = grams.filter(|_| direct && !needs_rows && tags.is_empty());
-        prepare_search_text(connection, grams.as_deref_mut())?;
+        use search_blocks::Scope;
+        let packed = !narrow_tags && search_blocks::prepare(connection)?;
+        if !packed && !narrow_tags {
+            prepare_search_text(connection, grams.as_deref_mut())?;
+        }
         let matches = if direct {
             target_table
         } else {
@@ -1048,43 +1064,60 @@ pub(super) fn populate_filtered_rows(
             "temp.query_search_matches"
         };
         let join = if needs_rows { "JOIN rows ON rows.id = search_text.id" } else { "" };
-        let compact_parameter = filter_params.len() + 1;
-        let mut full = match_parameter(compact_parameter);
-        if let Some(id) = search_id {
-            full = format!("search_text.id = {id} OR ({full})");
-        }
-        let mut tokens: Vec<&str> = search_lower
-            .split(is_search_separator)
-            .filter(|token| !token.is_empty())
-            .collect();
-        let can_fallback = tokens.len() > 1;
-        tokens.sort_unstable();
-        tokens.dedup();
-        filter_params.push(Value::Text(normalize_search(search)));
-        let mut insert_matches = |search_predicate: &str, values: &[Value]| {
-            let candidates = match grams.as_deref_mut() {
-                Some(cache) => {
-                    cache.candidate_clause(connection, &values[compact_parameter - 1..], search_id)?
+        let mut insert_matches = |terms: &[&str]| {
+            if narrow_tags {
+                return search_blocks::find(
+                    connection, matches, terms, search_id, Scope::Filtered(&predicate, &filter_params),
+                );
+            }
+            if packed {
+                if !needs_rows && tags.is_empty() {
+                    return search_blocks::find(connection, matches, terms, search_id, Scope::All);
                 }
+                let pending = "temp.query_text_candidates";
+                create_filtered_rows_table(connection, pending)?;
+                search_blocks::find(connection, pending, terms, search_id, Scope::All)?;
+                let count = connection.execute(
+                    &format!("INSERT INTO {matches}(id) SELECT search_text.id
+                        FROM {pending} AS search_text {join} WHERE ({predicate})"),
+                    params_from_iter(filter_params.iter()),
+                )?;
+                connection.execute_batch("DROP TABLE temp.query_text_candidates")?;
+                return Ok(count);
+            }
+
+            let text: Vec<Value> = terms
+                .iter()
+                .map(|word| Value::Text((*word).to_owned()))
+                .collect();
+            let candidates = match grams.as_deref_mut() {
+                Some(cache) => cache.candidate_clause(connection, &text, search_id)?,
                 None => String::new(),
             };
+            let mut matched = (1..=terms.len())
+                .map(|i| format!("({})", match_parameter(filter_params.len() + i)))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            if let Some(id) = search_id {
+                matched = format!("search_text.id = {id} OR ({matched})");
+            }
             connection.execute(
                 &format!("INSERT INTO {matches}(id)
                     SELECT search_text.id FROM main.row_search_v1 AS search_text {join}
-                    WHERE ({predicate}){candidates} AND ({search_predicate})"),
-                params_from_iter(values.iter()),
+                    WHERE ({predicate}){candidates} AND ({matched})"),
+                params_from_iter(filter_params.iter().chain(&text)),
             )
         };
-        let full_count = insert_matches(&full, &filter_params)?;
-        if full_count == 0 && can_fallback {
-            filter_params.pop();
-            let mut parts = Vec::new();
-            for token in &tokens {
-                let parameter = filter_params.len() + 1;
-                parts.push(format!("({})", match_parameter(parameter)));
-                filter_params.push(Value::Text((*token).to_owned()));
+        if insert_matches(&[&normalize_search(search)])? == 0 {
+            let mut tokens: Vec<&str> = search_lower
+                .split(is_search_separator)
+                .filter(|token| !token.is_empty())
+                .collect();
+            if tokens.len() > 1 {
+                tokens.sort_unstable();
+                tokens.dedup();
+                insert_matches(&tokens)?;
             }
-            insert_matches(&parts.join(" AND "), &filter_params)?;
         }
         if direct {
             return Ok(());
