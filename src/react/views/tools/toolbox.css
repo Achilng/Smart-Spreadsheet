@@ -82,6 +82,7 @@
 .rt-drop .rt-card { padding:20px; border:1px dashed var(--border-hover); border-radius:var(--radius-m); }
 .rt-drop.is-dragging .rt-card,.rt-source-drop.is-dragging { outline-color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
 .rt-image-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; }
+.rt-image-grid[data-windowed] { grid-auto-rows:max-content; overflow-anchor:none; }
 .rt-image-result { min-width:0; overflow:hidden; border:0; border-radius:var(--radius-s); background:transparent; padding:0 0 10px; display:flex; flex-direction:column; gap:4px; text-align:left; transition:background var(--dur-fast) var(--ease-out); }
 .rt-image-result:hover { background:var(--hover-wash); }
 .rt-image-result .r-image { width:100%; aspect-ratio:1; margin-bottom:6px; border-radius:var(--radius-s); overflow:hidden; }
