@@ -215,7 +215,10 @@ export async function ensurePage(page: number): Promise<void> {
   const requestGeneration = generation;
   const query = { ...state.query, tags: [...state.query.tags], filters: structuredClone(state.query.filters) };
   try {
-    const result = await enqueue(() => requestGeneration === generation, () => queryRows({ ...query, offset: page * PAGE_SIZE, limit: PAGE_SIZE }));
+    const result = await enqueue(
+      () => requestGeneration === generation && (replacing || visiblePages.has(page)),
+      () => queryRows({ ...query, offset: page * PAGE_SIZE, limit: PAGE_SIZE }),
+    );
     if (!result || requestGeneration !== generation || useRows.getState().error) return;
     const current = useRows.getState();
     let pages: Map<number, RowRecord[]>;

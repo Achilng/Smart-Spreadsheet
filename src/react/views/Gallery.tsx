@@ -66,6 +66,7 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
   const retryPage = failedPage !== undefined && onLoad ? () => onLoad(failedPage) : retry;
   const first = indices[0] ?? 0;
   const last = indices[indices.length - 1] ?? -1;
+  const pendingStep = useRef<{ from: HTMLButtonElement; index: number; resetToken: number } | null>(null);
   useLayoutEffect(() => { if (!loading && !refreshing && last >= first) rememberRange(first, last); }, [positionKey, first, last, loading, refreshing, size.top, layout]);
   useEffect(() => {
     if (!pageKey || refreshing || loading) return;
@@ -75,7 +76,11 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
       for (const page of visible) {
         if (!pages?.has(page) && !pageErrors?.has(page)) onLoad(page);
       }
-    } else ensureVisibleRowPages(visible);
+    } else {
+      // A keyboard step can need an adjacent page outside the rendered range.
+      if (pendingStep.current) visible.push(Math.floor(pendingStep.current.index / PAGE_SIZE));
+      ensureVisibleRowPages(visible);
+    }
   }, [pageKey, refreshing, loading, onLoad, pages, pageErrors]);
   const visibleIds = indices.map(index => pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE]?.id).filter((id): id is number => id !== undefined).join(",");
   useEffect(() => {
@@ -84,7 +89,6 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
     vibeStatuses.retain(ids);
   }, [visibleIds]);
 
-  const pendingStep = useRef<{ from: HTMLButtonElement; index: number; resetToken: number } | null>(null);
   const cancelStep = () => { pendingStep.current = null; };
   const finishStep = (event?: KeyboardEvent<HTMLDivElement>) => {
     const step = pendingStep.current;
