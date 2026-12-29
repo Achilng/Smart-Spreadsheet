@@ -4,12 +4,13 @@ use std::hash::{Hash, Hasher};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use image::{DynamicImage, ImageFormat, ImageReader};
 use thiserror::Error;
 
 use crate::db::{DatabaseError, RowImageLocator};
+use crate::fsx::{TemporaryFile, unique_sibling_path};
 use crate::memory::DecodePermit;
 use crate::storage::{DataDirectory, ImageSource, StorageError, image_sources};
 
@@ -302,31 +303,23 @@ fn write_cache_atomically(path: &Path, bytes: &[u8]) -> Result<bool, RowImageErr
     if path.is_file() {
         return Ok(false);
     }
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("缩略图缓存路径没有父目录"))?;
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temporary = parent.join(format!(".thumbnail-{}-{nonce}.tmp", std::process::id()));
+    let temporary = unique_sibling_path(path, "thumbnail");
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temporary)?;
-    file.write_all(bytes)?;
-    // 缩略图是可重建的派生数据；关闭句柄后原子改名即可，不为每张图强制刷新磁盘缓存。
+    let mut guard = TemporaryFile::new(temporary.clone());
+    let written = file.write_all(bytes);
+    // 缩略图可重建，关闭句柄后原子改名即可，不为每张图强制刷新磁盘缓存。
     drop(file);
+    written?;
     match fs::rename(&temporary, path) {
-        Ok(()) => Ok(true),
-        Err(error) => {
-            let _ = fs::remove_file(&temporary);
-            if path.is_file() {
-                Ok(false)
-            } else {
-                Err(error.into())
-            }
+        Ok(()) => {
+            guard.commit();
+            Ok(true)
         }
+        Err(_) if path.is_file() => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }
 
