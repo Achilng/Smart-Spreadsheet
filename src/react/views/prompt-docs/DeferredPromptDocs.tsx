@@ -10,7 +10,7 @@ class DocumentBoundary extends Component<{ children: ReactNode }, { failed: bool
   render() {
     return this.state.failed ? <div className="r-state-message" role="alert" style={{ flex: 1 }}>
       <p>提示词文档未能打开，请重新打开应用后重试。</p>
-      <Button onClick={() => useWorkspace.getState().setView("gallery")}>返回画廊</Button>
+      <Button onClick={() => useWorkspace.getState().setView("gallery")}>返回图库</Button>
     </div> : this.props.children;
   }
 }

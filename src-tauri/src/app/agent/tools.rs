@@ -44,7 +44,7 @@ pub const GROUPS: &[ToolGroup] = &[
         key: "mainWindow",
         label: "主窗口控制",
         summary: "勾选图片、设置搜索/TAG/去重等筛选、切换视图与排序、打开某个分组或某张图的详情、打开图片对比窗口",
-        guide: "- 只要求勾选时用 set_main_selection；要设置搜索框、TAG、画师串、去重、只看单画师、只看有 VIBE 等筛选控件时用 set_main_filters。\n- control_main_window 可切换视图（画廊/分组/重复/素材/提示词）、排序、重复视图的去重方式，打开某个分组、在详情面板显示某张图、清空筛选并在画廊定位某张图，或打开图片对比窗口（A 必填、B 可选；要切对比关系、运行自定义对比或自己读对比结果，加载 compare 工具组）。\n- 这些操作只改界面不改数据，不需要预演；发出后可再调用 get_main_window_state 确认结果。定位图片会清空用户当前的筛选，用之前先说一声。",
+        guide: "- 只要求勾选时用 set_main_selection；要设置搜索框、TAG、画师串、去重、只看单画师、只看有 VIBE 等筛选控件时用 set_main_filters。\n- control_main_window 可切换视图（图库/分组/重复项/素材/文档）、排序、重复视图的去重方式，打开某个分组、在详情面板显示某张图、清空筛选并在图库定位某张图，或打开图片对比窗口（A 必填、B 可选；要切对比关系、运行自定义对比或自己读对比结果，加载 compare 工具组）。\n- 这些操作只改界面不改数据，不需要预演；发出后可再调用 get_main_window_state 确认结果。定位图片会清空用户当前的筛选，用之前先说一声。",
         tools: &["set_main_selection", "set_main_filters", "control_main_window"],
     },
     ToolGroup {
@@ -322,7 +322,7 @@ field 取 positive / character / negative。caseSensitive 必须明确给出。�
             "limit": {"type": "integer"},
             "offset": {"type": "integer"}
         }), &["target"]),
-        tool("view_images", "真正查看图库图片画面（需要模型支持图片输入）。一次最多 16 张，按 rowIds 顺序展示。1~2 张时逐张给你画廊预览（长边约 1024）；3 张及以上拼成一张总览图，每格下方标着 #图片编号，单格分辨率较低。只看 1 张时可以加 detail=high 读原图高清（长边最多 3072），或用 crop 按原图像素裁切局部（左上角为 0,0，原图尺寸见 find_rows 的 width/height），用来看清小字、手、水印等细节。图片会在工具结果之后作为一条单独的消息附上。", json!({
+        tool("view_images", "真正查看图库图片画面（需要模型支持图片输入）。一次最多 16 张，按 rowIds 顺序展示。1~2 张时逐张给你图库预览（长边约 1024）；3 张及以上拼成一张总览图，每格下方标着 #图片编号，单格分辨率较低。只看 1 张时可以加 detail=high 读原图高清（长边最多 3072），或用 crop 按原图像素裁切局部（左上角为 0,0，原图尺寸见 find_rows 的 width/height），用来看清小字、手、水印等细节。图片会在工具结果之后作为一条单独的消息附上。", json!({
             "rowIds": {"type": "array", "items": {"type": "integer"}, "description": "要查看的图片 id，最多 16 个"},
             "detail": {"type":"string","enum":["standard","high"],"description":"只在 rowIds 只有 1 张时可用：读原图，standard 长边最多 2000，high 最多 3072"},
             "crop": {"type":"object","description":"只在 rowIds 只有 1 张时可用：原图像素坐标的裁切框","properties": {
@@ -388,13 +388,13 @@ field 取 positive / character / negative。caseSensitive 必须明确给出。�
             "untaggedOnly": {"type": "boolean"},
             "hideGrouped": {"type": "boolean"}
         }), &[]),
-        tool("control_main_window", "操作主窗口界面（不改数据）：切换视图、排序、重复视图的去重方式，展开某个分组，在详情面板显示某张图，清空筛选并在画廊定位某张图，或打开图片对比窗口。可一次给多个。", json!({
-            "viewMode": {"type":"string","enum":["gallery","group","duplicates","materials","promptDocs"],"description":"画廊/分组/重复/素材/提示词"},
+        tool("control_main_window", "操作主窗口界面（不改数据）：切换视图、排序、重复视图的去重方式，展开某个分组，在详情面板显示某张图，清空筛选并在图库定位某张图，或打开图片对比窗口。可一次给多个。", json!({
+            "viewMode": {"type":"string","enum":["gallery","group","duplicates","materials","promptDocs"],"description":"图库/分组/重复项/素材/文档"},
             "sort": {"type":"string","enum":["oldest","newest","recentlyUpdated"]},
             "duplicatesMode": {"type":"string","enum":["artists","positivePrompt","vibes"],"description":"重复视图按什么分组，会自动切到重复视图"},
             "openGroupId": {"type":"integer","description":"切到分组视图并展开这个分组"},
             "openDetailRowId": {"type":"integer","description":"在详情面板显示这张图（不改筛选）"},
-            "locateRowId": {"type":"integer","description":"清空筛选，切到画廊并滚动到这张图"},
+            "locateRowId": {"type":"integer","description":"清空筛选，切到图库并滚动到这张图"},
             "compare": {"type":"object","description":"打开图片对比窗口；要切关系或运行自定义对比用 compare 工具组的 control_compare_window","properties":{"rowId":{"type":"integer","description":"参考图 A"},"targetRowId":{"type":"integer","description":"可选的对比图 B"}},"required":["rowId"],"additionalProperties":false}
         }), &[]),
         tool("compare_images", "以 rowId 为参考图 A 查对比结果（只读数据，不碰任何窗口），返回结果图片和每张相对 A 的差别。用法见 compare 工具组说明。", json!({

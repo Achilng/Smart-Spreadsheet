@@ -85,7 +85,7 @@ export function SideBySide({ initialTab = "positive", sample, target, relation, 
   }, []);
   async function locate(rowId: number) {
     try { await openRowInMainWindow(rowId); }
-    catch (error) { notify(`无法在主画廊定位：${String(error)}`, "error"); }
+    catch (error) { notify(`无法在主图库定位：${String(error)}`, "error"); }
   }
   return <>
     <div className="rc-side">
@@ -108,7 +108,7 @@ export function SideBySide({ initialTab = "positive", sample, target, relation, 
             return <CompareRowContextMenu row={pane.row} key={pane.mark}><figure className={`pane ${pane.mark === "B" ? "target" : ""}`}>
               <figcaption><span className="mark">{pane.mark}</span><strong>{pane.label}</strong><span className="resolution">{rowResolution(pane.row) || "尺寸未知"}</span></figcaption>
               <div className="pane-media"><PaneImage key={pane.row.id} row={pane.row} />{badge && <span className={`version-badge ${badge.className}`}>{badge.label}</span>}<button className="image-open" disabled={!hasImage} onClick={() => setOriginalRow(pane.row)} aria-label={`查看${pane.mark === "A" ? "样本" : "目标"}原图`}>{hasImage && <span className="original-hint"><Maximize2 size={13} />查看原图</span>}</button></div>
-              <div className="pane-footer"><p data-tooltip={pane.row.imagePath || undefined}>{pane.row.note?.trim() || rowFileName(pane.row) || `#${pane.row.id}`}</p><button onClick={() => void locate(pane.row.id)} data-tooltip="在主画廊定位" aria-label={`在主画廊定位${pane.mark === "A" ? "样本" : "目标"}`}><Crosshair size={13} />定位</button></div>
+              <div className="pane-footer"><p data-tooltip={pane.row.imagePath || undefined}>{pane.row.note?.trim() || rowFileName(pane.row) || `#${pane.row.id}`}</p><button onClick={() => void locate(pane.row.id)} data-tooltip="在主图库定位" aria-label={`在主图库定位${pane.mark === "A" ? "样本" : "目标"}`}><Crosshair size={13} />定位</button></div>
             </figure></CompareRowContextMenu>;
           })}</div>
           {film && film.rows.length > 1 && <CompareFilmstrip rows={film.rows} currentId={target.id} more={film.more} onPick={onPick} onNearEnd={onLoadMore} />}

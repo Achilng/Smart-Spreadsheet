@@ -86,7 +86,7 @@ export function useWorkspaceLifecycle(): void {
     retain(listen<{ sampleId: number; requestId: string }>("compare://pick-target", ({ payload }) => {
       if (disposed) return;
       if (useTasks.getState().busy || useMaterials.getState().editorOpen) {
-        notify("请先完成当前操作，再到画廊选择对比目标。");
+        notify("请先完成当前操作，再到图库选择对比目标。");
         return;
       }
       startGalleryPick({ kind: "compare", sampleId: payload.sampleId, onFinish: row => {

@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Bookmarks } from "./Bookmarks";
-import { ArrowLeft, ArrowRight, CornerDownLeft, Crosshair, Grid2X2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, CornerDownLeft, Crosshair, MessagesSquare } from "lucide-react";
 import { useWorkspace } from "../state/workspace";
 import { setQuery, useLibrary, useRows } from "../state/library";
 import { errorText, formatCount } from "../../lib/utils/format";
-import { openMultiWindow } from "../../lib/windows/multi";
+import { openAgentWindow } from "../../lib/api/agent";
 import { Button, Hint, SearchField } from "../ui/controls";
 import { WindowControls } from "../ui/WindowControls";
 import { locateImage, navigateHistory, useNavigation } from "../state/navigation";
 import { searchRowId } from "../../lib/utils/library-query";
 import { useGalleryPick } from "../state/gallery-pick";
-import { selectedCount, useSelection } from "../state/selection";
 import { notify } from "../state/notices";
 import { setMaterialSearch, useMaterials } from "../state/materials";
 import { listenLlmProgress, useLlmProgress } from "../state/llm";
@@ -24,7 +23,6 @@ export function TopBar() {
   }, []);
   const view = useWorkspace(state => state.viewMode);
   const total = useLibrary(state => state.snapshot?.library?.rowCount ?? 0);
-  const selected = useSelection(selectedCount);
   const rowSearch = useRows(state => state.query.search);
   const materialSearch = useMaterials(state => state.search);
   const materialMode = view === "materials";
@@ -61,10 +59,10 @@ export function TopBar() {
       </div>
     </div>
     {view === "promptDocs" ? <div data-tauri-drag-region /> : <SearchField placeholder={materialMode ? "搜索素材名称 / 文本内容…" : "搜索编号 / 文件名 / 提示词 / 画师…"} aria-label={materialMode ? "搜索素材名称和文本" : "搜索编号、文件名、提示词和画师"} value={input}
-      data-tooltip={materialMode ? undefined : "输入数字优先显示同编号图片，输入 #202 只查编号。按回车在画廊中定位。"}
+      data-tooltip={materialMode ? undefined : "输入数字优先显示同编号图片，输入 #202 只查编号。按回车在图库中定位。"}
       endAction={hit && <button className="r-search-locate" type="button" disabled={navigation.restoring}
-        data-tooltip={`${hit.outside ? `#${hit.id} 不在当前筛选范围内，` : ""}在完整画廊中定位 #${hit.id}（Enter）`}
-        aria-label={`在画廊中定位 #${hit.id}`} onMouseDown={event => event.preventDefault()} onClick={() => void locateImage(hit.id)}>
+        data-tooltip={`${hit.outside ? `#${hit.id} 不在当前筛选范围内，` : ""}在完整图库中定位 #${hit.id}（Enter）`}
+        aria-label={`在图库中定位 #${hit.id}`} onMouseDown={event => event.preventDefault()} onClick={() => void locateImage(hit.id)}>
         <Crosshair size={14} /><span>{hit.outside ? "在图库中定位" : `定位 #${hit.id}`}</span><CornerDownLeft size={12} />
       </button>}
       onChange={event => { setInput(event.target.value); if (!composing.current) schedule(event.target.value); }}
@@ -82,9 +80,11 @@ export function TopBar() {
     <div className="r-topbar-end" data-tauri-drag-region>{llm && (llm.running || llm.message) && <span className="r-llm-status" role="status" data-tooltip={llm.message || `正在进行 ${llm.inFlight} 个请求；详细任务在工具箱 → LLM提取`}>
       {llm.running ? `画风提取 ${llm.done} / ${llm.total}${llm.failed ? ` · 失败 ${llm.failed}` : ""}` : "LLM提取需要处理"}
     </span>}
-      {!materialMode && view !== "promptDocs" && <Hint text={selected ? `用勾选的 ${formatCount(selected)} 张图做多维对比` : "没有勾选图片，将用当前筛选出的全部图片做多维对比"}>
-        <Button className="r-open-multi" onClick={() => void openMultiWindow().catch(error => notify(`无法打开多维对比：${errorText(error)}`, "error"))}><Grid2X2 size={15} />多维对比</Button>
-      </Hint>}
+      <Button variant="ghost" className="r-open-agent" disabled={!total}
+        data-tooltip={total ? "整理助手 · 用对话批量整理图片" : "导入图片后即可使用整理助手"}
+        onClick={() => void openAgentWindow().catch(error => notify(`无法打开整理助手：${errorText(error)}`, "error"))}>
+        <MessagesSquare size={16} />助手
+      </Button>
       <WindowControls /></div>
   </header>;
 }

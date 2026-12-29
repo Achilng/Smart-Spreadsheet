@@ -67,7 +67,7 @@ export function CompareWindow() {
     try {
       await emitTo("main", "compare://pick-target", { sampleId: state.sample.row.id, requestId });
       await focusMainWindow();
-    } catch (error) { notify(`无法打开主画廊：${String(error)}`, "error"); }
+    } catch (error) { notify(`无法打开主图库：${String(error)}`, "error"); }
   }
   const results = useRef<HTMLElement>(null);
   const lastTarget = useRef<number | null>(null);
@@ -152,7 +152,7 @@ export function CompareWindow() {
                     <nav className="relation-nav" aria-label="对比关系">
                       {tabs.map(tab => tabButton(tab.key, tab.label, tab.hint, tab.icon, () => void selectCompareTab(tab.key)))}
                       {tabButton("custom", "自定义对比", "自己选要比较哪一项、哪些条件要和 A 一致", ListFilter, () => void selectCompareTab("custom"))}
-                      <button type="button" className="relation-manual" data-tooltip="到主画廊挑一张图作为 B" onClick={() => void chooseTarget()}><MousePointer2 size={16} /><span>手动选择 B</span></button>
+                      <button type="button" className="relation-manual" data-tooltip="到主图库挑一张图作为 B" onClick={() => void chooseTarget()}><MousePointer2 size={16} /><span>手动选择 B</span></button>
                     </nav>
                     <SamplePrompts key={sample.row.id} row={sample.row} />
                   </aside>

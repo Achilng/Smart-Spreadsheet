@@ -82,7 +82,7 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
     thumbnails.retain(ids);
     vibeStatuses.retain(ids);
   }, [visibleIds]);
-  return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图片画廊"} aria-busy={loading || refreshing} onScroll={onScroll}>
+  return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图库"} aria-busy={loading || refreshing} onScroll={onScroll}>
     {loading ? <div className="r-state-message" role="status">正在加载图片…</div> : error && total === 0 ? <div className="r-state-message"><p>{error}</p><Button onClick={retryPage}>重试</Button></div>
       : total === 0 ? <EmptyRowResults />
       : layout && <div className="r-gallery-spacer" style={{ height: layout.spacerHeight }}>{indices.map(index => {

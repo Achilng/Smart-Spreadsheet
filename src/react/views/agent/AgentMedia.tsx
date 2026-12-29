@@ -39,7 +39,7 @@ async function saveRowImageAs(id: number) {
 
 async function showRowInGallery(id: number) {
   try { await openRowInMainWindow(id); }
-  catch (error) { notify(`没能在画廊中显示：${errorText(error)}`, "error"); }
+  catch (error) { notify(`没能在图库中显示：${errorText(error)}`, "error"); }
 }
 
 /** Replaces the browser's own menu on library images shown in the agent window. */
@@ -48,7 +48,7 @@ function RowImageMenu({ id, children }: { id: number; children: ReactElement }) 
     { label: "复制图片", action: () => void copyRowImage(id) },
     { label: "复制图片路径", action: () => void copyRowPath(id) },
     { label: "将图像另存为", action: () => void saveRowImageAs(id) },
-    { label: "在画廊中查看", separator: true, action: () => void showRowInGallery(id) },
+    { label: "在图库中查看", separator: true, action: () => void showRowInGallery(id) },
   ];
   return <RightClickMenu items={items}>{children}</RightClickMenu>;
 }

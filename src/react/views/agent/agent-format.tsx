@@ -61,7 +61,7 @@ const TOOL_GROUP_LABELS: Record<string, string> = {
   mainWindow: "主窗口控制", library: "分组 / TAG 管理", automation: "自动规则", records: "素材与导入记录", attachments: "聊天附件", sql: "只读 SQL 查询",
   similar: "以图搜图", styleExtraction: "LLM 提取画师串", export: "导出", compare: "图片对比", content: "写素材 / 提示词文档",
 };
-const VIEW_LABELS: Record<string, string> = { gallery: "画廊", group: "分组", duplicates: "重复", materials: "素材", promptDocs: "提示词" };
+const VIEW_LABELS: Record<string, string> = { gallery: "图库", group: "分组", duplicates: "重复项", materials: "素材", promptDocs: "文档" };
 const SORT_LABELS: Record<string, string> = { timeAsc: "按导入先后", timeDesc: "最新在前", recentlyUpdated: "最近修改在前" };
 
 /** One-line result for the "tools" and "control" step displays. */

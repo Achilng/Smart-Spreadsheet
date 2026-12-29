@@ -16,7 +16,7 @@ export function GalleryPicker() {
   const canChoose = row && !isSample && !loading && !busy && (compare || row.imagePath || row.storedImagePath);
   const title = compare ? "选择对比目标 B" : `为${pick.label}选择图片`;
   return <section className="rm-gallery-pick" aria-label={compare ? title : "素材选图"}>
-    <div><strong>{title}</strong><span>{isSample ? "这是参考样本 A，请选择另一张图片" : row ? `已选：${rowFileName(row) ?? `图片 ${row.id}`}` : compare ? "点击画廊图片预览，选好后开始对比" : "点击画廊图片预览，选好后返回素材编辑"}</span></div>
+    <div><strong>{title}</strong><span>{isSample ? "这是参考样本 A，请选择另一张图片" : row ? `已选：${rowFileName(row) ?? `图片 ${row.id}`}` : compare ? "点击图库图片预览，选好后开始对比" : "点击图库图片预览，选好后返回素材编辑"}</span></div>
     <div className="rm-actions"><Button onClick={() => finishGalleryPick()}>{compare ? "取消，返回对比" : "取消选图，返回编辑"}</Button><Button variant="primary" disabled={!canChoose} onClick={() => { if (canChoose) finishGalleryPick(row); }}>{compare ? "使用这张图作为 B" : "使用所选图片"}</Button></div>
   </section>;
 }

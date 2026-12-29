@@ -1,9 +1,9 @@
 import { useBookmarkActions } from "./use-bookmark-actions";
 import { useState, type ReactElement } from "react";
 import { ContextMenu } from "radix-ui";
-import { selectedRowIds, type RowRecord, type RowSelection } from "../../lib/api";
+import { type RowRecord, type RowSelection } from "../../lib/api";
 import { openCompareWindow } from "../../lib/windows/compare";
-import { openMultiWindow } from "../../lib/windows/multi";
+import { compareMultiple, comparePair } from "../state/comparison-actions";
 import { errorText, formatCount } from "../../lib/utils/format";
 import { copyRowFilePath, copyRowPrompt, filterByArtists, requestDelete, requestGroupAssign, requestPromptEdit, requestTagEdit, selectSameArtists, showRowInExplorer } from "../state/row-actions";
 import { isSelected, selectedCount, selectionDto, setExplicitSelection, useSelection } from "../state/selection";
@@ -50,14 +50,11 @@ function RowMenuContent({ row, target, albumKey, index }: { row: RowRecord; targ
       <ContextMenu.Separator className="r-menu-separator" />
       {action(target.count === 2 ? "对比这两张" : "对比", async () => {
         try {
-          if (target.count === 2) {
-            const ids = target.selection.kind === "explicit" ? target.selection.rowIds : await selectedRowIds(target.selection);
-            if (ids.length !== 2) throw new Error("选区已变化，请重新选择两张图片。");
-            await openCompareWindow(ids[0], ids[1]);
-          } else await openCompareWindow(row.id);
+          if (target.count === 2) await comparePair(target.selection);
+          else await openCompareWindow(row.id);
         } catch (error) { notify(`打开对比窗口失败：${errorText(error)}`, "error"); }
       })}
-      <ContextMenu.Item className="r-menu-item" onSelect={() => void openMultiWindow().catch(error => notify(`无法打开多维对比：${errorText(error)}`, "error"))}>
+      <ContextMenu.Item className="r-menu-item" onSelect={compareMultiple}>
         {selectedCount(useSelection.getState()) ? "用选中的图做多维对比" : "用筛选出的全部图片做多维对比"}
       </ContextMenu.Item>
       {action("只看当前画师串", () => filterByArtists(row.artists ?? ""), !row.artists?.trim())}

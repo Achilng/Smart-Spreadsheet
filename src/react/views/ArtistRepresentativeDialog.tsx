@@ -11,7 +11,7 @@ export function ArtistRepresentativeDialog() {
     footer={<><Button disabled={busy} onClick={closeRepresentativeConflict}>取消</Button>
       {conflict?.representativeId != null && <Button disabled={busy} onClick={() => void revealArtistRepresentative()}>查看已标记图片</Button>}
       <Button variant="primary" disabled={busy || !conflict} onClick={() => { if (conflict) void markArtistRepresentative(conflict.row, true, conflict.representativeId); }}>替换为当前图片</Button></>}>
-    <p>查看已标记图片会清除当前图片筛选，跳转到画廊并高亮该图片。替换后，旧图片的代表图标记会自动取消。</p>
+    <p>查看已标记图片会清除当前图片筛选，跳转到图库并高亮该图片。替换后，旧图片的代表图标记会自动取消。</p>
     {error && <p role="alert" className="r-field-error">{error}</p>}
   </Modal>;
 }

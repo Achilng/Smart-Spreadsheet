@@ -1,11 +1,13 @@
-import { Eye, Grid2X2, Lock, SlidersHorizontal, X } from "lucide-react";
+import { compareMultiple } from "../state/comparison-actions";
+import { selectedCount, useSelection } from "../state/selection";
+import { Ellipsis, Eye, Grid2X2, Lock, SlidersHorizontal, X } from "lucide-react";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { clearFilters, hasActiveFilters, setQuery, useRows } from "../state/library";
 import { useWorkspace } from "../state/workspace";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { formatCount } from "../../lib/utils/format";
-import { Button, Hint, Slider } from "../ui/controls";
+import { Button, Hint, Menu, Slider, type MenuItem } from "../ui/controls";
 import { ImageSortMenu } from "../ui/ImageSortMenu";
 import { libraryFilterLabel } from "../../lib/utils/library-filters";
 import { useGroups } from "../state/groups";
@@ -202,6 +204,19 @@ export function CanvasSizeControl() {
     <Grid2X2 size={15} aria-hidden="true" /></div>;
 }
 
+export function ImageActionsMenu() {
+  const view = useWorkspace(state => state.viewMode);
+  const count = useSelection(selectedCount);
+  const inGroup = useGroups(state => state.layout === "shelf" && state.expanded.length > 0);
+  const scope = view === "duplicates" ? "主窗口筛选结果，不限于重复图片"
+    : view === "group" && inGroup ? "当前分组的筛选结果" : "当前筛选结果";
+  const items: MenuItem[] = [
+    { label: "多维对比", hint: count ? `使用已选的 ${formatCount(count)} 张图片` : `使用${scope}`, action: compareMultiple },
+  ];
+  if (view === "gallery") items.push({ label: "查看重复项", action: () => useWorkspace.getState().setView("duplicates") });
+  return <Menu trigger={<Button variant="ghost" size="icon" aria-label="更多图片操作" data-tooltip="更多图片操作"><Ellipsis size={18} /></Button>} items={items} />;
+}
+
 export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const view = useWorkspace(state => state.viewMode);
   const query = useRows(state => state.query);
@@ -213,5 +228,6 @@ export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
     <CanvasSizeControl />
     <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
     <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
+    <ImageActionsMenu />
   </div></header></div>;
 }
