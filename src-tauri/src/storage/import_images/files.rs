@@ -2,133 +2,25 @@ use super::types::ImageImportError;
 use crate::db::SourceType;
 use crate::fsx::{TemporaryFile, replace_output_file, unique_sibling_path};
 use crate::pipeline::scan::SourceImage;
-use crate::pipeline::{cancel, parallel};
 use crate::storage::DataDirectory;
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-struct StagedCopy {
-    target: PathBuf,
-    temporary: PathBuf,
-    guard: TemporaryFile,
-}
-
-impl StagedCopy {
-    fn prepare(
-        directory: &DataDirectory,
-        (source, relative): (&SourceImage, &str),
-    ) -> std::io::Result<Self> {
-        let target = directory.root().join(relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let temporary = unique_sibling_path(&target, "image-update");
-        let guard = TemporaryFile::new(temporary.clone());
-        fs::copy(&source.absolute_path, &temporary)?;
-        Ok(Self {
-            target,
-            temporary,
-            guard,
-        })
-    }
-
-    fn replace(mut self) -> std::io::Result<()> {
-        replace_output_file(&self.temporary, &self.target)?;
-        self.guard.commit();
-        Ok(())
-    }
-}
-
-fn canonical_copy_path(path: &Path) -> Option<PathBuf> {
-    let resolved = path.canonicalize().ok()?;
-    #[cfg(windows)]
-    let resolved = PathBuf::from(resolved.to_string_lossy().to_lowercase());
-    Some(resolved)
-}
-
-fn separate_copy_roots<'a>(
+pub(super) fn refresh_stored_copy(
     directory: &DataDirectory,
-    scan_root: &Path,
-    targets: impl Iterator<Item = &'a str>,
-) -> bool {
-    let Some(source) = canonical_copy_path(scan_root) else {
-        return false;
-    };
-    let mut parents = HashSet::new();
-    for relative in targets {
-        let Some(parent) = Path::new(relative).parent() else {
-            return false;
-        };
-        if !parents.insert(parent) {
-            continue;
-        }
-        // 批次目录本身也可能是目录联接，不能只比较 files 根目录。
-        let Some(stored) = canonical_copy_path(&directory.root().join(parent)) else {
-            return false;
-        };
-        if source.starts_with(&stored) || stored.starts_with(&source) || cancel::is_requested() {
-            return false;
-        }
+    source: &Path,
+    relative: &str,
+) -> std::io::Result<()> {
+    let target = directory.root().join(relative);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
     }
-    true
-}
-
-pub(super) fn refresh_stored_copies<'a>(
-    directory: &DataDirectory,
-    scan_root: &Path,
-    jobs: impl ExactSizeIterator<Item = (&'a SourceImage, &'a str)> + Clone,
-    mut completed: impl FnMut(&SourceImage, std::io::Result<()>),
-) -> Option<()> {
-    const MAX_ITEMS: usize = 24;
-    const MAX_BYTES: u64 = 16 * 1024 * 1024;
-    // 扫描库内目录时，后一个来源可能依赖上一个替换。先解析目录链接和相对路径。
-    let independent = jobs.len() > 1
-        && separate_copy_roots(directory, scan_root, jobs.clone().map(|(_, target)| target));
-    let mut jobs = jobs.peekable();
-    while let Some(first) = jobs.next() {
-        let mut batch = Vec::with_capacity(MAX_ITEMS);
-        let mut size = first.0.size;
-        batch.push(first);
-        while let Some((image, _)) = jobs.peek() {
-            size = size.saturating_add(image.size);
-            if size > MAX_BYTES || batch.len() >= MAX_ITEMS {
-                break;
-            }
-            batch.push(jobs.next()?);
-        }
-        let fully_staged_batch = if independent && batch.len() > 1 {
-            parallel::parallel_map_cancellable(
-                batch.clone(),
-                parallel::worker_count(batch.len()).min(4),
-                cancel::flag(),
-                |_, job| {
-                    let meta = job.0.absolute_path.symlink_metadata().ok()?;
-                    // 只读副本在取消后可能无法清理，保留逐个复制的行为。
-                    if !meta.is_file() || meta.permissions().readonly() {
-                        return None;
-                    }
-                    StagedCopy::prepare(directory, job).ok()
-                },
-                |_| {},
-            )?
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-        } else {
-            None
-        };
-        let mut ready = fully_staged_batch.unwrap_or_default().into_iter();
-        for job in batch {
-            if cancel::is_requested() {
-                return None;
-            }
-            let file = ready
-                .next()
-                .map_or_else(|| StagedCopy::prepare(directory, job), Ok);
-            completed(job.0, file.and_then(StagedCopy::replace));
-        }
-    }
-    Some(())
+    let temporary = unique_sibling_path(&target, "image-update");
+    let mut guard = TemporaryFile::new(temporary.clone());
+    fs::copy(source, &temporary)?;
+    replace_output_file(&temporary, &target)?;
+    guard.commit();
+    Ok(())
 }
 
 pub(super) fn validate_rejected_directory(

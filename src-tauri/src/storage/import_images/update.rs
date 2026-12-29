@@ -1,4 +1,4 @@
-use super::files::refresh_stored_copies;
+use super::files::refresh_stored_copy;
 use super::metadata::{MetadataInspection, finish_perceptual_hashes, inspect_metadata};
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
@@ -244,33 +244,19 @@ impl DataDirectory {
         let mut updates = Vec::with_capacity(prepared.len());
         let copy_total = prepared.len();
         reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        let mut results = Vec::with_capacity(copy_total);
-        refresh_stored_copies(
-            self,
-            &scan_root,
-            prepared
-                .iter()
-                .map(|(image, _, stored, ..)| (&image.source, stored.as_str())),
-            |source, result| {
-                results.push(result.map(|()| match source_type {
-                    SourceType::Archive => None,
-                    _ => read_file_id(&source.absolute_path),
-                }));
-                let done = results.len();
-                reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
-            },
-        )
-        .ok_or(ImageImportError::UpdateCancelled)?;
-        for ((image, row_id, stored_image_path, content_hash, identity, image_path), copied) in
-            prepared.into_iter().zip(results)
+        // 进度回调期间后续源文件可能被移动或改写，按顺序读取和替换每张图。
+        for (index, (image, row_id, stored_image_path, content_hash, identity, image_path)) in
+            prepared.into_iter().enumerate()
         {
             if cancel::is_requested() {
                 return Err(ImageImportError::UpdateCancelled);
             }
-            let Ok(source_file_id) = copied else {
+            let done = index + 1;
+            if refresh_stored_copy(self, &image.source.absolute_path, &stored_image_path).is_err() {
                 copy_failures += 1;
+                reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
                 continue;
-            };
+            }
             // 缓存键包含文件元数据签名，替换受管副本后旧缓存自动失效，
             // 无需为每一行扫描整个缓存目录；旧文件由统一容量淘汰回收。
             updates.push(ExistingImageUpdate {
@@ -279,7 +265,10 @@ impl DataDirectory {
                 image_path,
                 source_size: i64::try_from(image.source.size).ok(),
                 source_mtime: image.source.modified_nanos,
-                source_file_id,
+                source_file_id: match source_type {
+                    SourceType::Archive => None,
+                    _ => read_file_id(&image.source.absolute_path),
+                },
                 positive_prompt: image.positive_prompt,
                 character_prompt: image.character_prompt,
                 negative_prompt: image.negative_prompt,
@@ -302,6 +291,7 @@ impl DataDirectory {
                 generation_cfg_rescale: image.generation_cfg_rescale,
                 generation_noise_schedule: image.generation_noise_schedule,
             });
+            reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
         }
         // 最后一个可取消检查点：从这里开始进入写库事务，不再响应取消。
         if cancel::is_requested() {
