@@ -158,6 +158,7 @@ pub fn run() {
             app::commands::editing::set_artist_representative,
             app::commands::editing::find_replace_prompt,
             app::commands::editing::prepend_artist,
+            app::commands::editing::apply_prompt_changes,
             app::commands::rows::query_rows,
             app::commands::rows::get_rows_by_ids,
             app::commands::rows::get_row_index,

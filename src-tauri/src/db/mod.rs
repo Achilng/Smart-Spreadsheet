@@ -60,6 +60,7 @@ pub use original_files::{OriginalFileRecord, OriginalFileUpdate};
 pub use library_filters::*;
 pub use migrations::CURRENT_SCHEMA_VERSION;
 pub use prompt_edit::{PromptEditResult, SinglePromptEditResult};
+pub(crate) use prompt_edit::{PromptChanges, PromptEdit, PromptEditWithHistory};
 pub use query::{
     DedupeCluster, DedupeMode, MAX_PAGE_SIZE, RowPage, RowQuery, RowRecord, SortMode, TagMatchMode,
     TagSummary,

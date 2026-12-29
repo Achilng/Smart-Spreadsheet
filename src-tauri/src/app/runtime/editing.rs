@@ -1,5 +1,5 @@
 use super::{AppRuntime, AppRuntimeError};
-use crate::db::{MutableRowState, RowSelection};
+use crate::db::{MutableRowState, PromptChanges, PromptEdit, PromptEditWithHistory, RowSelection};
 
 impl AppRuntime {
     pub(crate) fn set_artist_representative(
@@ -61,20 +61,19 @@ impl AppRuntime {
         self.with_database_mut(|db| db.update_character_prompt(row_id, new_prompt))
     }
 
-    pub(crate) fn find_replace_prompt(
+    pub(crate) fn edit_prompts_with_history(
         &self,
         selection: &RowSelection,
-        find: &str,
-        replace: &str,
-    ) -> Result<crate::db::PromptEditResult, AppRuntimeError> {
-        self.with_database_mut(|db| db.find_replace_prompt(selection, find, replace))
+        edit: PromptEdit,
+    ) -> Result<PromptEditWithHistory, AppRuntimeError> {
+        self.with_database_mut(|db| db.edit_prompts_with_history(selection, edit))
     }
 
-    pub(crate) fn prepend_artist(
+    pub(crate) fn apply_prompt_changes(
         &self,
-        selection: &RowSelection,
-        artist_name: &str,
-    ) -> Result<crate::db::PromptEditResult, AppRuntimeError> {
-        self.with_database_mut(|db| db.prepend_artist(selection, artist_name))
+        changes: &PromptChanges,
+        reverse: bool,
+    ) -> Result<u64, AppRuntimeError> {
+        self.with_database_mut(|db| db.apply_prompt_changes(changes, reverse))
     }
 }
