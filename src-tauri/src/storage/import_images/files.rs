@@ -4,6 +4,7 @@ use crate::fsx::{TemporaryFile, replace_output_file, unique_sibling_path};
 use crate::pipeline::scan::SourceImage;
 use crate::pipeline::{cancel, parallel};
 use crate::storage::DataDirectory;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -39,28 +40,51 @@ impl StagedCopy {
     }
 }
 
-fn separate_copy_roots(scan_root: &Path, files_root: &Path) -> bool {
-    let (Ok(source), Ok(stored)) = (scan_root.canonicalize(), files_root.canonicalize()) else {
+fn canonical_copy_path(path: &Path) -> Option<PathBuf> {
+    let resolved = path.canonicalize().ok()?;
+    #[cfg(windows)]
+    let resolved = PathBuf::from(resolved.to_string_lossy().to_lowercase());
+    Some(resolved)
+}
+
+fn separate_copy_roots<'a>(
+    directory: &DataDirectory,
+    scan_root: &Path,
+    targets: impl Iterator<Item = &'a str>,
+) -> bool {
+    let Some(source) = canonical_copy_path(scan_root) else {
         return false;
     };
-    #[cfg(windows)]
-    let (source, stored) = (
-        PathBuf::from(source.to_string_lossy().to_lowercase()),
-        PathBuf::from(stored.to_string_lossy().to_lowercase()),
-    );
-    !source.starts_with(&stored) && !stored.starts_with(&source)
+    let mut parents = HashSet::new();
+    for relative in targets {
+        let Some(parent) = Path::new(relative).parent() else {
+            return false;
+        };
+        if !parents.insert(parent) {
+            continue;
+        }
+        // 批次目录本身也可能是目录联接，不能只比较 files 根目录。
+        let Some(stored) = canonical_copy_path(&directory.root().join(parent)) else {
+            return false;
+        };
+        if source.starts_with(&stored) || stored.starts_with(&source) || cancel::is_requested() {
+            return false;
+        }
+    }
+    true
 }
 
 pub(super) fn refresh_stored_copies<'a>(
     directory: &DataDirectory,
     scan_root: &Path,
-    jobs: impl ExactSizeIterator<Item = (&'a SourceImage, &'a str)>,
+    jobs: impl ExactSizeIterator<Item = (&'a SourceImage, &'a str)> + Clone,
     mut completed: impl FnMut(&SourceImage, std::io::Result<()>),
 ) -> Option<()> {
     const MAX_ITEMS: usize = 24;
     const MAX_BYTES: u64 = 16 * 1024 * 1024;
     // 扫描库内目录时，后一个来源可能依赖上一个替换。先解析目录链接和相对路径。
-    let independent = jobs.len() > 1 && separate_copy_roots(scan_root, &directory.files_path());
+    let independent = jobs.len() > 1
+        && separate_copy_roots(directory, scan_root, jobs.clone().map(|(_, target)| target));
     let mut jobs = jobs.peekable();
     // 限制未替换的临时副本总量，超过预算的单文件独占一组。
     while let Some(first) = jobs.next() {
