@@ -21,40 +21,55 @@ impl DataDirectory {
         &self,
         progress: impl Fn(StyleSignatureProgress),
     ) -> Result<StyleSignatureProgress, StorageError> {
-        /// 分批落库：中断可续跑（版本标记最后写入），内存占用为常数。
-        const WRITE_BATCH_ROWS: usize = 500;
+        const BATCH_ROWS: usize = 500;
         let mut database = self.open_database()?;
         if database.style_signature_version()? == Some(STYLE_SIGNATURE_VERSION) {
             return Ok(StyleSignatureProgress::default());
         }
-        let prompts = database.all_row_positive_prompts()?;
-        let total = prompts.len();
+        // 固定开始时的行数和最大编号，避免追赶同时导入的新图。
+        let (total, last) = database.style_signature_scope()?;
         progress(StyleSignatureProgress {
+            processed: 0,
             total,
-            ..StyleSignatureProgress::default()
         });
         let progress_step = (total / 200).max(1);
-
-        let mut batch: Vec<(i64, Option<String>)> = Vec::with_capacity(WRITE_BATCH_ROWS.min(total.max(1)));
-        for (index, (row_id, positive_prompt)) in prompts.into_iter().enumerate() {
-            batch.push((
-                row_id,
-                crate::pipeline::style_signature_of(positive_prompt.as_deref()),
-            ));
-            if batch.len() >= WRITE_BATCH_ROWS {
-                database.update_style_signatures(&batch)?;
-                batch.clear();
-            }
-            let processed = index + 1;
-            if processed == total || processed % progress_step == 0 {
-                progress(StyleSignatureProgress { processed, total });
+        let mut processed = 0;
+        let mut next = Some(i64::MIN);
+        let mut batch = Vec::with_capacity(BATCH_ROWS.min(total));
+        while let Some(first) = next.filter(|_| processed < total) {
+            let limit = BATCH_ROWS.min(total - processed);
+            let prompts = database.positive_prompt_batch(first, last, limit as i64)?;
+            next = prompts.last().and_then(|(id, _)| id.checked_add(1));
+            for (row_id, positive_prompt) in prompts {
+                batch.push((
+                    row_id,
+                    crate::pipeline::style_signature_of(positive_prompt.as_deref()),
+                ));
+                if batch.len() == BATCH_ROWS {
+                    database.update_style_signatures(&batch)?;
+                    batch.clear();
+                }
+                processed += 1;
+                if processed == total || processed % progress_step == 0 {
+                    progress(StyleSignatureProgress { processed, total });
+                }
             }
         }
         if !batch.is_empty() {
             database.update_style_signatures(&batch)?;
         }
+        if processed < total {
+            // 回填期间被删除的行不再需要写入。
+            progress(StyleSignatureProgress {
+                processed: total,
+                total,
+            });
+        }
         database.set_style_signature_version(STYLE_SIGNATURE_VERSION)?;
-        Ok(StyleSignatureProgress { processed: total, total })
+        Ok(StyleSignatureProgress {
+            processed: total,
+            total,
+        })
     }
 }
 
