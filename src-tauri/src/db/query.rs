@@ -217,7 +217,7 @@ impl Database {
         let result = read(self, cache.total_count)?;
         // total_changes 也统计本次读取写入的临时表，不能掩盖之前同连接的数据改动。
         if unchanged_before_read {
-            cache.changes = transaction.total_changes();
+            cache.acknowledge_temp_writes(&transaction);
         }
         transaction.commit()?;
         self.query_cache = Some(cache);
@@ -239,16 +239,15 @@ impl Database {
                 }
                 return Ok(cache);
             }
-            other => other,
+            other => other.filter(|cache| cache.changes == transaction.total_changes()),
         };
         let mut grams = cached
             .as_mut()
-            .filter(|cache| normal && cache.changes == transaction.total_changes())
+            .filter(|_| normal)
             .map(|cache| std::mem::take(&mut cache.grams))
             .unwrap_or_default();
 
         if let Some(cache) = cached
-            && cache.changes == transaction.total_changes()
             && let (Some(prefix), Some(word)) = (plain_search(&cache.key), plain_search(&key))
             && word.starts_with(prefix)
             && cache.total_count <= query_total_count(transaction, "rows")? / 4
