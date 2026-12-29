@@ -17,9 +17,11 @@ export interface PromptChanges {
   rows: {
     rowId: number;
     positivePrompt: string;
-    artists: string | null;
-    artistLlm: string | null;
-    newArtists: string | null;
+    originalArtists?: {
+      artists: string | null;
+      artistLlm: string | null;
+      characterHash: string | null;
+    };
   }[];
 }
 
@@ -80,9 +82,13 @@ function checkedPromptEdit(response: PromptEditWithHistory, expected: PromptEdit
   const textOrNull = (value: unknown) => value === null || typeof value === "string";
   if (!matches || !Number.isSafeInteger(response.affectedRows) || !Array.isArray(rows)
     || (canMatchWithoutChange ? rows.length > response.affectedRows : rows.length !== response.affectedRows)
-    || !rows.every((row, i) => Number.isSafeInteger(row?.rowId) && row.rowId > (i ? rows[i - 1].rowId : 0)
-      && typeof row.positivePrompt === "string" && textOrNull(row.artists)
-      && textOrNull(row.newArtists) && textOrNull(row.artistLlm))) {
+    || !rows.every((row, i) => {
+      const original = row?.originalArtists;
+      return Number.isSafeInteger(row?.rowId) && row.rowId > (i ? rows[i - 1].rowId : 0)
+        && typeof row.positivePrompt === "string"
+        && (original === undefined || (textOrNull(original?.artists)
+          && textOrNull(original.artistLlm) && textOrNull(original.characterHash)));
+    })) {
     throw new Error("无法确认批量编辑结果，请刷新资料库后核对。");
   }
   return response;
