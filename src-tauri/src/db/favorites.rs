@@ -15,9 +15,13 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         create_selection_rows(&transaction, selection)?;
-        let updated = transaction.execute(
-            &format!("UPDATE rows SET favorite = ?1 WHERE favorite != ?1 AND id IN (SELECT id FROM {TARGET_ROWS_TABLE})"),
-            [favorite],
+        let updated = super::tags::write_selection_batches(
+            &transaction,
+            &format!(
+                "UPDATE rows SET favorite = ?1 WHERE favorite != ?1
+                 AND id IN (SELECT id FROM {TARGET_ROWS_TABLE} WHERE id BETWEEN ?2 AND ?3)"
+            ),
+            favorite,
         )?;
         drop_selection_tables(&transaction)?;
         transaction.commit()?;
