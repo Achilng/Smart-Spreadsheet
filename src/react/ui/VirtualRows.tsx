@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { GalleryLayoutItem } from "./GalleryMotion";
 import { useReducedMotionPreference } from "./use-reduced-motion";
@@ -7,10 +7,11 @@ import { usePressure } from "../../lib/images/memory-pressure";
 const noStickyRows: number[] = [];
 
 /** Shared windowing for shelves, section headers and image rows in SectionList. */
-export function VirtualRows({ count, itemKey, estimateSize, render, renderCells, layoutKey, stickyRows = noStickyRows, virtualRef }: {
+export function VirtualRows({ count, itemKey, estimateSize, render, renderCells, layoutKey, stickyRows = noStickyRows, virtualRef, onVisibleRows }: {
   count: number; itemKey: (index: number) => string; estimateSize: (index: number) => number;
   render: (index: number) => ReactNode; layoutKey: number | string; stickyRows?: number[];
   virtualRef?: Ref<Virtualizer<HTMLElement, Element>>;
+  onVisibleRows?: (indices: readonly number[]) => () => void;
   renderCells?: (index: number) => { key: string; content: ReactNode; style: CSSProperties; className?: string }[] | undefined;
 }) {
   const reducedMotion = useReducedMotionPreference();
@@ -43,8 +44,10 @@ export function VirtualRows({ count, itemKey, estimateSize, render, renderCells,
     return () => observer.disconnect();
   }, []);
   useImperativeHandle(virtualRef, () => virtual, [virtual]);
+  const items = virtual.getVirtualItems();
+  useEffect(() => onVisibleRows?.(items.map(item => item.index)), [items, onVisibleRows]);
   return <div ref={ref} className="r-virtual-rows" style={{ height: virtual.getTotalSize(), position: "relative" }}>
-    {virtual.getVirtualItems().flatMap(item => {
+    {items.flatMap(item => {
       const cells = renderCells?.(item.index);
       // Keep cards as siblings, like Gallery: changing columns or filters must not
       // move an image to a new React parent and discard its previous layout.
