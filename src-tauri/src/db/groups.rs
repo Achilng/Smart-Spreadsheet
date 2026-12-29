@@ -157,21 +157,24 @@ impl Database {
         require_group(&transaction, target_group_id)?;
         create_selection_rows(&transaction, selection)?;
         let affected_rows = target_row_count(&transaction)?;
-        let predicate =
-            format!("id IN (SELECT id FROM {TARGET_ROWS_TABLE}) AND group_id IS NOT ?1");
         let previous = if capture_history {
             transaction
                 .prepare(&format!(
-                    "SELECT id, group_id FROM rows WHERE {predicate} ORDER BY id"
+                    "SELECT id, group_id FROM rows WHERE group_id IS NOT ?1
+                     AND id IN (SELECT id FROM {TARGET_ROWS_TABLE}) ORDER BY id"
                 ))?
                 .query_map([target_group_id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         } else {
             Vec::new()
         };
-        transaction.execute(
-            &format!("UPDATE rows SET group_id = ?1 WHERE {predicate}"),
-            [target_group_id],
+        super::tags::write_selection_batches(
+            &transaction,
+            &format!(
+                "UPDATE rows SET group_id = ?1 WHERE group_id IS NOT ?1
+                 AND id IN (SELECT id FROM {TARGET_ROWS_TABLE} WHERE id BETWEEN ?2 AND ?3)"
+            ),
+            target_group_id,
         )?;
         drop_selection_tables(&transaction)?;
         transaction.commit()?;
@@ -206,11 +209,15 @@ impl Database {
             .prepare("SELECT id FROM rows WHERE group_id = ?1 ORDER BY id")?
             .query_map([group_id], |row| Ok((row.get(0)?, Some(group_id))))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some(target) = target_group_id {
-            transaction.execute(
-                "UPDATE rows SET group_id = ?1 WHERE group_id = ?2",
-                [target, group_id],
+        {
+            let mut update = transaction.prepare(
+                "UPDATE rows SET group_id = ?1 WHERE group_id = ?2 AND id BETWEEN ?3 AND ?4",
             )?;
+            for members in previous.chunks(super::tags::WRITE_BATCH_SIZE) {
+                let first = members[0].0;
+                let last = members[members.len() - 1].0;
+                update.execute(params![target_group_id, group_id, first, last])?;
+            }
         }
         transaction.execute("DELETE FROM groups WHERE id = ?1", [group_id])?;
         transaction.commit()?;

@@ -486,6 +486,31 @@ pub(super) fn drop_selection_tables(
     ))
 }
 
+pub(super) const WRITE_BATCH_SIZE: usize = 1024;
+
+// 大语句会为触发器改过的每个页面保留一份内存日志。同一事务内按选区
+// 主键升序分段，限制单条语句的日志，同时保持“最近更新”的 ID 顺序。
+pub(super) fn write_selection_batches(
+    transaction: &Transaction<'_>,
+    sql: &str,
+    value: impl rusqlite::ToSql,
+) -> rusqlite::Result<usize> {
+    let mut boundary = transaction.prepare(&format!(
+        "SELECT id FROM {TARGET_ROWS_TABLE} WHERE id >= ?1
+         ORDER BY id LIMIT 1 OFFSET {WRITE_BATCH_SIZE}"
+    ))?;
+    let mut write = transaction.prepare(sql)?;
+    let mut first = i64::MIN;
+    let mut changed = 0;
+    loop {
+        let next: Option<i64> = boundary.query_row([first], |row| row.get(0)).optional()?;
+        let last = next.map_or(i64::MAX, |id| id - 1);
+        changed += write.execute(params![value, first, last])?;
+        let Some(id) = next else { return Ok(changed) };
+        first = id;
+    }
+}
+
 pub(super) fn add_tags(transaction: &Transaction<'_>, tags: &[String]) -> Result<usize, rusqlite::Error> {
     let mut changed = 0;
     for tag in tags {
@@ -495,12 +520,13 @@ pub(super) fn add_tags(transaction: &Transaction<'_>, tags: &[String]) -> Result
             [tag],
             |row| row.get(0),
         )?;
-        changed += transaction.execute(
+        changed += write_selection_batches(
+            transaction,
             &format!(
                 "INSERT OR IGNORE INTO row_tags(row_id, tag_id)
-                 SELECT id, ?1 FROM {TARGET_ROWS_TABLE}"
+                 SELECT id, ?1 FROM {TARGET_ROWS_TABLE} WHERE id BETWEEN ?2 AND ?3 ORDER BY id"
             ),
-            [tag_id],
+            tag_id,
         )?;
     }
     Ok(changed)
@@ -517,13 +543,13 @@ pub(super) fn remove_tags(transaction: &Transaction<'_>, tags: &[String]) -> Res
             )
             .optional()?;
         if let Some(tag_id) = tag_id {
-            changed += transaction.execute(
+            changed += write_selection_batches(
+                transaction,
                 &format!(
-                    "DELETE FROM row_tags
-                     WHERE tag_id = ?1
-                       AND row_id IN (SELECT id FROM {TARGET_ROWS_TABLE})"
+                    "DELETE FROM row_tags WHERE tag_id = ?1
+                     AND row_id IN (SELECT id FROM {TARGET_ROWS_TABLE} WHERE id BETWEEN ?2 AND ?3)"
                 ),
-                params![tag_id],
+                tag_id,
             )?;
         }
     }
