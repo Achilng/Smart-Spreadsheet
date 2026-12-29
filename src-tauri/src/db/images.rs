@@ -107,11 +107,30 @@ impl Database {
 
     /// 画风签名回填候选：全库行的 id 与正向提示词（无提示词行为 None）。
     pub fn all_row_positive_prompts(&self) -> Result<Vec<(i64, Option<String>)>, DatabaseError> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, positive_prompt FROM rows ORDER BY id")?;
+        self.positive_prompt_batch(i64::MIN, i64::MAX, -1)
+    }
+
+    pub(crate) fn style_signature_scope(&self) -> Result<(usize, i64), DatabaseError> {
+        let (count, last): (i64, i64) = self.connection.query_row(
+            "SELECT (SELECT COUNT(*) FROM rows), COALESCE((SELECT MAX(id) FROM rows), 0)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let total = usize::try_from(count).map_err(|_| DatabaseError::CountOverflow)?;
+        Ok((total, last))
+    }
+
+    pub(crate) fn positive_prompt_batch(
+        &self,
+        first: i64,
+        last: i64,
+        limit: i64,
+    ) -> Result<Vec<(i64, Option<String>)>, DatabaseError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, positive_prompt FROM rows WHERE id BETWEEN ?1 AND ?2 ORDER BY id LIMIT ?3",
+        )?;
         Ok(statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([first, last, limit], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
