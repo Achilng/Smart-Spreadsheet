@@ -77,6 +77,7 @@ export function syncGroups(force = false): Promise<void> {
 }
 export const invalidateGroups = () => syncGroups(true);
 export const loadGroupMembers = memberPager.load;
+export const showGroupPages = memberPager.show;
 export function toggleGroup(key: string): void {
   const state = useGroups.getState();
   const expanded = state.expanded.includes(key) ? state.expanded.filter(item => item !== key) : [...state.expanded, key];

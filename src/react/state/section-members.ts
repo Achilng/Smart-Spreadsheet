@@ -55,15 +55,21 @@ export function createSectionPager(adapter: {
   fetch: (key: string, offset: number, limit: number) => Promise<{ rows: RowRecord[]; totalCount: number }>;
 }) {
   let generation = 0, signature = "";
-  const pending = new Map<string, Promise<void>>();
+  const pending = new Map<string, { task: Promise<void>; required: boolean }>();
+  const visible = new Map<string, ReadonlySet<number>>();
   const enqueue = createRequestQueue();
 
-  function load(key: string, page = 0): Promise<void> {
+  function load(key: string, page = 0, required = true): Promise<void> {
     const current = adapter.read(key);
     const request = generation;
     const token = JSON.stringify([key, page]);
     const running = pending.get(token);
-    if (running) return running;
+    if (running) {
+      // A bookmark or retry can claim a queued viewport page. Once requested
+      // explicitly, it must run even if the album scrolls away.
+      if (required) running.required = true;
+      return running.task;
+    }
     if (current && !current.stale && current.pages.has(page)) return Promise.resolve();
     // Refresh page zero first to establish the new count. Keep the old grid
     // mounted during the request so edits don't collapse the scroll area.
@@ -71,7 +77,10 @@ export function createSectionPager(adapter: {
       pages: current?.pages ?? new Map(), ids: new Map(), totalCount: current?.totalCount ?? 0,
       loading: true, errors: new Map(), stale: true,
     });
-    const task = enqueue(() => request === generation, () => adapter.fetch(key, page * PAGE_SIZE, PAGE_SIZE))
+    const task = enqueue(
+      () => request === generation && !!(pending.get(token)?.required || visible.get(key)?.has(page)),
+      () => adapter.fetch(key, page * PAGE_SIZE, PAGE_SIZE),
+    )
       .then(result => {
         const latest = adapter.read(key);
         if (!result || request !== generation || !latest || (page && latest.stale)) return;
@@ -82,9 +91,12 @@ export function createSectionPager(adapter: {
         pages.set(page, result.rows);
         ids.set(page, result.rows.map(row => row.id));
         const limit = { normal: MAX_CACHED_ROW_PAGES, saving: 4, critical: 3 }[usePressure.getState()];
-        // Keep the cover and any loaded neighbour straddling the viewport.
+        // An album can span more pages than the low-memory limit. Evicting a
+        // displayed page would immediately request it again.
         const keep = new Set([0, page]);
-        for (const neighbour of [page - 1, page + 1]) if (pages.has(neighbour)) keep.add(neighbour);
+        for (const neighbour of visible.get(key) ?? [page - 1, page + 1]) {
+          if (pages.has(neighbour)) keep.add(neighbour);
+        }
         trimPageCache(pages, keep, limit);
         adapter.write(key, { pages, ids, totalCount: result.totalCount, loading: false, errors, accessed: performance.now() });
       }).catch(error => {
@@ -92,7 +104,7 @@ export function createSectionPager(adapter: {
         if (request !== generation || !latest) return;
         adapter.write(key, { ...latest, loading: false, errors: new Map(latest.errors).set(page, errorText(error)) });
       }).finally(() => { if (request === generation) pending.delete(token); });
-    pending.set(token, task);
+    pending.set(token, { task, required: required || page === 0 });
     return task;
   }
 
@@ -102,10 +114,22 @@ export function createSectionPager(adapter: {
       signature = next;
       generation++;
       pending.clear();
+      visible.clear();
       adapter.clear(!clear);
       return true;
     },
     load,
+    show(key: string, pages: readonly number[]) {
+      const active = new Set(pages);
+      visible.set(key, active);
+      const current = adapter.read(key);
+      if (!current?.errors.has(0)) {
+        for (const page of active) {
+          if (!current?.pages.has(page) && !current?.errors.has(page)) void load(key, page, false);
+        }
+      }
+      return () => { if (visible.get(key) === active) visible.delete(key); };
+    },
   };
 }
 
