@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { createTag, deleteTag, renameTag } from "../../lib/api";
+import { applyTagChanges, createTag, deleteTag, renameTag, selectedRowIds } from "../../lib/api";
 import { materialIdsForTag, restoreMaterialTag } from "../../lib/api/materials";
 import { errorText } from "../../lib/utils/format";
-import { captureSelectionStates, recordHistory, restoreRowStates } from "../state/history";
+import { recordHistory } from "../state/history";
 import { refreshLibrary } from "../state/library-changes";
 import { setQuery, useRows } from "../state/library";
 import { runTask, useTasks } from "../state/tasks";
@@ -26,10 +26,19 @@ export function TagManagementDialog({ name, mode, onClose }: { name: string; mod
           recordHistory({ label: `重命名 Tag「${name}」`, undo: async () => { await renameTag(to, name); renameFilter(to, name); await refresh(); }, redo: async () => { await renameTag(name, to); renameFilter(name, to); await refresh(); } });
           renameFilter(name, to);
         } else {
-          const before = await captureSelectionStates({ kind: "filtered", tags: [name], tagMode: "and", dedupe: "none", singleArtistOnly: false, artistFilter: "", hasVibe: false, untaggedOnly: false, filters: [], search: "", excludedRowIds: [] });
+          const rowIds = await selectedRowIds({ kind: "filtered", tags: [name], tagMode: "and", dedupe: "none", singleArtistOnly: false, artistFilter: "", hasVibe: false, untaggedOnly: false, filters: [], search: "", excludedRowIds: [] });
           const materialIds = await materialIdsForTag(name);
           if (!await deleteTag(name)) throw new Error("此 Tag 已不存在，请刷新列表。");
-          recordHistory({ label: `删除 Tag「${name}」`, undo: async () => { await createTag(name); await restoreMaterialTag(name, materialIds); await restoreRowStates(before); await refresh(); }, redo: async () => { await deleteTag(name); await refresh(); } });
+          recordHistory({
+            label: `删除 Tag「${name}」`,
+            undo: async () => {
+              await createTag(name);
+              await restoreMaterialTag(name, materialIds);
+              if (rowIds.length) await applyTagChanges({ added: [], removed: [{ tag: name, rowIds }] }, true);
+              await refresh();
+            },
+            redo: async () => { await deleteTag(name); await refresh(); },
+          });
           const tags = useRows.getState().query.tags;
           if (tags.includes(name)) setQuery({ tags: tags.filter(tag => tag !== name) });
         }
