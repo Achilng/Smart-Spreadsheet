@@ -144,42 +144,34 @@ fn phash_of(img: &image::DynamicImage) -> String {
         .resize_exact(DCT_SIZE as u32, DCT_SIZE as u32, FilterType::Triangle)
         .to_luma8();
 
-    let pixels: Vec<f64> = gray.pixels().map(|p| p.0[0] as f64).collect();
+    // 指纹只取左上 8×8 的频率。两个方向共用一张余弦表，保留原来的累加顺序。
+    static COSINES: std::sync::LazyLock<[[f64; DCT_SIZE]; HASH_SIZE]> =
+        std::sync::LazyLock::new(|| {
+            std::array::from_fn(|frequency| {
+                std::array::from_fn(|position| {
+                    ((2.0 * position as f64 + 1.0) * frequency as f64 * std::f64::consts::PI
+                        / (2.0 * DCT_SIZE as f64))
+                        .cos()
+                })
+            })
+        });
 
-    // 2D DCT-II：先对行做 DCT，再对列做 DCT。
-    let mut row_dct = vec![0.0_f64; DCT_SIZE * DCT_SIZE];
-    for y in 0..DCT_SIZE {
-        for u in 0..DCT_SIZE {
+    let mut low_freq = [0.0_f64; HASH_SIZE * HASH_SIZE];
+    let mut column = [0.0_f64; DCT_SIZE];
+    for (u, horizontal) in COSINES.iter().enumerate() {
+        for (y, row) in gray.as_raw().chunks_exact(DCT_SIZE).enumerate() {
             let mut sum = 0.0;
             for x in 0..DCT_SIZE {
-                sum += pixels[y * DCT_SIZE + x]
-                    * ((2.0 * x as f64 + 1.0) * u as f64 * std::f64::consts::PI
-                        / (2.0 * DCT_SIZE as f64))
-                        .cos();
+                sum += f64::from(row[x]) * horizontal[x];
             }
-            row_dct[y * DCT_SIZE + u] = sum;
+            column[y] = sum;
         }
-    }
-
-    let mut dct2 = vec![0.0_f64; DCT_SIZE * DCT_SIZE];
-    for u in 0..DCT_SIZE {
-        for v in 0..DCT_SIZE {
+        for (v, vertical) in COSINES.iter().enumerate() {
             let mut sum = 0.0;
             for y in 0..DCT_SIZE {
-                sum += row_dct[y * DCT_SIZE + u]
-                    * ((2.0 * y as f64 + 1.0) * v as f64 * std::f64::consts::PI
-                        / (2.0 * DCT_SIZE as f64))
-                        .cos();
+                sum += column[y] * vertical[y];
             }
-            dct2[v * DCT_SIZE + u] = sum;
-        }
-    }
-
-    // 取左上 8×8 低频系数（跳过 [0,0] 的 DC 分量）。
-    let mut low_freq = Vec::with_capacity(HASH_SIZE * HASH_SIZE);
-    for y in 0..HASH_SIZE {
-        for x in 0..HASH_SIZE {
-            low_freq.push(dct2[y * DCT_SIZE + x]);
+            low_freq[v * HASH_SIZE + u] = sum;
         }
     }
 
