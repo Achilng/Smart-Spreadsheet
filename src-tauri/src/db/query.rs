@@ -876,14 +876,17 @@ fn duplicate_filter_query(tags: &[String], tag_mode: TagMatchMode, single_artist
 }
 
 impl QueryCache {
-    pub(super) fn matches(
-        &self,
-        transaction: &rusqlite::Transaction<'_>,
-        query: RowQuery,
-    ) -> rusqlite::Result<bool> {
+    pub(super) fn is_current(&self, transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<bool> {
         Ok(self.changes == transaction.total_changes()
-            && self.key == query_cache_key(query)
             && self.data_version == transaction.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?)
+    }
+
+    pub(super) fn count_for(&self, query: RowQuery) -> Option<u64> {
+        (self.key == query_cache_key(query)).then_some(self.total_count)
+    }
+
+    pub(super) fn acknowledge_temp_writes(&mut self, connection: &Connection) {
+        self.changes = connection.total_changes();
     }
 }
 
