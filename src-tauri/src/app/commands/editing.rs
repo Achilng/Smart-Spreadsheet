@@ -1,7 +1,10 @@
 use super::error_text;
 use crate::app::AppRuntime;
-use crate::db::{MutableRowState, PromptEditResult, RowSelection, SinglePromptEditResult};
-use tauri::State;
+use crate::db::{
+    MutableRowState, PromptChanges, PromptEdit, PromptEditWithHistory, RowSelection,
+    SinglePromptEditResult,
+};
+use tauri::{Manager, State};
 
 #[tauri::command]
 pub(crate) fn set_artist_representative(
@@ -88,25 +91,50 @@ pub(crate) fn update_character_prompt(
         .map_err(error_text)
 }
 
-#[tauri::command]
-pub(crate) fn find_replace_prompt(
+async fn edit_prompts(
+    app: tauri::AppHandle,
     selection: RowSelection,
-    find: String,
-    replace: String,
-    runtime: State<'_, AppRuntime>,
-) -> Result<PromptEditResult, String> {
-    runtime
-        .find_replace_prompt(&selection, &find, &replace)
-        .map_err(error_text)
+    edit: PromptEdit,
+) -> Result<PromptEditWithHistory, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppRuntime>()
+            .edit_prompts_with_history(&selection, edit)
+            .map_err(error_text)
+    })
+    .await
+    .map_err(|error| format!("批量编辑提示词中断（{error}）"))?
 }
 
 #[tauri::command]
-pub(crate) fn prepend_artist(
+pub(crate) async fn find_replace_prompt(
+    selection: RowSelection,
+    find: String,
+    replace: String,
+    app: tauri::AppHandle,
+) -> Result<PromptEditWithHistory, String> {
+    edit_prompts(app, selection, PromptEdit::Replace { find, replace }).await
+}
+
+#[tauri::command]
+pub(crate) async fn prepend_artist(
     selection: RowSelection,
     artist_name: String,
-    runtime: State<'_, AppRuntime>,
-) -> Result<PromptEditResult, String> {
-    runtime
-        .prepend_artist(&selection, &artist_name)
-        .map_err(error_text)
+    app: tauri::AppHandle,
+) -> Result<PromptEditWithHistory, String> {
+    edit_prompts(app, selection, PromptEdit::PrefixArtist { artist_name }).await
+}
+
+#[tauri::command]
+pub(crate) async fn apply_prompt_changes(
+    changes: PromptChanges,
+    reverse: bool,
+    app: tauri::AppHandle,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppRuntime>()
+            .apply_prompt_changes(&changes, reverse)
+            .map_err(error_text)
+    })
+    .await
+    .map_err(|error| format!("恢复提示词中断（{error}）"))?
 }

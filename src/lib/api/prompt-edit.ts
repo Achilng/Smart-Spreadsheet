@@ -8,6 +8,25 @@ export interface PromptEditResult {
   affectedRows: number;
 }
 
+type PromptEdit =
+  | { kind: "replace"; find: string; replace: string }
+  | { kind: "prefixArtist"; artistName: string };
+
+export interface PromptChanges {
+  edit: PromptEdit;
+  rows: {
+    rowId: number;
+    positivePrompt: string;
+    artists: string | null;
+    artistLlm: string | null;
+    newArtists: string | null;
+  }[];
+}
+
+interface PromptEditWithHistory extends PromptEditResult {
+  changes: PromptChanges;
+}
+
 export interface SinglePromptEditResult {
   affectedRows: number;
   newArtists: string | null;
@@ -51,17 +70,42 @@ export function updateCharacterPrompt(
   return invoke<SinglePromptEditResult>("update_character_prompt", { rowId, newPrompt });
 }
 
-export function findReplacePrompt(
+function checkedPromptEdit(response: PromptEditWithHistory, expected: PromptEdit): PromptEditWithHistory {
+  const edit = response?.changes?.edit;
+  const matches = expected.kind === "replace"
+    ? edit?.kind === "replace" && edit.find === expected.find && edit.replace === expected.replace
+    : edit?.kind === "prefixArtist" && edit.artistName === expected.artistName;
+  const rows = response?.changes?.rows;
+  const canMatchWithoutChange = expected.kind === "replace" && expected.find === expected.replace;
+  const textOrNull = (value: unknown) => value === null || typeof value === "string";
+  if (!matches || !Number.isSafeInteger(response.affectedRows) || !Array.isArray(rows)
+    || (canMatchWithoutChange ? rows.length > response.affectedRows : rows.length !== response.affectedRows)
+    || !rows.every((row, i) => Number.isSafeInteger(row?.rowId) && row.rowId > (i ? rows[i - 1].rowId : 0)
+      && typeof row.positivePrompt === "string" && textOrNull(row.artists)
+      && textOrNull(row.newArtists) && textOrNull(row.artistLlm))) {
+    throw new Error("无法确认批量编辑结果，请刷新资料库后核对。");
+  }
+  return response;
+}
+
+export async function findReplacePrompt(
   selection: RowSelection,
   find: string,
   replace: string,
-): Promise<PromptEditResult> {
-  return invoke<PromptEditResult>("find_replace_prompt", { selection, find, replace });
+): Promise<PromptEditWithHistory> {
+  const response = await invoke<PromptEditWithHistory>("find_replace_prompt", { selection, find, replace });
+  return checkedPromptEdit(response, { kind: "replace", find, replace });
 }
 
-export function prefixArtistTag(
+export async function prefixArtistTag(
   selection: RowSelection,
   artistName: string,
-): Promise<PromptEditResult> {
-  return invoke<PromptEditResult>("prepend_artist", { selection, artistName });
+): Promise<PromptEditWithHistory> {
+  const response = await invoke<PromptEditWithHistory>("prepend_artist", { selection, artistName });
+  return checkedPromptEdit(response, { kind: "prefixArtist", artistName });
+}
+
+export async function applyPromptChanges(changes: PromptChanges, reverse: boolean): Promise<void> {
+  const restored = await invoke<number>("apply_prompt_changes", { changes, reverse });
+  if (restored !== changes.rows.length) throw new Error("无法确认提示词恢复结果，请刷新资料库后核对。");
 }
