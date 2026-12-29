@@ -637,10 +637,8 @@ impl Database {
 
     pub fn list_tags(&self) -> Result<Vec<TagSummary>, DatabaseError> {
         let mut statement = self.connection.prepare(
-            "SELECT tags.name, COUNT(row_tags.row_id)
+            "SELECT tags.name, (SELECT COUNT(*) FROM row_tags WHERE tag_id = tags.id)
              FROM tags
-             LEFT JOIN row_tags ON row_tags.tag_id = tags.id
-             GROUP BY tags.id, tags.name
              ORDER BY tags.name COLLATE BINARY",
         )?;
         let stored = statement

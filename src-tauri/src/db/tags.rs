@@ -282,12 +282,26 @@ impl Database {
         let transaction = self.connection.transaction()?;
         create_selection_rows(&transaction, selection)?;
         let summaries = {
+            // 小选区按图片查标签。超过一页时，仅在选区不超过全库四分之一且
+            // 关联多于选中图片时这样做，否则让 SQLite 按标签索引聚合，避免大排序。
+            let selected = target_row_count(&transaction)?;
+            let sparse = selected <= u64::from(super::MAX_PAGE_SIZE)
+                || transaction.query_row(
+                    "SELECT (SELECT COUNT(*) FROM rows) >= ?1 * 4
+                        AND EXISTS (SELECT 1 FROM row_tags LIMIT 1 OFFSET ?1)",
+                    [i64::try_from(selected).map_err(|_| DatabaseError::CountOverflow)?],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            let join = if sparse { "CROSS JOIN" } else { "JOIN" };
             let mut statement = transaction.prepare(&format!(
-                "SELECT tags.name, COUNT(target.id)
+                "SELECT tags.name, COALESCE(matches.selected_rows, 0)
                  FROM tags
-                 LEFT JOIN row_tags ON row_tags.tag_id = tags.id
-                 LEFT JOIN {TARGET_ROWS_TABLE} AS target ON target.id = row_tags.row_id
-                 GROUP BY tags.id, tags.name
+                 LEFT JOIN (
+                     SELECT row_tags.tag_id, COUNT(*) AS selected_rows
+                     FROM {TARGET_ROWS_TABLE} AS target
+                     {join} row_tags ON row_tags.row_id = target.id
+                     GROUP BY row_tags.tag_id
+                 ) AS matches ON matches.tag_id = tags.id
                  ORDER BY tags.name COLLATE BINARY"
             ))?;
             statement
