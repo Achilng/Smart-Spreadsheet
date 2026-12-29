@@ -173,6 +173,7 @@ impl Database {
         create_page_rows(
             &self.connection,
             FILTERED_ROWS_TABLE,
+            total_count,
             query.limit,
             offset,
             sort,
@@ -236,8 +237,7 @@ impl Database {
         })
     }
 
-    /// Look up only the bookmarked IDs in the exact order used by the viewport.
-    /// Rank before matching candidates so filters and removals cannot shift the result.
+    /// Use the first surviving bookmark in caller order and its zero-based viewport position.
     pub fn bookmark_position(
         &mut self,
         query: &RowQuery,
@@ -253,6 +253,23 @@ impl Database {
             });
         }
         self.ensure_filtered_rows(query)?;
+        if album_key.is_none() && sort != SortMode::RecentlyUpdated && search_row_id(&query.search).is_none() {
+            let mut matched = self.connection.prepare(&format!(
+                "SELECT 1 FROM {FILTERED_ROWS_TABLE} WHERE id = ?1"
+            ))?;
+            for &id in ids {
+                if matched.exists([id])? {
+                    let before = if sort == SortMode::TimeAsc { "<" } else { ">" };
+                    let position = self.connection.query_row(
+                        &format!("SELECT COUNT(*) FROM {FILTERED_ROWS_TABLE} WHERE id {before} ?1"),
+                        [id],
+                        |row| row.get(0),
+                    )?;
+                    return Ok(Some((id, position)));
+                }
+            }
+            return Ok(None);
+        }
         let order = query_order_sql(sort, Some(query));
         let mut values = Vec::new();
         let predicate = match (album_key, dedupe_identity(mode)) {
@@ -395,16 +412,14 @@ impl Database {
         if !exists {
             return Err(DatabaseError::RowNotFound(row_id));
         }
-        let order_by = sort_order_sql(sort, "rows");
+        let before = match sort {
+            SortMode::TimeAsc => "id < ?1",
+            SortMode::TimeDesc => "id > ?1",
+            SortMode::RecentlyUpdated => "(COALESCE(updated_at, ''), id) >
+                (SELECT COALESCE(updated_at, ''), id FROM rows WHERE id = ?1)",
+        };
         let index: i64 = self.connection.query_row(
-            &format!(
-                "SELECT ordinal - 1
-                 FROM (
-                     SELECT rows.id, ROW_NUMBER() OVER (ORDER BY {order_by}) AS ordinal
-                     FROM rows
-                 )
-                 WHERE id = ?1"
-            ),
+            &format!("SELECT COUNT(*) FROM rows WHERE {before}"),
             [row_id],
             |row| row.get(0),
         )?;
@@ -446,17 +461,18 @@ impl Database {
             ),
             [group_id],
         )?;
+        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
         create_page_rows_table(&transaction)?;
         create_page_rows(
             &transaction,
             SCRATCH_ROWS_TABLE,
+            total_count,
             limit,
             offset_i64,
             sort,
             query,
         )?;
 
-        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
         let mut rows = query_page_metadata(&transaction)?;
         attach_page_tags(&transaction, &mut rows)?;
 
@@ -645,17 +661,18 @@ impl Database {
             ),
             [key],
         )?;
+        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
         create_page_rows_table(&transaction)?;
         create_page_rows(
             &transaction,
             SCRATCH_ROWS_TABLE,
+            total_count,
             limit,
             offset_i64,
             sort,
             Some(query),
         )?;
 
-        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
         let mut rows = query_page_metadata(&transaction)?;
         attach_page_tags(&transaction, &mut rows)?;
 
@@ -950,18 +967,42 @@ pub(super) fn populate_filtered_rows(
 fn create_page_rows(
     connection: &Connection,
     source_table: &str,
+    total_count: u64,
     limit: u32,
     offset: i64,
     sort: SortMode,
     query: Option<&RowQuery>,
 ) -> Result<(), rusqlite::Error> {
-    let order_by = query_order_sql(sort, query);
+    if offset as u64 >= total_count {
+        return Ok(());
+    }
+    let (source, order_by) = match sort {
+        SortMode::TimeAsc | SortMode::TimeDesc => (
+            format!("{source_table} AS rows"),
+            query_order_sql(sort, query),
+        ),
+        // Older libraries can have NULL times. The index order is safe when the
+        // earliest time is non-NULL; otherwise keep NULL and '' tied by ID.
+        SortMode::RecentlyUpdated
+            if total_count > u64::from(MAX_PAGE_SIZE)
+                && query.and_then(|q| search_row_id(&q.search)).is_none()
+                && connection.query_row(
+                    "SELECT (SELECT updated_at FROM rows ORDER BY updated_at LIMIT 1) IS NOT NULL",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )? => (
+            format!("rows JOIN {source_table} AS filtered ON filtered.id = rows.id"),
+            "rows.updated_at DESC, rows.id DESC".to_owned(),
+        ),
+        SortMode::RecentlyUpdated => (
+            format!("{source_table} AS filtered CROSS JOIN rows ON rows.id = filtered.id"),
+            query_order_sql(sort, query),
+        ),
+    };
     connection.execute(
         &format!(
-            "INSERT INTO {PAGE_ROWS_TABLE}(ordinal, id)
-             SELECT ROW_NUMBER() OVER (ORDER BY {order_by}), filtered.id
-             FROM {source_table} AS filtered
-             JOIN rows ON rows.id = filtered.id
+            "INSERT INTO {PAGE_ROWS_TABLE}(id)
+             SELECT rows.id FROM {source}
              ORDER BY {order_by}
              LIMIT ?1 OFFSET ?2"
         ),
