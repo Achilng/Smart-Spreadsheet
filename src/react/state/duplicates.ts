@@ -58,6 +58,7 @@ export async function loadClusters(): Promise<void> {
   finally { if (request === listGeneration) useDuplicates.setState({ loading: false }); }
 }
 export const loadClusterMembers = memberPager.load;
+export const showClusterPages = memberPager.show;
 export function loadClusterCovers(keys: string[]) {
   const [mode, query] = duplicateQueryArgs();
   return albumCovers(query, mode, keys, query.sort);

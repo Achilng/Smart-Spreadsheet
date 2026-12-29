@@ -28,24 +28,27 @@ export function Gallery() {
     pickingImage={pickingImage} error={error} retry={() => void reloadRows()} />;
 }
 
-export function AlbumGallery({ positionKey, data, scope, onLoad, albumKey }: {
+type ShowAlbumPages = (pages: readonly number[]) => () => void;
+
+export function AlbumGallery({ positionKey, data, scope, onLoad, onVisiblePages, albumKey }: {
   albumKey: string;
-  positionKey: string; data?: SectionMembers; scope: SectionSelection["scope"]; onLoad: (page: number) => void;
+  positionKey: string; data?: SectionMembers; scope: SectionSelection["scope"]; onLoad: (page: number) => void; onVisiblePages: ShowAlbumPages;
 }) {
   const restoring = useNavigation(state => state.restoring);
   const { selection } = useMemo(() => sectionOrder(scope, [{ key: positionKey, expanded: true, data }]), [scope, positionKey, data]);
   return <GalleryGrid albumKey={albumKey} positionKey={positionKey} pages={data?.pages} total={data?.totalCount ?? 0}
     loading={!data || (data.loading && !data.pages.size)} refreshing={Boolean(restoring || data?.loading)}
-    section={selection} onLoad={onLoad} pageErrors={data?.errors} retry={() => onLoad(0)} />;
+    section={selection} onLoad={onLoad} onVisiblePages={onVisiblePages} pageErrors={data?.errors} retry={() => onLoad(0)} />;
 }
 
 function useIndices(first: number, last: number) {
   return useMemo(() => Array.from({ length: last - first + 1 }, (_, i) => first + i), [first, last]);
 }
 
-function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing, error: gridError, retry, pickingImage, section, onLoad, pageErrors }: {
+function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing, error: gridError, retry, pickingImage, section, onLoad, onVisiblePages, pageErrors }: {
   albumKey?: string; positionKey: string; pages?: ReadonlyMap<number, RowRecord[]>; total: number; loading: boolean; refreshing: boolean;
-  error?: string | null; pageErrors?: ReadonlyMap<number, string>; retry: () => void; pickingImage?: boolean; section?: SectionSelection; onLoad?: (page: number) => void;
+  error?: string | null; pageErrors?: ReadonlyMap<number, string>; retry: () => void; pickingImage?: boolean; section?: SectionSelection;
+  onLoad?: (page: number) => void; onVisiblePages?: ShowAlbumPages;
 }) {
   const reducedMotion = useReducedMotionPreference();
   const cardSize = useWorkspace(state => state.galleryCardSize);
@@ -70,17 +73,11 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
   useLayoutEffect(() => { if (!loading && !refreshing && last >= first) rememberRange(first, last); }, [positionKey, first, last, loading, refreshing, size.top, layout]);
   useEffect(() => {
     if (!visiblePages.length || refreshing || loading) return;
-    if (onLoad) {
-      if (pageErrors?.has(0)) return;
-      for (const page of visiblePages) {
-        if (!pages?.has(page) && !pageErrors?.has(page)) onLoad(page);
-      }
-    } else {
-      // A keyboard step can need an adjacent page outside the rendered range.
-      const step = pendingStep.current;
-      ensureVisibleRowPages(step ? [...visiblePages, Math.floor(step.index / PAGE_SIZE)] : visiblePages);
-    }
-  }, [visiblePages, refreshing, loading, onLoad, pages, pageErrors]);
+    if (onVisiblePages) return onVisiblePages(visiblePages);
+    // A keyboard step can need an adjacent page outside the rendered range.
+    const step = pendingStep.current;
+    ensureVisibleRowPages(step ? [...visiblePages, Math.floor(step.index / PAGE_SIZE)] : visiblePages);
+  }, [visiblePages, refreshing, loading, onVisiblePages, pages, pageErrors]);
   const visibleIds = useMemo(() => indices.map(index => pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE]?.id)
     .filter((id): id is number => id !== undefined).join(","), [indices, pages]);
   useEffect(() => {
