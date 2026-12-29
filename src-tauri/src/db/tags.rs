@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::query::{DedupeMode, FILTERED_ROWS_TABLE, QueryCache, RowQuery, TagMatchMode, populate_filtered_rows};
+use super::query::{DedupeMode, FILTERED_ROWS_TABLE, RowQuery, TagMatchMode, populate_filtered_rows};
 use super::LibraryFilter;
 use super::{Database, DatabaseError};
 
@@ -243,57 +243,68 @@ impl Database {
         })
     }
 
+    fn with_selection_rows<T>(
+        &mut self,
+        selection: &RowSelection,
+        read: impl FnOnce(&Transaction<'_>, &str, Option<u64>) -> Result<T, TagMutationError>,
+    ) -> Result<T, TagMutationError> {
+        let transaction = self.connection.transaction()?;
+        let current = match self.query_cache.as_mut() {
+            Some(cache) if cache.is_current(&transaction)? => Some(cache),
+            _ => None,
+        };
+        let cached = current.as_deref().and_then(|cache| cache.count_for(selection_query(selection)?));
+        let table = if cached.is_some() {
+            FILTERED_ROWS_TABLE
+        } else {
+            create_selection_rows(&transaction, selection)?;
+            TARGET_ROWS_TABLE
+        };
+        let result = read(&transaction, table, cached)?;
+        if cached.is_none() {
+            drop_selection_tables(&transaction)?;
+        }
+        // 筛选可能补写主库搜索表。只认可临时表写入，且必须在事务成功后更新计数。
+        let temp_only = current.filter(|_| {
+            cached.is_none() && matches!(
+                transaction.transaction_state(Some(rusqlite::MAIN_DB)),
+                Ok(rusqlite::TransactionState::Read)
+            )
+        });
+        transaction.commit()?;
+        if let Some(cache) = temp_only {
+            cache.acknowledge_temp_writes(&self.connection);
+        }
+        Ok(result)
+    }
+
     pub fn count_selected_rows(
         &mut self,
         selection: &RowSelection,
     ) -> Result<u64, TagMutationError> {
-        let transaction = self.connection.transaction()?;
-        let count = match cached_selection_count(&transaction, self.query_cache.as_ref(), selection)? {
-            Some(count) => count,
-            None => {
-                create_selection_rows(&transaction, selection)?;
-                let count = target_row_count(&transaction)?;
-                drop_selection_tables(&transaction)?;
-                count
-            }
-        };
-        transaction.commit()?;
-        Ok(count)
+        self.with_selection_rows(selection, |transaction, _, cached| {
+            cached.map_or_else(|| target_row_count(transaction), Ok)
+        })
     }
 
     pub fn selected_row_ids(
         &mut self,
         selection: &RowSelection,
     ) -> Result<Vec<i64>, TagMutationError> {
-        let transaction = self.connection.transaction()?;
-        let cached = cached_selection_count(&transaction, self.query_cache.as_ref(), selection)?.is_some();
-        let table = if cached {
-            FILTERED_ROWS_TABLE
-        } else {
-            create_selection_rows(&transaction, selection)?;
-            TARGET_ROWS_TABLE
-        };
-        let row_ids = {
+        self.with_selection_rows(selection, |transaction, table, _| {
             let mut statement = transaction.prepare(&format!("SELECT id FROM {table} ORDER BY id"))?;
-            statement
+            Ok(statement
                 .query_map([], |row| row.get::<_, i64>(0))?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        if !cached {
-            drop_selection_tables(&transaction)?;
-        }
-        transaction.commit()?;
-        Ok(row_ids)
+                .collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     pub fn list_selection_tags(
         &mut self,
         selection: &RowSelection,
     ) -> Result<Vec<TagSelectionSummary>, TagMutationError> {
-        let transaction = self.connection.transaction()?;
-        create_selection_rows(&transaction, selection)?;
-        let summaries = {
-            let selected = target_row_count(&transaction)?;
+        let summaries = self.with_selection_rows(selection, |transaction, table, cached| {
+            let selected = cached.map_or_else(|| target_row_count(transaction), Ok)?;
             let probe_by_row = selected <= u64::from(super::MAX_PAGE_SIZE)
                 || transaction.query_row(
                     "SELECT (SELECT COUNT(*) FROM rows) >= ?1 * 4
@@ -307,20 +318,18 @@ impl Database {
                  FROM tags
                  LEFT JOIN (
                      SELECT row_tags.tag_id, COUNT(*) AS selected_rows
-                     FROM {TARGET_ROWS_TABLE} AS target
+                     FROM {table} AS target
                      {join} row_tags ON row_tags.row_id = target.id
                      GROUP BY row_tags.tag_id
                  ) AS matches ON matches.tag_id = tags.id
                  ORDER BY tags.name COLLATE BINARY"
             ))?;
-            statement
+            Ok(statement
                 .query_map([], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
                 })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        drop_selection_tables(&transaction)?;
-        transaction.commit()?;
+                .collect::<Result<Vec<_>, _>>()?)
+        })?;
         summaries
             .into_iter()
             .map(|(name, selected_rows)| {
@@ -369,21 +378,17 @@ fn mutate_tags(
     })
 }
 
-fn cached_selection_count(
-    transaction: &Transaction<'_>,
-    cache: Option<&QueryCache>,
-    selection: &RowSelection,
-) -> rusqlite::Result<Option<u64>> {
-    let (Some(cache), RowSelection::Filtered {
+fn selection_query(selection: &RowSelection) -> Option<RowQuery> {
+    let RowSelection::Filtered {
         tags, tag_mode, dedupe, single_artist_only, artist_filter, has_vibe,
         untagged_only, filters, search, excluded_row_ids,
-    }) = (cache, selection) else {
-        return Ok(None);
+    } = selection else {
+        return None;
     };
     if !excluded_row_ids.is_empty() {
-        return Ok(None);
+        return None;
     }
-    let query = RowQuery {
+    Some(RowQuery {
         offset: 0,
         limit: 0,
         tags: tags.clone(),
@@ -397,8 +402,7 @@ fn cached_selection_count(
         group_view: false,
         hide_grouped: false,
         search: search.clone(),
-    };
-    Ok(cache.matches(transaction, query)?.then_some(cache.total_count))
+    })
 }
 
 fn sorted_row_ids(row_ids: &[i64]) -> Result<Vec<i64>, TagMutationError> {
