@@ -173,11 +173,18 @@ impl Database {
             });
         }
         let offset = i64::try_from(query.offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        let total_count = self.ensure_filtered_rows(query)?;
-        let unchanged = self
-            .query_cache
-            .as_mut()
-            .filter(|cache| cache.changes == self.connection.total_changes());
+        self.with_filtered_rows(query, |db, total_count| {
+            db.read_filtered_page(query, sort, offset, total_count)
+        })
+    }
+
+    fn read_filtered_page(
+        &self,
+        query: &RowQuery,
+        sort: SortMode,
+        offset: i64,
+        total_count: u64,
+    ) -> Result<RowPage, DatabaseError> {
         create_page_rows_table(&self.connection)?;
         create_page_rows(
             &self.connection,
@@ -193,10 +200,6 @@ impl Database {
         self.connection
             .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
 
-        // total_changes 也统计本次分页临时表的写入。
-        if let Some(cache) = unchanged {
-            cache.changes = self.connection.total_changes();
-        }
         Ok(RowPage {
             rows,
             total_count,
@@ -205,27 +208,43 @@ impl Database {
         })
     }
 
-    fn ensure_filtered_rows(&mut self, query: &RowQuery) -> Result<u64, DatabaseError> {
+    fn with_filtered_rows<T>(
+        &mut self,
+        query: &RowQuery,
+        read: impl FnOnce(&Self, u64) -> Result<T, DatabaseError>,
+    ) -> Result<T, DatabaseError> {
+        // 版本、筛选结果和可见行必须来自同一快照。事务失败时不保留临时表的缓存。
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut cache = Self::ensure_filtered_rows(&transaction, query, self.query_cache.take())?;
+        let unchanged = cache.changes == transaction.total_changes();
+        let result = read(self, cache.total_count)?;
+        // total_changes 也统计本次读取写入的临时表，不能掩盖之前同连接的数据改动。
+        if unchanged {
+            cache.changes = transaction.total_changes();
+        }
+        transaction.commit()?;
+        self.query_cache = Some(cache);
+        Ok(result)
+    }
+
+    fn ensure_filtered_rows(
+        transaction: &Connection,
+        query: &RowQuery,
+        previous: Option<QueryCache>,
+    ) -> Result<QueryCache, DatabaseError> {
         let tags = normalize_tags(&query.tags);
         let key = query_cache_key(query, &tags);
-        let transaction = self.connection.transaction()?;
         let data_version = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
-        let cached = self
-            .query_cache
-            .as_ref()
-            .filter(|cache| cache.data_version == data_version);
-        if let Some(cache) = cached
-            && cache.key == key
-        {
-            transaction.commit()?;
-            return Ok(cache.total_count);
-        }
+        let cached = match previous.filter(|cache| cache.data_version == data_version) {
+            Some(cache) if cache.key == key => return Ok(cache),
+            other => other,
+        };
 
         if let Some(cache) = cached
             && cache.changes == transaction.total_changes()
             && let (QueryKey::PlainWord(prefix), QueryKey::PlainWord(word)) = (&cache.key, &key)
             && word.starts_with(prefix)
-            && cache.total_count <= query_total_count(&transaction, "rows")? / 4
+            && cache.total_count <= query_total_count(transaction, "rows")? / 4
         {
             transaction.execute(
                 &format!(
@@ -237,9 +256,9 @@ impl Database {
                 [word],
             )?;
         } else {
-            create_filtered_rows_table(&transaction, FILTERED_ROWS_TABLE)?;
+            create_filtered_rows_table(transaction, FILTERED_ROWS_TABLE)?;
             populate_filtered_rows(
-                &transaction,
+                transaction,
                 FILTERED_ROWS_TABLE,
                 &tags,
                 query.tag_mode,
@@ -254,18 +273,16 @@ impl Database {
                 &query.search,
             )?;
         }
-        let total_count = query_total_count(&transaction, FILTERED_ROWS_TABLE)?;
-        transaction.commit()?;
-        self.query_cache = Some(QueryCache {
+        let total_count = query_total_count(transaction, FILTERED_ROWS_TABLE)?;
+        Ok(QueryCache {
             key,
-            changes: self.connection.total_changes(),
+            changes: transaction.total_changes(),
             total_count,
             can_prune: !query.group_view
                 && query.dedupe == DedupeMode::None
                 && query.filters.is_empty(),
             data_version,
-        });
-        Ok(total_count)
+        })
     }
 
     /// Use the first surviving bookmark in caller order and its zero-based viewport position.
@@ -283,7 +300,20 @@ impl Database {
                 maximum: MAX_PAGE_SIZE,
             });
         }
-        let total = self.ensure_filtered_rows(query)?;
+        self.with_filtered_rows(query, |db, total| {
+            db.read_bookmark(query, sort, mode, album_key, ids, total)
+        })
+    }
+
+    fn read_bookmark(
+        &self,
+        query: &RowQuery,
+        sort: SortMode,
+        mode: DedupeMode,
+        album_key: Option<&str>,
+        ids: &[i64],
+        total: u64,
+    ) -> Result<Option<(i64, i64)>, DatabaseError> {
         if album_key.is_none() && search_row_id(&query.search).is_none() {
             let mut matched = self.connection.prepare(&format!(
                 "SELECT 1 FROM {FILTERED_ROWS_TABLE} WHERE id = ?1"
@@ -349,7 +379,6 @@ impl Database {
                 maximum: MAX_ALBUMS,
             });
         }
-        self.ensure_filtered_rows(query)?;
         let mut values = Vec::with_capacity(keys.len());
         let mut statements = Vec::with_capacity(keys.len());
         let order = query_order_sql(sort, Some(query));
@@ -385,18 +414,23 @@ impl Database {
         let priority = search_row_id(&query.search)
             .map(|id| format!("(id = {id}) DESC, ")).unwrap_or_default();
         let sql = format!("SELECT * FROM ({}) ORDER BY slot, {priority}{sorted}", statements.join(" UNION ALL "));
-        let mut statement = self.connection.prepare(&sql)?;
-        let mut rows = statement.query(params_from_iter(values))?;
-        let mut covers = vec![Vec::new(); keys.len()];
-        while let Some(row) = rows.next()? {
-            let slot = row.get::<_, i64>(0)? as usize;
-            covers[slot].push((row.get(1)?, row.get(2)?));
-        }
-        Ok(covers)
+        self.with_filtered_rows(query, |db, _| {
+            let mut statement = db.connection.prepare(&sql)?;
+            let mut rows = statement.query(params_from_iter(values))?;
+            let mut covers = vec![Vec::new(); keys.len()];
+            while let Some(row) = rows.next()? {
+                let slot = row.get::<_, i64>(0)? as usize;
+                covers[slot].push((row.get(1)?, row.get(2)?));
+            }
+            Ok(covers)
+        })
     }
 
     pub fn filtered_group_counts(&mut self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
-        let total = self.ensure_filtered_rows(query)?;
+        self.with_filtered_rows(query, Self::read_group_counts)
+    }
+
+    fn read_group_counts(&self, total: u64) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
         let derive_ungrouped_count = total > u64::from(MAX_PAGE_SIZE);
         let filter = if derive_ungrouped_count { "WHERE rows.group_id IS NOT NULL" } else { "" };
         let mut statement = self.connection.prepare(&format!(
@@ -521,12 +555,32 @@ impl Database {
             });
         }
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        let matched = query.map(|query| self.ensure_filtered_rows(query)).transpose()?;
-        let transaction = self.connection.transaction()?;
-        create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
+        if let Some(query) = query {
+            self.with_filtered_rows(query, |db, total| {
+                db.read_group_page(group_id, offset_i64, limit, sort, Some((query, total)))
+            })
+        } else {
+            let transaction = self.connection.unchecked_transaction()?;
+            let page = self.read_group_page(group_id, offset_i64, limit, sort, None)?;
+            transaction.commit()?;
+            Ok(page)
+        }
+    }
+
+    fn read_group_page(
+        &self,
+        group_id: Option<i64>,
+        offset_i64: i64,
+        limit: u32,
+        sort: SortMode,
+        filter: Option<(&RowQuery, u64)>,
+    ) -> Result<RowPage, DatabaseError> {
+        let connection = &self.connection;
+        let (query, matched) = filter.unzip();
+        create_filtered_rows_table(connection, SCRATCH_ROWS_TABLE)?;
         let insert = format!("INSERT INTO {SCRATCH_ROWS_TABLE}(id) SELECT rows.id");
         if matched.is_some_and(|count| count <= u64::from(MAX_PAGE_SIZE)) {
-            transaction.execute(
+            connection.execute(
                 &format!("{insert} FROM {FILTERED_ROWS_TABLE} AS matched
                     CROSS JOIN rows ON rows.id = matched.id WHERE rows.group_id IS ?1"),
                 [group_id],
@@ -537,15 +591,26 @@ impl Database {
             } else {
                 String::new()
             };
-            transaction.execute(&format!("{insert} FROM rows {join} WHERE rows.group_id = ?1"), [id])?;
+            connection.execute(&format!("{insert} FROM rows {join} WHERE rows.group_id = ?1"), [id])?;
         } else {
             let source = if matched.is_some() { FILTERED_ROWS_TABLE } else { "rows" };
-            transaction.execute(&format!("{insert} FROM {source} AS rows WHERE {UNGROUPED_ROWS}"), [])?;
+            connection.execute(&format!("{insert} FROM {source} AS rows WHERE {UNGROUPED_ROWS}"), [])?;
         }
-        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
-        create_page_rows_table(&transaction)?;
+        self.read_member_page(offset_i64, limit, sort, query)
+    }
+
+    fn read_member_page(
+        &self,
+        offset_i64: i64,
+        limit: u32,
+        sort: SortMode,
+        query: Option<&RowQuery>,
+    ) -> Result<RowPage, DatabaseError> {
+        let connection = &self.connection;
+        let total_count = query_total_count(connection, SCRATCH_ROWS_TABLE)?;
+        create_page_rows_table(connection)?;
         create_page_rows(
-            &transaction,
+            connection,
             SCRATCH_ROWS_TABLE,
             total_count,
             limit,
@@ -554,19 +619,18 @@ impl Database {
             query,
         )?;
 
-        let mut rows = query_page_metadata(&transaction)?;
-        attach_page_tags(&transaction, &mut rows)?;
+        let mut rows = query_page_metadata(connection)?;
+        attach_page_tags(connection, &mut rows)?;
 
-        transaction.execute_batch(&format!(
+        connection.execute_batch(&format!(
             "DROP TABLE {PAGE_ROWS_TABLE};
              DROP TABLE {SCRATCH_ROWS_TABLE};"
         ))?;
-        transaction.commit()?;
 
         Ok(RowPage {
             rows,
             total_count,
-            offset,
+            offset: offset_i64 as u64,
             limit,
         })
     }
@@ -657,9 +721,8 @@ impl Database {
 
     pub fn filtered_clusters(&mut self, dedupe: DedupeMode, query: &RowQuery) -> Result<Vec<DedupeCluster>, DatabaseError> {
         let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else { return Ok(Vec::new()); };
-        self.ensure_filtered_rows(query)?;
-        let clusters = {
-            let mut statement = self.connection.prepare(&format!(
+        self.with_filtered_rows(query, |db, _| {
+            let mut statement = db.connection.prepare(&format!(
                 "SELECT g.dedupe_key, g.cnt, NULLIF(da.alias, '')
                  FROM (
                      SELECT dedupe_key, COUNT(*) AS cnt
@@ -675,7 +738,7 @@ impl Database {
                  LEFT JOIN dedupe_aliases da ON da.mode = ?1 AND da.key = g.dedupe_key
                  ORDER BY g.cnt DESC, g.dedupe_key"
             ))?;
-            statement
+            Ok(statement
                 .query_map([mode_str], |row| {
                     Ok(DedupeCluster {
                         key: row.get(0)?,
@@ -683,10 +746,8 @@ impl Database {
                         alias: row.get(2)?,
                     })
                 })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-
-        Ok(clusters)
+                .collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -724,50 +785,24 @@ impl Database {
                 limit,
             });
         };
-        let key = if dedupe == DedupeMode::Artists {
-            self.artist_key(key)?
-        } else {
-            Some(key.to_owned())
-        };
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        self.ensure_filtered_rows(query)?;
-        let transaction = self.connection.transaction()?;
-        create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
-        transaction.execute(
-            &format!(
-                "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
-                 SELECT rows.id FROM rows
-                 JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
-                 WHERE {key_expression} = ?1"
-            ),
-            [key],
-        )?;
-        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
-        create_page_rows_table(&transaction)?;
-        create_page_rows(
-            &transaction,
-            SCRATCH_ROWS_TABLE,
-            total_count,
-            limit,
-            offset_i64,
-            sort,
-            Some(query),
-        )?;
-
-        let mut rows = query_page_metadata(&transaction)?;
-        attach_page_tags(&transaction, &mut rows)?;
-
-        transaction.execute_batch(&format!(
-            "DROP TABLE {PAGE_ROWS_TABLE};
-             DROP TABLE {SCRATCH_ROWS_TABLE};"
-        ))?;
-        transaction.commit()?;
-
-        Ok(RowPage {
-            rows,
-            total_count,
-            offset,
-            limit,
+        self.with_filtered_rows(query, |db, _| {
+            let key = if dedupe == DedupeMode::Artists {
+                db.artist_key(key)?
+            } else {
+                Some(key.to_owned())
+            };
+            create_filtered_rows_table(&db.connection, SCRATCH_ROWS_TABLE)?;
+            db.connection.execute(
+                &format!(
+                    "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
+                     SELECT rows.id FROM rows
+                     JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
+                     WHERE {key_expression} = ?1"
+                ),
+                [key],
+            )?;
+            db.read_member_page(offset_i64, limit, sort, Some(query))
         })
     }
 
