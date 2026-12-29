@@ -1,7 +1,7 @@
 use super::files::{move_rejected_image, validate_rejected_directory};
 use super::metadata::{
     MetadataInspection, ParsedImage, ProcessImageContext, build_new_row, finish_perceptual_hashes,
-    inspect_metadata,
+    inspect_metadata, stage_source,
 };
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
@@ -21,6 +21,7 @@ use crate::storage::{
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 impl DataDirectory {
     /// 从 PNG 文件夹、单个 PNG 或 zip/7z/rar 压缩包追加导入图片元数据。
@@ -125,7 +126,7 @@ impl DataDirectory {
                 _ => file_identity(&format!("{scan_root_display}\\{}", image.relative_path)),
             }
         };
-        let identities: Vec<String> = images.iter().map(identity_for).collect();
+        let mut identities: Vec<String> = images.iter().map(identity_for).collect();
 
         let mut database = self.open_database()?;
         let artist_prefix_enabled = database.auto_artist_prefix_on_import()?;
@@ -159,23 +160,20 @@ impl DataDirectory {
         }
 
         // 拆分已存在与新增：已存在的行只带身份键与变化检测字段，不读元数据。
-        let mut indexed_rows: Vec<(usize, NewRow)> = Vec::with_capacity(images.len());
+        let mut rows = Vec::with_capacity(images.len());
         let mut metadata_jobs: Vec<(usize, SourceImage)> = Vec::new();
-        for (index, (image, identity)) in images.iter().zip(&identities).enumerate() {
+        for (index, (image, identity)) in images.into_iter().zip(&mut identities).enumerate() {
             let ordinal = u32::try_from(index + 1).map_err(|_| DatabaseError::RowCountOverflow)?;
             if existing.contains(identity) {
-                indexed_rows.push((
-                    index,
-                    NewRow {
-                        source_ordinal: ordinal,
-                        identity: identity.clone(),
-                        source_size: i64::try_from(image.size).ok(),
-                        source_mtime: image.modified_nanos,
-                        ..NewRow::default()
-                    },
-                ));
+                rows.push(NewRow {
+                    source_ordinal: ordinal,
+                    identity: std::mem::take(identity),
+                    source_size: i64::try_from(image.size).ok(),
+                    source_mtime: image.modified_nanos,
+                    ..NewRow::default()
+                });
             } else {
-                metadata_jobs.push((index, image.clone()));
+                metadata_jobs.push((index, image));
             }
         }
 
@@ -257,18 +255,15 @@ impl DataDirectory {
                         hash.clone(),
                     ));
                 }
-                indexed_rows.push((
-                    index,
-                    NewRow {
-                        source_ordinal: u32::try_from(index + 1)
-                            .map_err(|_| DatabaseError::RowCountOverflow)?,
-                        identity: identities[index].clone(),
-                        source_size: i64::try_from(image.source.size).ok(),
-                        source_mtime: image.source.modified_nanos,
-                        content_hash,
-                        ..NewRow::default()
-                    },
-                ));
+                rows.push(NewRow {
+                    source_ordinal: u32::try_from(index + 1)
+                        .map_err(|_| DatabaseError::RowCountOverflow)?,
+                    identity: std::mem::take(&mut identities[index]),
+                    source_size: i64::try_from(image.source.size).ok(),
+                    source_mtime: image.source.modified_nanos,
+                    content_hash,
+                    ..NewRow::default()
+                });
             } else {
                 new_jobs.push((index, image, content_hash));
             }
@@ -284,34 +279,46 @@ impl DataDirectory {
             scan_root_display: &scan_root_display,
             staging_root: staging.path(),
         };
-        // 落位副本是纯串行文件复制，大批量导入时耗时可观：
-        // 逐张响应取消（staging 由 Drop 清理），并让进度条走 Copying 阶段。
+        // 只并行写各自的暂存文件。全部成功后再按扫描顺序准备事务。
         let copy_total = new_jobs.len();
-        reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        for (copied, (index, image, content_hash)) in new_jobs.into_iter().enumerate() {
+        let first_failure = AtomicUsize::new(copy_total);
+        let stage = ImageImportStage::Copying;
+        reporter.emit(stage, 0, copy_total, true);
+        let file_ids = parallel::parallel_map_cancellable(
+            new_jobs.iter().map(|(_, image, _)| &image.source).collect(),
+            parallel::worker_count(copy_total).min(4),
+            cancel::flag(),
+            |index, source| {
+                if index >= first_failure.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let result = stage_source(source, &process_context);
+                if result.is_err() {
+                    first_failure.fetch_min(index, Ordering::Relaxed);
+                }
+                result
+            },
+            |copied| {
+                if first_failure.load(Ordering::Relaxed) == copy_total {
+                    reporter.emit(stage, copied, copy_total, copied == copy_total);
+                }
+            },
+        )
+        .ok_or(ImageImportError::Cancelled)?;
+        for ((index, image, content_hash), file_id) in new_jobs.into_iter().zip(file_ids) {
             if cancel::is_requested() {
                 return Err(ImageImportError::Cancelled);
             }
-            let row = build_new_row(
+            rows.push(build_new_row(
                 image,
-                &identities[index],
+                std::mem::take(&mut identities[index]),
                 index,
                 &process_context,
                 content_hash,
-            )?;
-            indexed_rows.push((index, row));
-            reporter.emit(
-                ImageImportStage::Copying,
-                copied + 1,
-                copy_total,
-                copied + 1 == copy_total,
-            );
+                file_id?,
+            ));
         }
-        indexed_rows.sort_by_key(|(index, _)| *index);
-        let rows = indexed_rows
-            .into_iter()
-            .map(|(_, row)| row)
-            .collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|row| row.source_ordinal);
 
         let files_root = self.files_path();
         let has_staged_files = fs::read_dir(staging.path())?.next().is_some();
