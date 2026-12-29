@@ -1,26 +1,101 @@
 use super::types::ImageImportError;
 use crate::db::SourceType;
-use crate::fsx::{replace_output_file, unique_sibling_path};
+use crate::fsx::{TemporaryFile, replace_output_file, unique_sibling_path};
 use crate::pipeline::scan::SourceImage;
+use crate::pipeline::{cancel, parallel};
 use crate::storage::DataDirectory;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(super) fn refresh_stored_copy(
+struct StagedCopy {
+    target: PathBuf,
+    temporary: PathBuf,
+    guard: TemporaryFile,
+}
+
+impl StagedCopy {
+    fn prepare(
+        directory: &DataDirectory,
+        (source, relative): (&SourceImage, &str),
+    ) -> std::io::Result<Self> {
+        let target = directory.root().join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let temporary = unique_sibling_path(&target, "image-update");
+        let guard = TemporaryFile::new(temporary.clone());
+        fs::copy(&source.absolute_path, &temporary)?;
+        Ok(Self {
+            target,
+            temporary,
+            guard,
+        })
+    }
+
+    fn replace(mut self) -> std::io::Result<()> {
+        replace_output_file(&self.temporary, &self.target)?;
+        self.guard.commit();
+        Ok(())
+    }
+}
+
+pub(super) fn refresh_stored_copies<'a>(
     directory: &DataDirectory,
-    source: &Path,
-    relative: &str,
-) -> Result<(), std::io::Error> {
-    let target = directory.root().join(relative);
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)?;
+    jobs: impl ExactSizeIterator<Item = (&'a SourceImage, &'a str)>,
+    completed: impl Fn(usize),
+) -> Option<Vec<bool>> {
+    const MAX_ITEMS: usize = 24;
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    let files_root = directory.files_path();
+    let mut copied = Vec::with_capacity(jobs.len());
+    let mut jobs = jobs.peekable();
+    // 限制未替换的临时副本总量，超过预算的单文件独占一组。
+    while let Some(first) = jobs.next() {
+        let mut batch = Vec::with_capacity(MAX_ITEMS);
+        let mut size = first.0.size;
+        batch.push(first);
+        while let Some((image, _)) = jobs.peek() {
+            size = size.saturating_add(image.size);
+            if size > MAX_BYTES || batch.len() >= MAX_ITEMS {
+                break;
+            }
+            batch.push(jobs.next()?);
+        }
+        let staged = if batch.len() > 1 {
+            parallel::parallel_map_cancellable(
+                batch.clone(),
+                parallel::worker_count(batch.len()).min(4),
+                cancel::flag(),
+                |_, job| {
+                    let path = &job.0.absolute_path;
+                    let meta = path.symlink_metadata().ok()?;
+                    // 只读副本取消后可能无法清理，库内来源可能依赖前一个替换。
+                    if !meta.is_file() || meta.permissions().readonly() || path.starts_with(&files_root) {
+                        return None;
+                    }
+                    StagedCopy::prepare(directory, job).ok()
+                },
+                |_| {},
+            )?
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+        } else {
+            None
+        };
+        // 任一项无法暂存时先释放整组临时副本，再按原顺序逐个复制。
+        let mut ready = staged.unwrap_or_default().into_iter();
+        for job in batch {
+            if cancel::is_requested() {
+                return None;
+            }
+            let file = ready
+                .next()
+                .map_or_else(|| StagedCopy::prepare(directory, job), Ok);
+            copied.push(file.and_then(StagedCopy::replace).is_ok());
+            completed(copied.len());
+        }
     }
-    let temporary = unique_sibling_path(&target, "image-update");
-    if let Err(error) = fs::copy(source, &temporary) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    replace_output_file(&temporary, &target)
+    Some(copied)
 }
 
 pub(super) fn validate_rejected_directory(

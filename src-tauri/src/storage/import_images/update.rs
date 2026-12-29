@@ -1,4 +1,4 @@
-use super::files::refresh_stored_copy;
+use super::files::refresh_stored_copies;
 use super::metadata::{MetadataInspection, finish_perceptual_hashes, inspect_metadata};
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
@@ -223,9 +223,13 @@ impl DataDirectory {
             .into_iter()
             .filter_map(|(index, image, content_hash)| {
                 let (target, _) = assignments.get(&index)?.clone();
+                let stored = target
+                    .stored_image_path
+                    .unwrap_or_else(|| format!("files/relinked/row-{}.png", target.row_id));
                 Some((
                     image,
-                    target,
+                    target.row_id,
+                    stored,
                     content_hash,
                     identities[index].clone(),
                     image_paths[index].clone(),
@@ -240,33 +244,30 @@ impl DataDirectory {
         let mut updates = Vec::with_capacity(prepared.len());
         let copy_total = prepared.len();
         reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        for (copied, (image, target, content_hash, identity, image_path)) in
-            prepared.into_iter().enumerate()
+        let results = refresh_stored_copies(
+            self,
+            prepared
+                .iter()
+                .map(|(image, _, stored, ..)| (&image.source, stored.as_str())),
+            |done| {
+                reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
+            },
+        )
+        .ok_or(ImageImportError::UpdateCancelled)?;
+        for ((image, row_id, stored_image_path, content_hash, identity, image_path), copied) in
+            prepared.into_iter().zip(results)
         {
-            // 逐张响应取消：刷新受管副本是就地覆盖旧文件，已刷新的部分与
-            // 数据库并无不一致（元数据尚未写库，副本内容与原图一致），
-            // 因此取消时直接放弃剩余部分即可。
             if cancel::is_requested() {
                 return Err(ImageImportError::UpdateCancelled);
             }
-            let stored_image_path = target
-                .stored_image_path
-                .clone()
-                .unwrap_or_else(|| format!("files/relinked/row-{}.png", target.row_id));
-            if refresh_stored_copy(self, &image.source.absolute_path, &stored_image_path).is_err() {
+            if !copied {
                 copy_failures += 1;
-                reporter.emit(
-                    ImageImportStage::Copying,
-                    copied + 1,
-                    copy_total,
-                    copied + 1 == copy_total,
-                );
                 continue;
             }
             // 缓存键包含文件元数据签名，替换受管副本后旧缓存自动失效，
             // 无需为每一行扫描整个缓存目录；旧文件由统一容量淘汰回收。
             updates.push(ExistingImageUpdate {
-                row_id: target.row_id,
+                row_id,
                 identity,
                 image_path,
                 source_size: i64::try_from(image.source.size).ok(),
@@ -297,12 +298,6 @@ impl DataDirectory {
                 generation_cfg_rescale: image.generation_cfg_rescale,
                 generation_noise_schedule: image.generation_noise_schedule,
             });
-            reporter.emit(
-                ImageImportStage::Copying,
-                copied + 1,
-                copy_total,
-                copied + 1 == copy_total,
-            );
         }
         // 最后一个可取消检查点：从这里开始进入写库事务，不再响应取消。
         if cancel::is_requested() {
