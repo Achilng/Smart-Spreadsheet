@@ -145,17 +145,39 @@ impl Database {
             .ok_or(DatabaseError::RowNotFound(row_id))
     }
 
-    /// 批量写入画风签名（回填/全量重算使用）。
+    /// 批量写入画风签名。
     pub fn update_style_signatures(
         &mut self,
         signatures: &[(i64, Option<String>)],
     ) -> Result<(), DatabaseError> {
+        self.write_style_signatures(
+            "UPDATE rows SET style_signature = ?2 WHERE id = ?1",
+            signatures.iter().map(|(id, signature)| (id, signature)),
+        )
+    }
+
+    /// 回填期间重导入或编辑会同步更新签名，提示词已变化的行保留新值。
+    pub(crate) fn update_matching_style_signatures(
+        &mut self,
+        rows: &[(i64, Option<String>, Option<String>)],
+    ) -> Result<(), DatabaseError> {
+        self.write_style_signatures(
+            "UPDATE rows SET style_signature = ?2 WHERE id = ?1 AND positive_prompt IS ?3",
+            rows.iter()
+                .map(|(id, signature, prompt)| (id, signature, prompt)),
+        )
+    }
+
+    fn write_style_signatures<P: rusqlite::Params>(
+        &mut self,
+        sql: &str,
+        rows: impl Iterator<Item = P>,
+    ) -> Result<(), DatabaseError> {
         let transaction = self.connection.transaction()?;
         {
-            let mut update = transaction
-                .prepare("UPDATE rows SET style_signature = ?2 WHERE id = ?1")?;
-            for (row_id, signature) in signatures {
-                update.execute(rusqlite::params![row_id, signature])?;
+            let mut update = transaction.prepare(sql)?;
+            for row in rows {
+                update.execute(row)?;
             }
         }
         transaction.commit()?;

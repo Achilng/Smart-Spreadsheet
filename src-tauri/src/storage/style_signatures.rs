@@ -44,9 +44,10 @@ impl DataDirectory {
                 batch.push((
                     row_id,
                     crate::pipeline::style_signature_of(positive_prompt.as_deref()),
+                    positive_prompt,
                 ));
                 if batch.len() == BATCH_ROWS {
-                    database.update_style_signatures(&batch)?;
+                    database.update_matching_style_signatures(&batch)?;
                     batch.clear();
                 }
                 processed += 1;
@@ -56,7 +57,7 @@ impl DataDirectory {
             }
         }
         if !batch.is_empty() {
-            database.update_style_signatures(&batch)?;
+            database.update_matching_style_signatures(&batch)?;
         }
         if processed < total {
             // 回填期间被删除的行不再需要写入。
