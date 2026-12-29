@@ -1,4 +1,4 @@
-use super::error_text;
+use super::{error_text, run_database_task};
 use crate::app::AppRuntime;
 use crate::db::{
     RowSelection, TagChanges, TagEditResult, TagMutationResult, TagSelectionSummary, TagSummary,
@@ -37,8 +37,8 @@ pub(crate) async fn apply_tag_changes(
 }
 
 #[tauri::command]
-pub(crate) fn list_tags(runtime: State<'_, AppRuntime>) -> Result<Vec<TagSummary>, String> {
-    runtime.list_tags().map_err(error_text)
+pub(crate) async fn list_tags(app: tauri::AppHandle) -> Result<Vec<TagSummary>, String> {
+    run_database_task(app, AppRuntime::list_tags).await
 }
 
 #[tauri::command]
@@ -61,8 +61,8 @@ pub(crate) fn rename_tag(
 }
 
 #[tauri::command]
-pub(crate) fn get_recent_tags(runtime: State<'_, AppRuntime>) -> Result<String, String> {
-    runtime.get_recent_tags().map_err(error_text)
+pub(crate) async fn get_recent_tags(app: tauri::AppHandle) -> Result<String, String> {
+    run_database_task(app, AppRuntime::get_recent_tags).await
 }
 
 #[tauri::command]
@@ -71,11 +71,11 @@ pub(crate) fn set_recent_tags(json: String, runtime: State<'_, AppRuntime>) -> R
 }
 
 #[tauri::command]
-pub(crate) fn list_selection_tags(
+pub(crate) async fn list_selection_tags(
     selection: RowSelection,
-    runtime: State<'_, AppRuntime>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<TagSelectionSummary>, String> {
-    runtime.list_selection_tags(&selection).map_err(error_text)
+    run_database_task(app, move |runtime| runtime.list_selection_tags(&selection)).await
 }
 
 #[tauri::command]

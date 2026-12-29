@@ -1,5 +1,5 @@
 use super::dto::{AppSnapshotDto, MigrationResultDto};
-use super::error_text;
+use super::{error_text, run_database_task};
 use crate::app::AppRuntime;
 use crate::storage::MigrationStage;
 use std::path::PathBuf;
@@ -7,11 +7,10 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 
 #[tauri::command]
-pub(crate) fn get_app_snapshot(runtime: State<'_, AppRuntime>) -> Result<AppSnapshotDto, String> {
-    runtime
-        .snapshot()
+pub(crate) async fn get_app_snapshot(app: tauri::AppHandle) -> Result<AppSnapshotDto, String> {
+    run_database_task(app, AppRuntime::snapshot)
+        .await
         .map(AppSnapshotDto::from)
-        .map_err(error_text)
 }
 
 #[tauri::command]
