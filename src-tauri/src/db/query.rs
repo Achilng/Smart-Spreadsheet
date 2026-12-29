@@ -12,7 +12,6 @@ use super::search::SEARCH_SEPARATORS;
 use super::{Database, DatabaseError};
 
 pub const MAX_PAGE_SIZE: u32 = 500;
-pub(super) const FILTER_TAGS_TABLE: &str = "temp.query_filter_tags";
 /// 主查询的筛选结果缓存表：随 `Database::query_cache` 一起跨调用复用。
 pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 /// 分组成员等一次性查询的物化表，与缓存表分开以免破坏缓存。
@@ -207,11 +206,11 @@ impl Database {
             None => {
                 self.query_cache = None;
                 let transaction = self.connection.transaction()?;
-                create_filter_tags(&transaction, &tags)?;
                 create_filtered_rows_table(&transaction, FILTERED_ROWS_TABLE)?;
                 populate_filtered_rows(
                     &transaction,
                     FILTERED_ROWS_TABLE,
+                    &tags,
                     query.tag_mode,
                     query.dedupe,
                     query.single_artist_only,
@@ -223,7 +222,6 @@ impl Database {
                     query.hide_grouped,
                     &query.search,
                 )?;
-                transaction.execute_batch(&format!("DROP TABLE {FILTER_TAGS_TABLE};"))?;
                 transaction.commit()?;
                 let total = query_total_count(&self.connection, FILTERED_ROWS_TABLE)?;
                 self.query_cache = Some(QueryCache {
@@ -763,25 +761,6 @@ fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> String {
     )
 }
 
-pub(super) fn create_filter_tags(
-    connection: &Connection,
-    tags: &[String],
-) -> Result<(), rusqlite::Error> {
-    connection.execute_batch(&format!(
-        "DROP TABLE IF EXISTS {FILTER_TAGS_TABLE};
-         CREATE TEMP TABLE {FILTER_TAGS_TABLE} (
-             name TEXT PRIMARY KEY COLLATE BINARY
-         ) STRICT, WITHOUT ROWID;"
-    ))?;
-    let mut insert = connection.prepare(&format!(
-        "INSERT INTO {FILTER_TAGS_TABLE}(name) VALUES (?1)"
-    ))?;
-    for tag in tags {
-        insert.execute([tag])?;
-    }
-    Ok(())
-}
-
 fn create_page_rows_table(connection: &Connection) -> Result<(), rusqlite::Error> {
     connection.execute_batch(&format!(
         "DROP TABLE IF EXISTS {PAGE_ROWS_TABLE};
@@ -808,6 +787,7 @@ fn create_filtered_rows_table(
 pub(super) fn populate_filtered_rows(
     connection: &Connection,
     target_table: &str,
+    tags: &[String],
     mode: TagMatchMode,
     dedupe: DedupeMode,
     single_artist_only: bool,
@@ -819,56 +799,71 @@ pub(super) fn populate_filtered_rows(
     hide_grouped: bool,
     search: &str,
 ) -> Result<(), rusqlite::Error> {
-    let tag_predicate = filter_predicate(mode);
-    let mut predicate = tag_predicate.to_owned();
+    let mut conditions = Vec::new();
+    let mut filter_params = Vec::new();
     if single_artist_only {
-        predicate = format!(
-            "({predicate})
-             AND rows.artists IS NOT NULL
+        conditions.push(
+            "rows.artists IS NOT NULL
              AND TRIM(rows.artists) != ''
              AND INSTR(rows.artists, CHAR(10)) = 0
-             AND INSTR(rows.artists, ',') = 0"
+             AND INSTR(rows.artists, ',') = 0".to_owned(),
         );
     }
-    let artist_filter = artist_filter.trim().to_owned();
-    let mut filter_params: Vec<Value> = Vec::new();
+    let artist_filter = artist_filter.trim();
     if !artist_filter.is_empty() {
-        let parameter = filter_params.len() + 1;
-        predicate = format!(
-            "({predicate}) AND rows.artist_match_key = style_match_key(?{parameter}, (SELECT value FROM settings WHERE key='local_llm_settings_v1'))"
+        filter_params.push(Value::Text(artist_filter.to_owned()));
+        conditions.push(
+            "rows.artist_match_key = style_match_key(?1, (SELECT value FROM settings WHERE key='local_llm_settings_v1'))".to_owned(),
         );
-        filter_params.push(Value::Text(artist_filter));
     }
     if has_vibe {
-        predicate = format!("({predicate}) AND rows.vibe_reference_count > 0");
+        conditions.push("rows.vibe_reference_count > 0".to_owned());
     }
     if untagged_only {
-        // row_tags 主键以 row_id 前导，NOT EXISTS 走主键索引
-        predicate = format!(
-            "({predicate}) AND NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)"
-        );
+        conditions.push("NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)".to_owned());
     }
     if !group_view && hide_grouped {
-        predicate = format!("({predicate}) AND rows.group_id IS NULL");
+        conditions.push("rows.group_id IS NULL".to_owned());
     }
-    predicate = append_library_filters(predicate, filters, &mut filter_params);
 
+    let direct = !group_view && dedupe == DedupeMode::None;
+    let needs_rows = !conditions.is_empty() || !filters.is_empty();
     let search_lower = search.trim().to_lowercase();
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
+    if !tags.is_empty() {
+        let ids = tagged_row_ids(tags, mode, &mut filter_params);
+        if direct && !needs_rows && search_lower.is_empty() {
+            connection.execute(
+                &format!("INSERT INTO {target_table}(id) {ids}"),
+                params_from_iter(filter_params.iter()),
+            )?;
+            return Ok(());
+        }
+        let source = if text_search && !needs_rows { "search_text" } else { "rows" };
+        conditions.push(format!("{source}.id IN ({ids})"));
+    }
+    let predicate = if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") };
+    let mut predicate = append_library_filters(predicate, filters, &mut filter_params);
     if let Some(id) = search_id.filter(|_| exact_only) {
         predicate = format!("({predicate}) AND rows.id = {id}");
     } else if text_search {
         prepare_search_text(connection)?;
-        create_filtered_rows_table(connection, "temp.query_search_matches")?;
+        let matches = if direct {
+            target_table
+        } else {
+            create_filtered_rows_table(connection, "temp.query_search_matches")?;
+            "temp.query_search_matches"
+        };
+        let join = if needs_rows { "JOIN rows ON rows.id = search_text.id" } else { "" };
         let compact_parameter = filter_params.len() + 1;
         let match_parameter = |parameter| SEARCH_COLUMNS.iter()
             .map(|c| format!("INSTR(search_text.{c}, ?{parameter}) > 0"))
             .collect::<Vec<_>>().join(" OR ");
         let mut full = match_parameter(compact_parameter);
         if let Some(id) = search_id {
-            full = format!("rows.id = {id} OR ({full})");
+            full = format!("search_text.id = {id} OR ({full})");
         }
         let mut tokens: Vec<&str> = search_lower
             .split(is_search_separator)
@@ -878,12 +873,9 @@ pub(super) fn populate_filtered_rows(
         tokens.sort_unstable();
         tokens.dedup();
         filter_params.push(Value::Text(normalize_search(search)));
-        // Materialize full matches once, before pagination/grouping/dedupe. No
-        // EXISTS probe followed by a second full scan (especially costly on misses).
         let insert_matches = |search_predicate: &str, values: &[Value]| connection.execute(
-            &format!("INSERT INTO temp.query_search_matches(id)
-                SELECT rows.id FROM main.row_search_v1 AS search_text
-                JOIN rows ON rows.id = search_text.id
+            &format!("INSERT INTO {matches}(id)
+                SELECT search_text.id FROM main.row_search_v1 AS search_text {join}
                 WHERE ({predicate}) AND ({search_predicate})"),
             params_from_iter(values.iter()),
         );
@@ -898,7 +890,9 @@ pub(super) fn populate_filtered_rows(
             }
             insert_matches(&parts.join(" AND "), &filter_params)?;
         }
-        // All filters are already applied to the materialized IDs.
+        if direct {
+            return Ok(());
+        }
         predicate = "rows.id IN (SELECT id FROM temp.query_search_matches)".to_owned();
         filter_params.clear();
     }
@@ -908,6 +902,12 @@ pub(super) fn populate_filtered_rows(
         .map(|id| format!("MIN(CASE WHEN id = {id} THEN id END)"))
         .unwrap_or_else(|| "NULL".to_owned());
     if group_view {
+        // Without other filters, the partial group index avoids reading every prompt.
+        let ungrouped = if !needs_rows && tags.is_empty() && search_lower.is_empty() {
+            "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)"
+        } else {
+            "rows.group_id IS NULL"
+        };
         connection.execute(
             &format!(
                 "INSERT INTO {target_table}(id)
@@ -916,7 +916,7 @@ pub(super) fn populate_filtered_rows(
                  GROUP BY rows.group_id
                  UNION ALL
                  SELECT rows.id FROM rows
-                 WHERE ({predicate}) AND rows.group_id IS NULL"
+                 WHERE ({predicate}) AND {ungrouped}"
             ),
             params_from_iter(filter_params.iter()),
         )?;
@@ -1135,29 +1135,29 @@ pub(super) fn attach_page_tags(
     Ok(())
 }
 
-/// Tag 筛选谓词。子查询与外层行无关联，SQLite 只物化一次命中行集合，
-/// 避免旧实现对每一行执行相关子查询（万行库下的主要卡顿来源）。
-pub(super) fn filter_predicate(mode: TagMatchMode) -> &'static str {
-    match mode {
-        TagMatchMode::And => {
-            "(SELECT COUNT(*) FROM query_filter_tags) = 0
-             OR rows.id IN (
-                 SELECT row_tags.row_id
-                 FROM row_tags
-                 JOIN tags ON tags.id = row_tags.tag_id
-                 JOIN query_filter_tags ON query_filter_tags.name = tags.name COLLATE BINARY
-                 GROUP BY row_tags.row_id
-                 HAVING COUNT(*) = (SELECT COUNT(*) FROM query_filter_tags))"
-        }
-        TagMatchMode::Or => {
-            "(SELECT COUNT(*) FROM query_filter_tags) = 0
-             OR rows.id IN (
-                 SELECT row_tags.row_id
-                 FROM row_tags
-                 JOIN tags ON tags.id = row_tags.tag_id
-                 JOIN query_filter_tags ON query_filter_tags.name = tags.name COLLATE BINARY)"
-        }
+fn tagged_row_ids(tags: &[String], mode: TagMatchMode, params: &mut Vec<Value>) -> String {
+    // ORDER BY lets SQLite merge the (tag_id, row_id) index streams without sorting.
+    // Bound the compound query size even when a saved filter contains thousands of tags.
+    if tags.len() <= 16 {
+        let op = if mode == TagMatchMode::And { " INTERSECT " } else { " UNION " };
+        let selects = tags.iter().map(|tag| {
+            params.push(Value::Text(tag.clone()));
+            format!("SELECT row_id FROM row_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?{})", params.len())
+        }).collect::<Vec<_>>();
+        return format!("{} ORDER BY row_id", selects.join(op));
     }
+
+    params.push(Value::Text(serde_json::to_string(tags).expect("string array")));
+    let mut sql = format!(
+        "SELECT row_id FROM row_tags WHERE tag_id IN (
+             SELECT tags.id FROM json_each(?{}) AS wanted JOIN tags ON tags.name = wanted.value
+         ) GROUP BY row_id",
+        params.len(),
+    );
+    if mode == TagMatchMode::And {
+        sql.push_str(&format!(" HAVING COUNT(*) = {}", tags.len()));
+    }
+    sql
 }
 
 #[cfg(test)]
