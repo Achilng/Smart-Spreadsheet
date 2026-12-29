@@ -1,5 +1,5 @@
 use super::dto::RowPageDto;
-use super::error_text;
+use super::{error_text, spawn_database_task};
 use crate::app::AppRuntime;
 use crate::db::{
     DedupeMode, GroupChanges, GroupEdit, GroupSummary, RowQuery, RowSelection, SortMode,
@@ -50,10 +50,8 @@ pub(crate) async fn edit_group_membership(
     target_group_id: Option<i64>,
     app: tauri::AppHandle,
 ) -> Result<GroupChanges, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppRuntime>()
-            .edit_group_membership(&edit, target_group_id)
-            .map_err(error_text)
+    spawn_database_task(app, move |runtime| {
+        runtime.edit_group_membership(&edit, target_group_id)
     })
     .await
     .map_err(error_text)?
@@ -65,10 +63,8 @@ pub(crate) async fn apply_group_changes(
     reverse: bool,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppRuntime>()
-            .apply_group_changes(&changes, reverse)
-            .map_err(error_text)
+    spawn_database_task(app, move |runtime| {
+        runtime.apply_group_changes(&changes, reverse)
     })
     .await
     .map_err(error_text)?

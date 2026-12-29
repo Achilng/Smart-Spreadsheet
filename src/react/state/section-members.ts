@@ -80,7 +80,6 @@ export function createSectionPager(adapter: {
         const entry = pending.get(token);
         if (entry?.task !== task) return false;
         if (entry.mustLoad || visible.get(key)?.has(page)) return true;
-        // Release the slot before the next layout can request this page again.
         pending.delete(token);
         return false;
       },

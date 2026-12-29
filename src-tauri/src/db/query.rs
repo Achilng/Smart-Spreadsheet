@@ -207,13 +207,12 @@ impl Database {
         query: &RowQuery,
         read: impl FnOnce(&Self, u64) -> Result<T, DatabaseError>,
     ) -> Result<T, DatabaseError> {
-        // 版本、筛选结果和可见行必须来自同一快照。事务失败时不保留临时表的缓存。
         let transaction = self.connection.unchecked_transaction()?;
         let mut cache = Self::ensure_filtered_rows(&transaction, query, self.query_cache.take())?;
-        let unchanged = cache.changes == transaction.total_changes();
+        let unchanged_before_read = cache.changes == transaction.total_changes();
         let result = read(self, cache.total_count)?;
         // total_changes 也统计本次读取写入的临时表，不能掩盖之前同连接的数据改动。
-        if unchanged {
+        if unchanged_before_read {
             cache.changes = transaction.total_changes();
         }
         transaction.commit()?;
@@ -864,7 +863,6 @@ impl QueryCache {
     }
 }
 
-// 只忽略分页参数。按字段比较，避免文本中的分隔符或非有限数值造成缓存键冲突。
 fn query_cache_key(mut query: RowQuery) -> RowQuery {
     query.offset = 0;
     query.limit = 0;

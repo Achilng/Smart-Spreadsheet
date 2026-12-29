@@ -56,13 +56,13 @@ pub(super) enum MetadataInspection {
 
 struct PngInput {
     file: fs::File,
-    digest: Option<Sha256>,
+    sequential_digest: Option<Sha256>,
 }
 
 impl Read for PngInput {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.file.read(buf)?;
-        if let Some(digest) = &mut self.digest {
+        if let Some(digest) = &mut self.sequential_digest {
             digest.update(&buf[..n]);
         }
         Ok(n)
@@ -71,8 +71,7 @@ impl Read for PngInput {
 
 impl Seek for PngInput {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        // 只有从头顺序读取的摘要能证明解码内容与文件一致。
-        self.digest = None;
+        self.sequential_digest = None;
         self.file.seek(pos)
     }
 }
@@ -80,15 +79,15 @@ impl Seek for PngInput {
 fn decode_png(path: &Path) -> Option<(DynamicImage, Option<String>)> {
     let mut input = PngInput {
         file: fs::File::open(path).ok()?,
-        digest: Some(Sha256::new()),
+        sequential_digest: Some(Sha256::new()),
     };
     let reader = BufReader::with_capacity(64 * 1024, &mut input);
     let pixels = ImageReader::with_format(reader, ImageFormat::Png)
         .decode()
         .ok()?;
     // 解码器可能在像素数据结束时提前返回。缓冲区预读的字节已计入摘要。
-    let digest = if input.digest.is_some() && io::copy(&mut input, &mut io::sink()).is_ok() {
-        input.digest.map(|hash| format!("{:x}", hash.finalize()))
+    let digest = if input.sequential_digest.is_some() && io::copy(&mut input, &mut io::sink()).is_ok() {
+        input.sequential_digest.map(|hash| format!("{:x}", hash.finalize()))
     } else {
         None
     };

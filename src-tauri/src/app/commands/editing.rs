@@ -1,10 +1,10 @@
-use super::{error_text, run_database_task};
+use super::{error_text, run_database_task, spawn_database_task};
 use crate::app::AppRuntime;
 use crate::db::{
     MutableRowState, PromptChanges, PromptEdit, PromptEditWithHistory, RowSelection,
     SinglePromptEditResult,
 };
-use tauri::{Manager, State};
+use tauri::State;
 
 #[tauri::command]
 pub(crate) fn set_artist_representative(
@@ -97,10 +97,8 @@ async fn edit_prompts(
     selection: RowSelection,
     edit: PromptEdit,
 ) -> Result<PromptEditWithHistory, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppRuntime>()
-            .edit_prompts_with_history(&selection, edit)
-            .map_err(error_text)
+    spawn_database_task(app, move |runtime| {
+        runtime.edit_prompts_with_history(&selection, edit)
     })
     .await
     .map_err(|error| format!("批量编辑提示词中断（{error}）"))?
@@ -131,10 +129,8 @@ pub(crate) async fn apply_prompt_changes(
     reverse: bool,
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppRuntime>()
-            .apply_prompt_changes(&changes, reverse)
-            .map_err(error_text)
+    spawn_database_task(app, move |runtime| {
+        runtime.apply_prompt_changes(&changes, reverse)
     })
     .await
     .map_err(|error| format!("恢复提示词中断（{error}）"))?

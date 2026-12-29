@@ -219,8 +219,6 @@ export async function ensurePage(page: number): Promise<void> {
       () => {
         if (pending.get(page) !== query) return false;
         if (replacing || visiblePages.has(page)) return true;
-        // A preceding page can reflow the viewport and request this page
-        // again before the skipped task reaches its finally block.
         pending.delete(page);
         return false;
       },
