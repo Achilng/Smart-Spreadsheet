@@ -140,51 +140,44 @@ pub(super) fn finish_perceptual_hashes<'a>(
     .map(|_| ())
 }
 
+pub(super) fn stage_source(
+    source: &SourceImage,
+    context: &ProcessImageContext<'_>,
+) -> std::io::Result<Option<String>> {
+    let staged = context.staging_root.join(&source.relative_path);
+    if let Some(parent) = staged.parent()
+        && parent != context.staging_root
+    {
+        fs::create_dir_all(parent)?;
+    }
+    if context.source_type == SourceType::Archive {
+        if fs::rename(&source.absolute_path, &staged).is_err() {
+            fs::copy(&source.absolute_path, &staged)?;
+        }
+        Ok(None)
+    } else {
+        let file_id = crate::storage::read_file_id(&source.absolute_path);
+        fs::copy(&source.absolute_path, &staged)?;
+        Ok(file_id)
+    }
+}
+
 pub(super) fn build_new_row(
     image: ParsedImage,
-    identity: &str,
+    identity: String,
     scan_index: usize,
     context: &ProcessImageContext<'_>,
     content_hash: Option<String>,
-) -> Result<NewRow, std::io::Error> {
-    let source_file_id = match context.source_type {
-        SourceType::Archive => None,
-        _ => crate::storage::read_file_id(&image.source.absolute_path),
+    source_file_id: Option<String>,
+) -> NewRow {
+    let relative = &image.source.relative_path;
+    let image_path = match context.source_type {
+        SourceType::Archive => format!("{} > {relative}", context.input_display),
+        _ => format!("{}\\{relative}", context.scan_root_display),
     };
-    let (image_path, stored_image_rel) = match context.source_type {
-        SourceType::Archive => {
-            // 副本移动到暂存目录（同盘瞬间完成，跨盘回退复制），保持包内目录结构。
-            let staged = context.staging_root.join(&image.source.relative_path);
-            if let Some(parent) = staged.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            if fs::rename(&image.source.absolute_path, &staged).is_err() {
-                fs::copy(&image.source.absolute_path, &staged)?;
-            }
-            (
-                format!("{} > {}", context.input_display, image.source.relative_path),
-                Some(image.source.relative_path.replace('\\', "/")),
-            )
-        }
-        _ => {
-            let staged = context.staging_root.join(&image.source.relative_path);
-            if let Some(parent) = staged.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(&image.source.absolute_path, &staged)?;
-            (
-                format!(
-                    "{}\\{}",
-                    context.scan_root_display, image.source.relative_path
-                ),
-                Some(image.source.relative_path.replace('\\', "/")),
-            )
-        }
-    };
-
-    Ok(NewRow {
+    NewRow {
         source_ordinal: u32::try_from(scan_index + 1).unwrap_or(u32::MAX),
-        identity: identity.to_owned(),
+        identity,
         source_size: i64::try_from(image.source.size).ok(),
         source_mtime: image.source.modified_nanos,
         source_file_id,
@@ -199,7 +192,7 @@ pub(super) fn build_new_row(
         artists: image.artists,
         image_folder: None,
         image_path: Some(image_path),
-        stored_image_rel,
+        stored_image_rel: Some(relative.replace('\\', "/")),
         metadata_failed: false,
         vibe_reference_count: image.vibe_reference_count,
         vibe_signature: image.vibe_signature,
@@ -213,7 +206,7 @@ pub(super) fn build_new_row(
         generation_scale: image.generation_scale,
         generation_cfg_rescale: image.generation_cfg_rescale,
         generation_noise_schedule: image.generation_noise_schedule,
-    })
+    }
 }
 
 pub(super) fn nonempty_string(value: String) -> Option<String> {
