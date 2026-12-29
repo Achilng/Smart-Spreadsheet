@@ -3,10 +3,12 @@ use std::io;
 use std::path::Path;
 
 use image::imageops::FilterType;
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use serde::Serialize;
 
 use super::{DataDirectory, StorageError};
 use crate::db::{Database, DatabaseError};
+use crate::memory::DecodePermit;
 use crate::pipeline::parallel;
 
 const HASH_SIZE: usize = 8;
@@ -57,8 +59,8 @@ impl DataDirectory {
             parallel::worker_count(total),
             |_, candidate| {
                 let hash = resolve_hash_candidate_path(self, &candidate)
-                    .and_then(|path| compute_phash(&path))
-                    .ok();
+                    .ok()
+                    .and_then(|path| backfill_phash(&path).ok());
                 (candidate.row_id, hash)
             },
             |completed| {
@@ -112,6 +114,17 @@ impl DataDirectory {
         matches.sort_by_key(|m| m.distance);
         Ok(matches)
     }
+}
+
+fn backfill_phash(path: &Path) -> image::ImageResult<String> {
+    let mut decoder = ImageReader::open(path)?.into_decoder()?;
+    let bytes = decoder.total_bytes();
+    // Match ImageReader::decode's allocation limit before reserving the shared import budget.
+    let mut limits = Limits::default();
+    limits.reserve(bytes)?;
+    decoder.set_limits(limits)?;
+    let _permit = DecodePermit::acquire_import(bytes);
+    Ok(phash_of(&DynamicImage::from_decoder(decoder)?))
 }
 
 pub(crate) fn compute_phash(path: &Path) -> Result<String, io::Error> {
