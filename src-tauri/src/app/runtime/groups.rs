@@ -1,5 +1,7 @@
 use super::{AppRuntime, AppRuntimeError};
-use crate::db::{DedupeMode, GroupSummary, RowQuery, RowPage, RowSelection, SortMode};
+use crate::db::{
+    DedupeMode, GroupChanges, GroupEdit, GroupSummary, RowPage, RowQuery, RowSelection, SortMode,
+};
 
 impl AppRuntime {
     pub(crate) fn create_group(&self, name: &str) -> Result<GroupSummary, AppRuntimeError> {
@@ -31,6 +33,22 @@ impl AppRuntime {
 
     pub(crate) fn list_groups(&self) -> Result<Vec<GroupSummary>, AppRuntimeError> {
         self.with_database(|db| db.list_groups())
+    }
+
+    pub(crate) fn edit_group_membership(
+        &self,
+        edit: &GroupEdit,
+        target_group_id: Option<i64>,
+    ) -> Result<GroupChanges, AppRuntimeError> {
+        self.with_database_mut(|db| db.edit_group_membership(edit, target_group_id))
+    }
+
+    pub(crate) fn apply_group_changes(
+        &self,
+        changes: &GroupChanges,
+        reverse: bool,
+    ) -> Result<(), AppRuntimeError> {
+        self.with_database_mut(|db| db.apply_group_changes(changes, reverse))
     }
 
     pub(crate) fn assign_rows_to_group(

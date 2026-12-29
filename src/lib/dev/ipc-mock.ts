@@ -7,7 +7,7 @@
 import type { FilterNumericComparison, LibraryFilter, MutableRowState, RowCharacterPrompts, RowQuery, RowRecord, RowSelection, TagChanges } from "../api";
 import type { Material, MaterialDraft, MaterialInspection } from "../api/materials";
 import type { PromptDocDetail } from "../api/prompt-docs";
-import type { GroupSummary } from "../api/groups";
+import type { GroupChanges, GroupEdit, GroupSummary } from "../api/groups";
 import { emptyAutomationRuleDraft, type AutomationRule, type AutomationRuleDraft, type AutomationRuleImportInspection, type RuleCondition } from "../api/automation-rules";
 import { diffPromptField } from "../utils/prompt-diff";
 import { modelComparisonTier, modelVersionBadge } from "../utils/model-version";
@@ -847,6 +847,66 @@ export function installIpcMock(): void {
         }
         case "delete_group": { const index = groups.findIndex(item => item.id === payload.groupId); if (index < 0) return false; groups.splice(index, 1); for (const row of libraryRows) if (row.groupId === payload.groupId) { row.groupId = null; row.groupName = null; } return true; }
         case "delete_empty_groups": { const empty = groups.filter(group => !libraryRows.some(row => row.groupId === group.id)); for (const group of empty) groups.splice(groups.indexOf(group), 1); return empty.length; }
+        case "edit_group_membership": {
+          const edit = payload.edit as GroupEdit;
+          const targetId = payload.targetGroupId as number | null;
+          const target = groups.find(group => group.id === targetId);
+          if (targetId !== null && !target) throw new Error("目标分组不存在");
+          let rows: RowRecord[];
+          let removedGroup: GroupSummary | null = null;
+          if (edit.kind === "remove") {
+            const source = groups.find(group => group.id === edit.groupId);
+            if (!source || source === target) throw new Error("分组不存在或合并目标与来源相同");
+            rows = libraryRows.filter(row => row.groupId === source.id);
+            removedGroup = { ...source, memberCount: rows.length };
+            groups.splice(groups.indexOf(source), 1);
+          } else if (edit.selection.kind === "explicit") {
+            const ids = new Set(edit.selection.rowIds);
+            rows = libraryRows.filter(row => ids.has(row.id));
+            if (rows.length !== ids.size) throw new Error("图片不存在");
+          } else {
+            rows = selectedRows(edit.selection);
+          }
+          const previous: GroupChanges["previous"] = [];
+          for (const row of rows) {
+            if (row.groupId === targetId) continue;
+            previous.push([row.id, row.groupId]);
+            row.groupId = targetId;
+            row.groupName = target?.name ?? null;
+          }
+          return { affectedRows: rows.length, previous, targetGroupId: targetId, removedGroup };
+        }
+        case "apply_group_changes": {
+          const { previous, targetGroupId, removedGroup } = payload.changes as GroupChanges;
+          const reverse = Boolean(payload.reverse);
+          const byId = new Map(libraryRows.map(row => [row.id, row]));
+          const byGroup = new Map(groups.map(group => [group.id, group]));
+          if (removedGroup) {
+            const current = byGroup.get(removedGroup.id);
+            if (reverse) {
+              if (current || groups.some(group => group.name === removedGroup.name)) throw new Error("分组已存在");
+              byGroup.set(removedGroup.id, { ...removedGroup });
+            } else if (current?.name !== removedGroup.name || current.createdAt !== removedGroup.createdAt
+                || libraryRows.filter(row => row.groupId === removedGroup.id).length !== previous.length) {
+              throw new Error("分组已变更");
+            }
+          }
+          if (!reverse && targetGroupId !== null && !byGroup.has(targetGroupId)) throw new Error("目标分组不存在");
+          for (const [id, oldId] of previous) {
+            if (byId.get(id)?.groupId !== (reverse ? targetGroupId : oldId)) throw new Error("图片或分组已变更");
+            if (reverse && oldId !== null && !byGroup.has(oldId)) throw new Error("原分组不存在");
+          }
+          if (removedGroup) {
+            if (reverse) groups.push(byGroup.get(removedGroup.id)!);
+            else groups.splice(groups.indexOf(byGroup.get(removedGroup.id)!), 1);
+          }
+          for (const [id, oldId] of previous) {
+            const row = byId.get(id)!;
+            row.groupId = reverse ? oldId : targetGroupId;
+            row.groupName = row.groupId === null ? null : byGroup.get(row.groupId)!.name;
+          }
+          return null;
+        }
         case "assign_rows_to_group":
         case "ungroup_rows": {
           const group = command === "assign_rows_to_group" ? groups.find(item => item.id === payload.groupId) : undefined;
