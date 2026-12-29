@@ -279,7 +279,6 @@ impl DataDirectory {
             scan_root_display: &scan_root_display,
             staging_root: staging.path(),
         };
-        // 只并行写各自的暂存文件。全部成功后再按扫描顺序准备事务。
         let copy_total = new_jobs.len();
         let first_failure = AtomicUsize::new(copy_total);
         let stage = ImageImportStage::Copying;

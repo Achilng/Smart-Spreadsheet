@@ -144,7 +144,6 @@ pub(super) fn phash_of(img: &image::DynamicImage) -> String {
         .resize_exact(DCT_SIZE as u32, DCT_SIZE as u32, FilterType::Triangle)
         .to_luma8();
 
-    // 指纹只取左上 8×8 的频率。两个方向共用一张余弦表，保留原来的累加顺序。
     static COSINES: std::sync::LazyLock<[[f64; DCT_SIZE]; HASH_SIZE]> =
         std::sync::LazyLock::new(|| {
             std::array::from_fn(|frequency| {

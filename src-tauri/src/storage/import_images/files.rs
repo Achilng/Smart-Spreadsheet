@@ -62,7 +62,6 @@ pub(super) fn refresh_stored_copies<'a>(
     // 扫描库内目录时，后一个来源可能依赖上一个替换。先解析目录链接和相对路径。
     let independent = jobs.len() > 1 && separate_copy_roots(scan_root, &directory.files_path());
     let mut jobs = jobs.peekable();
-    // 限制未替换的临时副本总量，超过预算的单文件独占一组。
     while let Some(first) = jobs.next() {
         let mut batch = Vec::with_capacity(MAX_ITEMS);
         let mut size = first.0.size;
@@ -74,7 +73,7 @@ pub(super) fn refresh_stored_copies<'a>(
             }
             batch.push(jobs.next()?);
         }
-        let staged = if independent && batch.len() > 1 {
+        let fully_staged_batch = if independent && batch.len() > 1 {
             parallel::parallel_map_cancellable(
                 batch.clone(),
                 parallel::worker_count(batch.len()).min(4),
@@ -94,8 +93,7 @@ pub(super) fn refresh_stored_copies<'a>(
         } else {
             None
         };
-        // 任一项无法暂存时先释放整组临时副本，再按原顺序逐个复制。
-        let mut ready = staged.unwrap_or_default().into_iter();
+        let mut ready = fully_staged_batch.unwrap_or_default().into_iter();
         for job in batch {
             if cancel::is_requested() {
                 return None;

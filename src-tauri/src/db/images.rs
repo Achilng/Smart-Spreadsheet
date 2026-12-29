@@ -156,7 +156,6 @@ impl Database {
         )
     }
 
-    /// 回填期间重导入或编辑会同步更新签名，提示词已变化的行保留新值。
     pub(crate) fn update_matching_style_signatures(
         &mut self,
         rows: &[(i64, Option<String>, Option<String>)],

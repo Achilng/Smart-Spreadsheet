@@ -310,7 +310,6 @@ fn write_cache_atomically(path: &Path, bytes: &[u8]) -> Result<bool, RowImageErr
         .open(&temporary)?;
     let mut guard = TemporaryFile::new(temporary.clone());
     let written = file.write_all(bytes);
-    // 缩略图可重建，关闭句柄后原子改名即可，不为每张图强制刷新磁盘缓存。
     drop(file);
     written?;
     match fs::rename(&temporary, path) {

@@ -55,19 +55,17 @@ export function createSectionPager(adapter: {
   fetch: (key: string, offset: number, limit: number) => Promise<{ rows: RowRecord[]; totalCount: number }>;
 }) {
   let generation = 0, signature = "";
-  const pending = new Map<string, { task: Promise<void>; required: boolean }>();
+  const pending = new Map<string, { task: Promise<void>; mustLoad: boolean }>();
   const visible = new Map<string, ReadonlySet<number>>();
   const enqueue = createRequestQueue();
 
-  function load(key: string, page = 0, required = true): Promise<void> {
+  function load(key: string, page = 0, mustLoad = true): Promise<void> {
     const current = adapter.read(key);
     const request = generation;
     const token = JSON.stringify([key, page]);
     const running = pending.get(token);
     if (running) {
-      // A bookmark or retry can claim a queued viewport page. Once requested
-      // explicitly, it must run even if the album scrolls away.
-      if (required) running.required = true;
+      if (mustLoad) running.mustLoad = true;
       return running.task;
     }
     if (current && !current.stale && current.pages.has(page)) return Promise.resolve();
@@ -78,7 +76,7 @@ export function createSectionPager(adapter: {
       loading: true, errors: new Map(), stale: true,
     });
     const task = enqueue(
-      () => request === generation && !!(pending.get(token)?.required || visible.get(key)?.has(page)),
+      () => request === generation && !!(pending.get(token)?.mustLoad || visible.get(key)?.has(page)),
       () => adapter.fetch(key, page * PAGE_SIZE, PAGE_SIZE),
     )
       .then(result => {
@@ -91,20 +89,18 @@ export function createSectionPager(adapter: {
         pages.set(page, result.rows);
         ids.set(page, result.rows.map(row => row.id));
         const limit = { normal: MAX_CACHED_ROW_PAGES, saving: 4, critical: 3 }[usePressure.getState()];
-        // An album can span more pages than the low-memory limit. Evicting a
-        // displayed page would immediately request it again.
-        const keep = new Set([0, page]);
+        const pinnedPages = new Set([0, page]);
         for (const neighbour of visible.get(key) ?? [page - 1, page + 1]) {
-          if (pages.has(neighbour)) keep.add(neighbour);
+          if (pages.has(neighbour)) pinnedPages.add(neighbour);
         }
-        trimPageCache(pages, keep, limit);
+        trimPageCache(pages, pinnedPages, limit);
         adapter.write(key, { pages, ids, totalCount: result.totalCount, loading: false, errors, accessed: performance.now() });
       }).catch(error => {
         const latest = adapter.read(key);
         if (request !== generation || !latest) return;
         adapter.write(key, { ...latest, loading: false, errors: new Map(latest.errors).set(page, errorText(error)) });
       }).finally(() => { if (request === generation) pending.delete(token); });
-    pending.set(token, { task, required: required || page === 0 });
+    pending.set(token, { task, mustLoad: mustLoad || page === 0 });
     return task;
   }
 

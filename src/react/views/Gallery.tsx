@@ -74,7 +74,6 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
   useEffect(() => {
     if (!visiblePages.length || refreshing || loading) return;
     if (onVisiblePages) return onVisiblePages(visiblePages);
-    // A keyboard step can need an adjacent page outside the rendered range.
     const step = pendingStep.current;
     ensureVisibleRowPages(step ? [...visiblePages, Math.floor(step.index / PAGE_SIZE)] : visiblePages);
   }, [visiblePages, refreshing, loading, onVisiblePages, pages, pageErrors]);
@@ -133,8 +132,7 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
 
   const lastTop = useRef(size.top);
   useLayoutEffect(() => { lastTop.current = size.top; }, [size.top]);
-  // Only a change in geometry needs both scroll positions for the cell transitions.
-  const scroll = useMemo(() => ({ from: lastTop.current, to: size.top }), [layout]);
+  const layoutScroll = useMemo(() => ({ from: lastTop.current, to: size.top }), [layout]);
   const cells = useMemo(() => layout && !loading && indices.map(index => {
     const row = pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
     const position = layout.cell(index);
@@ -142,10 +140,10 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
       const style = { left: position.x, top: position.y, width: position.width, "--image-height": `${position.height}px` } as CSSProperties;
       return <div key={`placeholder-${index}`} className="r-card-skeleton" style={style}><div className="r-thumb r-image-placeholder" /></div>;
     }
-    return <GalleryCell key={row.id} box={position} index={index} scroll={scroll} height={size.height} reducedMotion={reducedMotion}>
+    return <GalleryCell key={row.id} box={position} index={index} scroll={layoutScroll} height={size.height} reducedMotion={reducedMotion}>
       <GalleryCard albumKey={albumKey} row={row} index={index} section={section} pickingImage={pickingImage} />
     </GalleryCell>;
-  }), [layout, loading, indices, pages, scroll, size.height, reducedMotion, albumKey, section, pickingImage]);
+  }), [layout, loading, indices, pages, layoutScroll, size.height, reducedMotion, albumKey, section, pickingImage]);
 
   return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图库"} aria-busy={loading || refreshing} onScroll={syncScroll}
     aria-description={section || pickingImage ? undefined : "缩略图获得焦点时，按左右方向键查看相邻图片"}

@@ -26,8 +26,7 @@ impl DataDirectory {
         if database.style_signature_version()? == Some(STYLE_SIGNATURE_VERSION) {
             return Ok(StyleSignatureProgress::default());
         }
-        // 新行可能填补编号空洞，按初始最大编号结束扫描，初始行数只用于进度。
-        let (total, last) = database.style_signature_scope()?;
+        let (total, initial_max_id) = database.style_signature_scope()?;
         progress(StyleSignatureProgress {
             processed: 0,
             total,
@@ -37,9 +36,9 @@ impl DataDirectory {
         let mut next = (total > 0).then_some(i64::MIN);
         let mut batch = Vec::with_capacity(BATCH_ROWS.min(total));
         while let Some(first) = next {
-            let prompts = database.positive_prompt_batch(first, last, BATCH_ROWS as i64)?;
+            let prompts = database.positive_prompt_batch(first, initial_max_id, BATCH_ROWS as i64)?;
             next = match prompts.last() {
-                Some((id, _)) if prompts.len() == BATCH_ROWS && *id < last => Some(id + 1),
+                Some((id, _)) if prompts.len() == BATCH_ROWS && *id < initial_max_id => Some(id + 1),
                 _ => None,
             };
             for (row_id, positive_prompt) in prompts {
@@ -62,7 +61,6 @@ impl DataDirectory {
             database.update_matching_style_signatures(&batch)?;
         }
         if processed < total {
-            // 回填期间被删除的行不再需要写入。
             progress(StyleSignatureProgress {
                 processed: total,
                 total,

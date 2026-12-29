@@ -122,7 +122,6 @@ impl DecodePermit {
     }
 
     pub(crate) fn acquire_import(bytes: u64) -> Self {
-        // 导入另用一份预算，批量大图不能占满前台预览的解码名额。
         static IMPORTS: DecodeQueue = DecodeQueue::new();
         IMPORTS.acquire(bytes, (usize::MAX, 384 * MIB))
     }

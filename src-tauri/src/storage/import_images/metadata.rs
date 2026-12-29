@@ -57,15 +57,14 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         .and_then(|reader| reader.into_decoder().ok())
         .map(|decoder| (decoder.dimensions(), decoder.color_type()));
     let dimensions = header.map(|(size, _)| size);
-    // 不含透明通道的图片没有隐藏信息，去重通过后再解码。其余图片只解码一次。
-    let has_alpha = header.is_none_or(|(_, color)| color.has_alpha());
+    let may_have_alpha = header.is_none_or(|(_, color)| color.has_alpha());
     let decode_bytes = header.map_or(0, |((width, height), color)| {
-        let conversion = if has_alpha && color != image::ColorType::Rgba8 { 4 } else { 0 };
+        let conversion = if may_have_alpha && color != image::ColorType::Rgba8 { 4 } else { 0 };
         (u64::from(width) * u64::from(height))
             .saturating_mul(u64::from(color.bytes_per_pixel()) + conversion)
     });
-    let _permit = has_alpha.then(|| DecodePermit::acquire_import(decode_bytes));
-    let decoded = if has_alpha && !cancel::is_requested() {
+    let _permit = may_have_alpha.then(|| DecodePermit::acquire_import(decode_bytes));
+    let decoded = if may_have_alpha && !cancel::is_requested() {
         image::open(path).ok()
     } else {
         None

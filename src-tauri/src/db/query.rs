@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use super::library_filters::{LibraryFilter, append_library_filters};
@@ -397,16 +397,15 @@ impl Database {
 
     pub fn filtered_group_counts(&mut self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
         let total = self.ensure_filtered_rows(query)?;
-        // idx_rows_group_id 不含 NULL。小结果集直接按编号读取，避免遍历全库分组。
-        let grouped_only = total > u64::from(MAX_PAGE_SIZE);
-        let filter = if grouped_only { "WHERE rows.group_id IS NOT NULL" } else { "" };
+        let derive_ungrouped_count = total > u64::from(MAX_PAGE_SIZE);
+        let filter = if derive_ungrouped_count { "WHERE rows.group_id IS NOT NULL" } else { "" };
         let mut statement = self.connection.prepare(&format!(
             "SELECT rows.group_id, COUNT(*) FROM {FILTERED_ROWS_TABLE} AS matched
              JOIN rows ON rows.id = matched.id {filter} GROUP BY rows.group_id"
         ))?;
         let mut groups = statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
             .collect::<Result<Vec<_>, _>>()?;
-        if grouped_only {
+        if derive_ungrouped_count {
             let ungrouped = total - groups.iter().map(|(_, count)| count).sum::<u64>();
             if ungrouped > 0 {
                 groups.insert(0, (None, ungrouped));
@@ -450,8 +449,6 @@ impl Database {
         row_id: i64,
         sort: SortMode,
     ) -> Result<u64, DatabaseError> {
-        use rusqlite::OptionalExtension;
-
         let index = if sort == SortMode::RecentlyUpdated {
             self.recent_position(row_id, None)?
         } else {
@@ -460,7 +457,6 @@ impl Database {
             } else {
                 (">", "MAX(id) - ?2")
             };
-            // 首屏附近只数一小段主键。深跳转让 SQLite 用覆盖索引计数，避免读取整行提示词。
             self.connection.query_row(
                 &format!(
                     "SELECT CASE WHEN ?1 {op} (SELECT {edge} FROM rows)
@@ -478,17 +474,13 @@ impl Database {
     }
 
     fn recent_position(&self, row_id: i64, filtered_total: Option<u64>) -> Result<i64, DatabaseError> {
-        use rusqlite::OptionalExtension;
-
         let source = match filtered_total {
             None => "rows".to_owned(),
             Some(total) => {
-                // 筛选结果只有一页时，固定从这批 ID 查行，避免遍历整个图库的时间索引。
                 let join = if total <= u64::from(MAX_PAGE_SIZE) { "CROSS JOIN" } else { "JOIN" };
                 format!("{FILTERED_ROWS_TABLE} AS matched {join} rows ON rows.id = matched.id")
             }
         };
-        // 分开统计较新记录和同一时间内 ID 更大的记录，两个范围都能用时间索引。
         // 旧库中 NULL 和空串排在一起，只有目标时间为空时才需合并两者再比较 ID。
         self.connection.query_row(
             &format!(
@@ -1020,7 +1012,6 @@ pub(super) fn populate_filtered_rows(
         .map(|id| format!("MIN(CASE WHEN id = {id} THEN id END)"))
         .unwrap_or_else(|| "NULL".to_owned());
     if group_view {
-        // Without other filters, the partial group index avoids reading every prompt.
         let ungrouped = if !needs_rows && tags.is_empty() && search_lower.is_empty() {
             UNGROUPED_ROWS
         } else {
@@ -1255,7 +1246,6 @@ pub(super) fn attach_page_tags(
 
 fn tagged_row_ids(tags: &[String], mode: TagMatchMode, params: &mut Vec<Value>) -> String {
     // ORDER BY lets SQLite merge the (tag_id, row_id) index streams without sorting.
-    // Bound the compound query size even when a saved filter contains thousands of tags.
     if tags.len() <= 16 {
         let op = if mode == TagMatchMode::And { " INTERSECT " } else { " UNION " };
         let selects = tags.iter().map(|tag| {
