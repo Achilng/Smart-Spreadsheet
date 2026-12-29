@@ -33,11 +33,16 @@ pub(super) struct ReadAhead {
 
 impl ReadAhead {
     pub(super) fn start(connection: &Connection) -> Option<Self> {
+        Self::start_bounded(connection, u64::MAX)
+    }
+
+    pub(super) fn start_bounded(connection: &Connection, max_bytes: u64) -> Option<Self> {
         let slot = READER.try_lock().ok()?;
         let path = Path::new(connection.path()?);
         let metadata = path.metadata().ok()?;
         let len = metadata.len();
         if len < 512 * MIB
+            || len > max_bytes
             || !metadata.is_file()
             || metadata.file_attributes() & REMOTE_DATA != 0
             || memory::pressure() != Pressure::Normal

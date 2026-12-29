@@ -43,11 +43,24 @@ impl Database {
             .into_iter()
             .filter(|tag| !remove.contains(tag))
             .collect();
+        // 让事务先提交或回滚，再等正在进行的读盘结束。
+        #[cfg(windows)]
+        let reader = std::cell::OnceCell::new();
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         create_selection_rows(&transaction, selection)?;
         let affected_rows = target_row_count(&transaction)?;
+        #[cfg(windows)]
+        let prepare_write = |changed: usize| {
+            let changed = changed as u64;
+            // 按实际变动量限制预读，每张最多摊 12 KiB。多标签共用一次判断。
+            if changed >= 65_536 && changed * 4 >= affected_rows * 3 {
+                reader.get_or_init(|| {
+                    super::read_ahead::ReadAhead::start_bounded(&transaction, changed * 12 * 1024)
+                });
+            }
+        };
         let mut changes = TagChanges::default();
         if affected_rows > 0 {
             for tag in &add {
@@ -63,6 +76,8 @@ impl Database {
                         .query_map([tag], |row| row.get(0))?
                         .collect::<Result<Vec<i64>, _>>()?
                 };
+                #[cfg(windows)]
+                prepare_write(row_ids.len());
                 add_tags(&transaction, std::slice::from_ref(tag))?;
                 if !row_ids.is_empty() {
                     changes.added.push(TagAssociationChange {
@@ -83,6 +98,8 @@ impl Database {
                         .query_map([tag], |row| row.get(0))?
                         .collect::<Result<Vec<i64>, _>>()?
                 };
+                #[cfg(windows)]
+                prepare_write(row_ids.len());
                 remove_tags(&transaction, std::slice::from_ref(tag))?;
                 if !row_ids.is_empty() {
                     changes.removed.push(TagAssociationChange {
