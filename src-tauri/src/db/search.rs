@@ -37,10 +37,13 @@ pub(super) fn normalize_search(search: &str) -> String {
 
 fn normalize_column(text: &str) -> String {
     // SQLite LOWER historically folds ASCII only. Preserve its matching semantics.
-    text.chars()
-        .filter(|c| !is_search_separator(*c))
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    let mut normalized = String::with_capacity(text.len());
+    normalized.extend(
+        text.chars()
+            .filter(|c| !is_search_separator(*c))
+            .map(|c| c.to_ascii_lowercase()),
+    );
+    normalized
 }
 
 pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<()> {
@@ -74,37 +77,72 @@ pub(super) fn prepare_search_text(connection: &Connection) -> rusqlite::Result<(
          BEGIN
              INSERT INTO row_search_v1(id) VALUES (NEW.id)
              ON CONFLICT(id) DO UPDATE SET image_path = NULL;
-         END;
-         INSERT INTO row_search_v1(id) SELECT id FROM main.rows;",
+         END;",
         )?;
+        let mut select = connection.prepare(
+            "SELECT id, image_path, positive_prompt, character_prompt, negative_prompt, note, artists
+             FROM main.rows ORDER BY id",
+        )?;
+        let mut insert = connection.prepare(
+            "INSERT INTO main.row_search_v1
+             (id, image_path, positive_prompt, character_prompt, negative_prompt, note, artists)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?;
+        let mut rows = select.query([])?;
+        while let Some(row) = rows.next()? {
+            write_search_row(row, &mut insert)?;
+        }
+        return Ok(());
     }
     let mut pending = connection.prepare(
         "SELECT id FROM main.row_search_v1 INDEXED BY row_search_pending_v1
          WHERE image_path IS NULL ORDER BY id LIMIT 512",
     )?;
+    let mut pending_ids = || {
+        pending
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    };
+    let mut ids = pending_ids()?;
+    if ids.is_empty() {
+        return Ok(());
+    }
     let mut select = connection.prepare(
-        "SELECT image_path, positive_prompt, character_prompt, negative_prompt, note, artists
+        "SELECT id, image_path, positive_prompt, character_prompt, negative_prompt, note, artists
          FROM main.rows WHERE id = ?1",
     )?;
     let mut update = connection.prepare(
         "UPDATE main.row_search_v1 SET image_path=?2, positive_prompt=?3, character_prompt=?4,
          negative_prompt=?5, note=?6, artists=?7 WHERE id=?1",
     )?;
-    loop {
-        let ids = pending.query_map([], |row| row.get::<_, i64>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {
-            return Ok(());
-        }
+    while !ids.is_empty() {
         for id in ids {
-            let text = select.query_row([id], |row| {
-                (0..SEARCH_COLUMNS.len()).map(|index| {
-                    Ok(normalize_column(row.get_ref(index)?.as_str_or_null()?.unwrap_or_default()))
-                }).collect::<rusqlite::Result<Vec<_>>>()
-            })?;
-            update.execute(params![id, text[0], text[1], text[2], text[3], text[4], text[5]])?;
+            select.query_row([id], |row| write_search_row(row, &mut update))?;
         }
+        ids = pending_ids()?;
     }
+    Ok(())
+}
+
+fn write_search_row(
+    row: &rusqlite::Row<'_>,
+    statement: &mut rusqlite::Statement<'_>,
+) -> rusqlite::Result<()> {
+    let id = row.get::<_, i64>(0)?;
+    let text = |index| -> rusqlite::Result<String> {
+        let source = row.get_ref(index)?.as_str_or_null()?.unwrap_or_default();
+        Ok(normalize_column(source))
+    };
+    statement.execute(params![
+        id,
+        text(1)?,
+        text(2)?,
+        text(3)?,
+        text(4)?,
+        text(5)?,
+        text(6)?
+    ])?;
+    Ok(())
 }
 
 #[cfg(test)]
