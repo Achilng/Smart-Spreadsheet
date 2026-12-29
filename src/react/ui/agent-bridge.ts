@@ -26,7 +26,7 @@ import { runImageImport } from "../state/import-actions";
 const FILTER_KEYS = ["search", "tags", "tagMode", "artistFilter", "dedupe", "singleArtistOnly", "hasVibe", "untaggedOnly", "hideGrouped"] as const;
 const BOOLEAN_KEYS = new Set<string>(["singleArtistOnly", "hasVibe", "untaggedOnly", "hideGrouped"]);
 const DEDUPE = new Set(["none", "artists", "positivePrompt", "vibes"]);
-const VIEW_MODES = new Set<ViewMode>(["gallery", "table", "group", "duplicates", "materials", "promptDocs"]);
+const VIEW_MODES = new Set<ViewMode>(["gallery", "group", "duplicates", "materials", "promptDocs"]);
 const SORTS = new Set(["timeAsc", "timeDesc", "recentlyUpdated"]);
 /** The agent's names for the image order. */
 const SORT_NAMES: Record<string, string> = { timeAsc: "oldest", timeDesc: "newest", recentlyUpdated: "recentlyUpdated" };
@@ -65,7 +65,7 @@ function openClusters() {
 function detailVisible(): boolean {
   const { viewMode, detailOpen } = useWorkspace.getState();
   const groups = useGroups.getState(), duplicates = useDuplicates.getState();
-  return detailOpen && (viewMode === "gallery" || viewMode === "table"
+  return detailOpen && (viewMode === "gallery"
     || (viewMode === "group" && groups.expanded.length > 0)
     || (viewMode === "duplicates" && (duplicates.layout === "list" || duplicates.expanded.length > 0)));
 }

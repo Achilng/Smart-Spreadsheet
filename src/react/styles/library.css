@@ -1,4 +1,4 @@
-/* Gallery cards and the table view. */
+/* Gallery cards. */
 
 .r-gallery {
   flex: 1;
@@ -274,57 +274,6 @@
   .r-card-tags > span.r-tag-total { display: block; }
 }
 
-/* ---- Table ---- */
-.r-table {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  margin-top: 4px;
-  overflow: auto;
-  overflow-anchor: none;
-  scrollbar-gutter: stable;
-  outline: none;
-}
-.r-table-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: var(--table-columns);
-  align-items: center;
-  min-width: 690px;
-  height: 36px;
-  border-bottom: 1px solid var(--press-wash);
-  background: rgb(246 249 253 / 94%);
-  backdrop-filter: blur(6px);
-}
-.r-table-head > span { padding: 0 10px; overflow: hidden; color: var(--text-3); font-size: var(--font-xs); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-/* The image cell has no inset; keep its heading on the same left edge. */
-.r-table-head > span:nth-child(2) { padding-left: 0; }
-.r-table-spacer { position: relative; min-width: 690px; }
-.r-table-row {
-  position: absolute;
-  left: 0;
-  right: 0;
-  display: grid;
-  grid-template-columns: var(--table-columns);
-  align-items: center;
-  border-bottom: 1px solid var(--hover-wash);
-  cursor: default;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.r-table-row:hover { background: var(--hover-wash); }
-.r-table-row[aria-selected="true"] { background: var(--selected-wash); }
-.r-table-row[data-active="true"]::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
-.r-table-row:focus-visible { outline-offset: -2px; }
-.r-table-row > div { min-width: 0; padding: 0 10px; overflow: hidden; font-size: var(--font-sm); text-overflow: ellipsis; white-space: nowrap; }
-.r-table-row > .r-table-check { display: flex; justify-content: center; padding: 0; }
-.r-table-row > .r-table-thumb { padding: 0; overflow: hidden; border-radius: var(--radius-xs); background: var(--surface-2); }
-.r-table-thumb img { object-fit: cover; }
-.r-table-missing { display: block; overflow: hidden; color: var(--danger); font-size: var(--font-xs); text-overflow: ellipsis; }
-.r-table-tags { display: flex; align-items: center; gap: 4px; }
-.r-table-tags > span { max-width: 85px; padding: 1px 8px; overflow: hidden; border-radius: var(--radius-full); background: var(--surface-3); color: var(--text-2); font-size: var(--font-xs); text-overflow: ellipsis; }
 .r-llm-badge {
   display: inline-block;
   margin-right: 6px;

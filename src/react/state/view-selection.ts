@@ -8,7 +8,7 @@ import { useWorkspace } from "./workspace";
 /** A fixed result set can include rows outside the previous view or its deduplication. */
 export function showOnlyImages(rowIds: number[]): void {
   const { viewMode, setView } = useWorkspace.getState();
-  if (viewMode !== "gallery" && viewMode !== "table") setView("gallery");
+  if (viewMode !== "gallery") setView("gallery");
   const { sort, tagMode } = useRows.getState().query;
   setQuery({ ...defaultFilters, sort, tagMode, filters: [{ type: "selectedImages", rowIds }] });
   setExplicitSelection(rowIds);

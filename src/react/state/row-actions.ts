@@ -142,7 +142,7 @@ export function filterByArtists(artists: string): void {
   const normalized = artists.trim();
   if (!normalized) return;
   clearSelection();
-  if (!["gallery", "table"].includes(useWorkspace.getState().viewMode)) useWorkspace.getState().setView("gallery");
+  if (useWorkspace.getState().viewMode !== "gallery") useWorkspace.getState().setView("gallery");
   const query = useRows.getState().query;
   setQuery({ ...defaultFilters, sort: query.sort, tagMode: query.tagMode, artistFilter: normalized });
 }

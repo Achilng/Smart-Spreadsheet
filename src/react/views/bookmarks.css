@@ -136,14 +136,14 @@
   filter: drop-shadow(0 1px 2px rgb(16 24 40 / 24%));
 }
 :is(.r-album-sheet, .r-card-content) > .r-bookmark-button button[aria-pressed="true"] { color: var(--accent); }
-:is(.r-album-sheet, .r-card-content) > .r-bookmark-button svg, .r-table-thumb .r-row-bookmark svg { display: none; }
-:is(.r-album-sheet, .r-card-content) > .r-bookmark-button button::before, .r-table-thumb .r-row-bookmark {
+:is(.r-album-sheet, .r-card-content) > .r-bookmark-button svg { display: none; }
+:is(.r-album-sheet, .r-card-content) > .r-bookmark-button button::before {
   content: "";
   background: currentColor;
   transition: transform var(--dur-base) var(--ease-out);
 }
 .r-album-sheet .r-bookmark-button button { align-items: start; }
-.r-album-sheet .r-bookmark-button button::before, .r-table-thumb .r-row-bookmark {
+.r-album-sheet .r-bookmark-button button::before {
   width: 15px;
   height: 22px;
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
@@ -176,9 +176,6 @@
 .r-card-content > .r-bookmark-button button[aria-pressed="true"]:hover { color: var(--accent-hover); }
 .r-card-content > .r-bookmark-button button:focus:not(:focus-visible) { outline: none; }
 
-.r-row-bookmark { color: var(--accent); }
-.r-table-thumb { position: relative; }
-.r-table-thumb .r-row-bookmark { position: absolute; top: 0; right: 6px; width: 10px; height: 15px; pointer-events: none; }
 
 @media (hover: none) {
   .r-bookmark-button button { opacity: 1; pointer-events: auto; }
@@ -188,4 +185,3 @@
 .r-card.r-bookmark-arrival::before { opacity: .55; }
 .r-group-album.r-bookmark-arrival .r-album-trigger::before,
 .r-section-header.r-bookmark-arrival > button:first-child { background: var(--selected-wash); }
-.r-table-row.r-bookmark-arrival { background: var(--accent-soft); }

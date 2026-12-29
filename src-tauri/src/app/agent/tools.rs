@@ -44,7 +44,7 @@ pub const GROUPS: &[ToolGroup] = &[
         key: "mainWindow",
         label: "主窗口控制",
         summary: "勾选图片、设置搜索/TAG/去重等筛选、切换视图与排序、打开某个分组或某张图的详情、打开图片对比窗口",
-        guide: "- 只要求勾选时用 set_main_selection；要设置搜索框、TAG、画师串、去重、只看单画师、只看有 VIBE 等筛选控件时用 set_main_filters。\n- control_main_window 可切换视图（画廊/表格/分组/重复/素材/提示词）、排序、重复视图的去重方式，打开某个分组、在详情面板显示某张图、清空筛选并在画廊定位某张图，或打开图片对比窗口（A 必填、B 可选；要切对比关系、运行自定义对比或自己读对比结果，加载 compare 工具组）。\n- 这些操作只改界面不改数据，不需要预演；发出后可再调用 get_main_window_state 确认结果。定位图片会清空用户当前的筛选，用之前先说一声。",
+        guide: "- 只要求勾选时用 set_main_selection；要设置搜索框、TAG、画师串、去重、只看单画师、只看有 VIBE 等筛选控件时用 set_main_filters。\n- control_main_window 可切换视图（画廊/分组/重复/素材/提示词）、排序、重复视图的去重方式，打开某个分组、在详情面板显示某张图、清空筛选并在画廊定位某张图，或打开图片对比窗口（A 必填、B 可选；要切对比关系、运行自定义对比或自己读对比结果，加载 compare 工具组）。\n- 这些操作只改界面不改数据，不需要预演；发出后可再调用 get_main_window_state 确认结果。定位图片会清空用户当前的筛选，用之前先说一声。",
         tools: &["set_main_selection", "set_main_filters", "control_main_window"],
     },
     ToolGroup {
@@ -389,7 +389,7 @@ field 取 positive / character / negative。caseSensitive 必须明确给出。�
             "hideGrouped": {"type": "boolean"}
         }), &[]),
         tool("control_main_window", "操作主窗口界面（不改数据）：切换视图、排序、重复视图的去重方式，展开某个分组，在详情面板显示某张图，清空筛选并在画廊定位某张图，或打开图片对比窗口。可一次给多个。", json!({
-            "viewMode": {"type":"string","enum":["gallery","table","group","duplicates","materials","promptDocs"],"description":"画廊/表格/分组/重复/素材/提示词"},
+            "viewMode": {"type":"string","enum":["gallery","group","duplicates","materials","promptDocs"],"description":"画廊/分组/重复/素材/提示词"},
             "sort": {"type":"string","enum":["oldest","newest","recentlyUpdated"]},
             "duplicatesMode": {"type":"string","enum":["artists","positivePrompt","vibes"],"description":"重复视图按什么分组，会自动切到重复视图"},
             "openGroupId": {"type":"integer","description":"切到分组视图并展开这个分组"},
@@ -960,7 +960,7 @@ pub fn run(app: &AppHandle, conversation_id: &str, call_id: &str, name: &str, ar
             if args.compare.as_ref().is_some_and(|c| c.target_row_id == Some(c.row_id)) {
                 return Err("A 和 B 不能是同一张图".into());
             }
-            if args.view_mode.as_deref().is_some_and(|mode| !["gallery", "table", "group", "duplicates", "materials", "promptDocs"].contains(&mode)) {
+            if args.view_mode.as_deref().is_some_and(|mode| !["gallery", "group", "duplicates", "materials", "promptDocs"].contains(&mode)) {
                 return Err("viewMode 只能是 gallery、table、group、duplicates、materials、promptDocs".into());
             }
             if args.duplicates_mode.as_deref().is_some_and(|mode| !["artists", "positivePrompt", "vibes"].contains(&mode)) {

@@ -31,7 +31,9 @@ function readBookmarks() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey()) ?? "[]");
     if (Array.isArray(saved)) items = saved.filter(m => m?.route?.query && typeof m.name === "string"
-      && Array.isArray(m.ids) && Array.isArray(m.keys) && (m.ids.length || m.keys.length));
+      && Array.isArray(m.ids) && Array.isArray(m.keys) && (m.ids.length || m.keys.length))
+      // Table bookmarks use the same ordered query and image IDs as the gallery.
+      .map(m => m.route.view === "table" ? { ...m, route: { ...m.route, view: "gallery" } } : m);
   } catch { notify("无法读取这个图库的书签", "error"); }
   useBookmarks.setState({ items, active: undefined, editing: undefined, jumping: false });
 }
@@ -124,10 +126,10 @@ export function bookmarkQuery(mark: Bookmark): [RowQuery, DedupeMode] {
 }
 
 export function currentPoint(): Point | undefined {
-  const root = document.querySelector<HTMLElement>(".r-main-area :is(.r-section-list,.r-table,.r-gallery)");
+  const root = document.querySelector<HTMLElement>(".r-main-area :is(.r-section-list,.r-gallery)");
   if (!root) return;
   const bounds = root.getBoundingClientRect();
-  const top = bounds.top + (root.matches(".r-table") ? 36 : 0);
+  const top = bounds.top;
   // Ignore overscan and prefer the first substantially visible row to a clipped sliver.
   const visible = [...root.querySelectorAll<HTMLElement>("[data-bookmark-row],[data-album-key]")].map(node => {
     const rect = node.getBoundingClientRect();

@@ -1,5 +1,5 @@
 import { Bookmark as Ribbon } from "lucide-react";
-import { useBookmarkToggle, useSavedBookmark } from "./use-bookmark-actions";
+import { useBookmarkToggle } from "./use-bookmark-actions";
 
 export function GalleryBookmark({ rowId, albumKey, index }: { rowId: number; albumKey?: string; index: number }) {
   const bookmark = useBookmarkToggle({ rowId, key: albumKey, index });
@@ -13,11 +13,4 @@ export function BookmarkButton({ bookmark, rowId }: { bookmark: ReturnType<typeo
     aria-pressed={!!bookmark.saved} onClick={bookmark.toggle}>
     <Ribbon size={16} fill={bookmark.saved ? "currentColor" : "none"} />
   </button></span>;
-}
-
-export function RowBookmark({ rowId, albumKey }: { rowId: number; albumKey?: string }) {
-  const saved = useSavedBookmark({ rowId, key: albumKey });
-  return saved ? <span className="r-row-bookmark" role="img" data-tooltip={saved.name} aria-label={"书签 " + saved.name}>
-    <Ribbon size={12} fill="currentColor" strokeWidth={1.5} />
-  </span> : null;
 }

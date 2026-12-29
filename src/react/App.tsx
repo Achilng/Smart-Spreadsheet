@@ -6,7 +6,6 @@ import { CanvasHeader, FilterLayout } from "./views/CanvasHeader";
 import { Gallery } from "./views/Gallery";
 import { DetailPanel } from "./views/DetailPanel";
 import { Notices } from "./ui/Notices";
-import { Table } from "./views/Table";
 import { useWorkspace } from "./state/workspace";
 import { useWorkspaceLifecycle } from "./ui/use-workspace-lifecycle";
 import { JsonExportDialog } from "./views/JsonExportDialog";
@@ -46,7 +45,7 @@ export function App() {
     {!loaded || error || !configured ? <StartupScreen />
       : <div className="r-workspace"><TopBar />
         <div className="r-workspace-body"><AlbumNavigation onUpdateImport={() => setDialog("update")} /><MaterialsView active={view === "materials"} />{view === "promptDocs" ? <DeferredPromptDocs /> : view !== "materials" && <><div className="r-library-filter-panel" data-open={imageFilters} inert={!imageFilters}><TagSidebar onFilter={() => setDialog("过滤")} /></div><main className="r-main-area">
-          {refreshing && <div className="r-refresh-bar" role="status" aria-label="正在刷新" />}<CanvasHeader filtersOpen={imageFilters} onFilters={() => setImageFilters(value => !value)} />{view === "group" ? <GroupBrowseView filtersOpen={imageFilters} onFilters={() => setImageFilters(value => !value)} /> : view === "duplicates" ? <DuplicateBrowseView filtersOpen={imageFilters} onFilters={() => setImageFilters(value => !value)} /> : <FilterLayout>{pickingImage && view === "gallery" && <GalleryPicker />}{view === "table" ? <Table /> : <Gallery />}</FilterLayout>}
+          {refreshing && <div className="r-refresh-bar" role="status" aria-label="正在刷新" />}<CanvasHeader filtersOpen={imageFilters} onFilters={() => setImageFilters(value => !value)} />{view === "group" ? <GroupBrowseView filtersOpen={imageFilters} onFilters={() => setImageFilters(value => !value)} /> : view === "duplicates" ? <DuplicateBrowseView filtersOpen={imageFilters} onFilters={() => setImageFilters(value => !value)} /> : <FilterLayout>{pickingImage && view === "gallery" && <GalleryPicker />}<Gallery /></FilterLayout>}
           {!pickingImage && <SelectionBar />}
         </main>{(view !== "group" || expandedGroups.length > 0) && (view !== "duplicates" || duplicateDetails) && <DetailPanel />}</>}</div>
       </div>}

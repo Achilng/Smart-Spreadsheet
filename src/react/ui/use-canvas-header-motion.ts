@@ -11,7 +11,7 @@ export function useCanvasHeaderMotion(view: string) {
   useLayoutEffect(() => {
     const shell = frame.current, content = header.current;
     if (!shell || !content) return;
-    // CanvasHeader is followed by FilterLayout in the gallery/table shell.
+    // CanvasHeader is followed by FilterLayout in the gallery shell.
     const viewport = shell.nextElementSibling as HTMLElement | null;
     if (!viewport?.classList.contains("r-filter-layout")) return;
     const actions = content.querySelector<HTMLElement>(".r-page-actions");

@@ -12,7 +12,7 @@ import { loadClusterMembers, syncDuplicates, useDuplicates } from "./duplicates"
 
 const route = () => ({ view: useWorkspace.getState().viewMode, query: structuredClone(useRows.getState().query), groupSort: useGroups.getState().sortByCount, duplicateMode: useDuplicates.getState().mode, duplicateSort: useDuplicates.getState().sortByCount });
 const position = () => ({ scroll: browsingScrollSnapshot(), activeId: useRows.getState().activeRow?.id ?? null,
-  detailOpen: useWorkspace.getState().detailOpen, cardSize: useWorkspace.getState().galleryCardSize, rowHeight: useWorkspace.getState().tableRowHeight, groups: { expanded: [...useGroups.getState().expanded], layout: useGroups.getState().layout, search: useGroups.getState().search }, duplicates: { expanded: [...useDuplicates.getState().expanded], layout: useDuplicates.getState().layout } });
+  detailOpen: useWorkspace.getState().detailOpen, cardSize: useWorkspace.getState().galleryCardSize, groups: { expanded: [...useGroups.getState().expanded], layout: useGroups.getState().layout, search: useGroups.getState().search }, duplicates: { expanded: [...useDuplicates.getState().expanded], layout: useDuplicates.getState().layout } });
 export type BrowseRoute = ReturnType<typeof route>;
 type Route = BrowseRoute;
 type Entry = { route: Route; position: ReturnType<typeof position> };
@@ -131,7 +131,7 @@ export async function navigateBookmark(target: BrowseRoute, layout: "shelf" | "l
   const next = position();
   next.activeId = null;
   next.scroll.positions = [];
-  next.scroll.ranges = index !== undefined && (target.view === "gallery" || target.view === "table")
+  next.scroll.ranges = index !== undefined && target.view === "gallery"
     ? [[target.view, { first: index, last: index, anchor: { index, offset: -16 } }]] : [];
   next.scroll.unfilteredPositions = null;
   next.scroll.unfilteredRanges = null;
@@ -148,7 +148,7 @@ async function restoreEntry(entry: Entry) {
   useNavigation.setState(state => ({ restoring: true, token: state.token + 1 }));
   clearSelection();
   applyingRoute = true;
-  useWorkspace.setState({ viewMode: entry.route.view, detailOpen: entry.position.detailOpen, galleryCardSize: entry.position.cardSize, tableRowHeight: entry.position.rowHeight });
+  useWorkspace.setState({ viewMode: entry.route.view, detailOpen: entry.position.detailOpen, galleryCardSize: entry.position.cardSize });
   useRows.setState({ query: structuredClone(entry.route.query), activeRow: null });
   useGroups.setState({ sortByCount: entry.route.groupSort });
   useDuplicates.setState({ mode: entry.route.duplicateMode, sortByCount: entry.route.duplicateSort });

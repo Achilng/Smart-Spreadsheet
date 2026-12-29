@@ -167,8 +167,8 @@ export function GalleryLabelToggle() {
   </Hint>;
 }
 
-export function CanvasSizeControl({ isTable = false }: { isTable?: boolean }) {
-  const size = useWorkspace(state => isTable ? state.tableRowHeight : state.galleryCardSize);
+export function CanvasSizeControl() {
+  const size = useWorkspace(state => state.galleryCardSize);
   const setSize = useWorkspace(state => state.setSize);
   // Keep the thumb responsive while merging intermediate pointer positions.
   // Keyboard adjustments and the final pointer value are always immediate.
@@ -190,8 +190,8 @@ export function CanvasSizeControl({ isTable = false }: { isTable?: boolean }) {
     setDraft(null);
   };
   return <div className="r-size-control"><Grid2X2 size={11} aria-hidden="true" />
-    <Slider aria-label={isTable ? "行高" : "卡片大小"} value={[draft ?? size]} min={isTable ? 40 : 120} max={isTable ? 128 : 400} step={1}
-      onPointerDownCapture={event => { dragging.current = !isTable && event.button === 0; }}
+    <Slider aria-label="卡片大小" value={[draft ?? size]} min={120} max={400} step={1}
+      onPointerDownCapture={event => { dragging.current = event.button === 0; }}
       onValueChange={([value]) => {
         if (!dragging.current) { setSize(value); return; }
         setDraft(value);
@@ -207,11 +207,10 @@ export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const query = useRows(state => state.query);
   const total = useRows(state => state.total);
   const { frame, header } = useCanvasHeaderMotion(view);
-  const isTable = view === "table";
-  if (view !== "gallery" && !isTable) return null;
+  if (view !== "gallery") return null;
   return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张符合条件</span></h1><div className="r-page-actions">
-    {!isTable && <GalleryLabelToggle />}
-    <CanvasSizeControl isTable={isTable} />
+    <GalleryLabelToggle />
+    <CanvasSizeControl />
     <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
     <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
   </div></header></div>;

@@ -7,7 +7,7 @@
  * Backwards fill hides delayed items before entry but releases transforms afterwards.
  * Cap the wave at 140ms, including virtual lists with thousands of records.
  * Reflow owns outer card transforms; entry belongs to their inner content. */
-:is(.r-gallery-spacer, .r-table-spacer, .r-section-grid, .r-group-shelf, .rm-grid,
+:is(.r-gallery-spacer, .r-section-grid, .r-group-shelf, .rm-grid,
     .r-detail-scroll, .rm-detail-scroll, .r-dialog-body, .r-filter-sections,
     .r-row-edit-fields, .rm-cover-column, .rm-fields, .rm-look-panel, .rm-look-options,
     .automation-dialog, .r-group-manage-list, .r-group-choices, .r-tag-picker,
@@ -23,7 +23,7 @@
   &:nth-child(4) { --enter-index: 3; }
 }
 
-:is(.r-card-content, .r-table-row, .r-group-album, .rm-album-card,
+:is(.r-card-content, .r-group-album, .rm-album-card,
     .r-detail-scroll > *, .rm-detail-scroll > *, .r-inline-editor > *,
     .r-startup-card > *, .r-state-message > :not(.r-startup-card), .rm-empty > *,
     .rm-look-panel > :not(.rm-look-options), .rm-look-options > *, .rd-tag-suggestions > *,

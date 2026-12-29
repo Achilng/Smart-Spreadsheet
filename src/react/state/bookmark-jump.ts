@@ -51,20 +51,18 @@ async function resolve(mark: Bookmark) {
 
 function scrollToPoint(point: Point) {
   const main = document.querySelector(".r-main-area");
-  const grid = main?.querySelector<HTMLElement>(".r-gallery, .r-table");
+  const grid = main?.querySelector<HTMLElement>(".r-gallery");
   if (grid && point.index !== undefined && grid.clientWidth > 0) {
-    if (grid.matches(".r-gallery")) return scrollGallery?.(point.index);
-    grid.scrollTop = Math.max(0, point.index * useWorkspace.getState().tableRowHeight - 16);
-    return true;
+    return scrollGallery?.(point.index);
   }
   return point.key !== undefined && scrollSection?.(point.key, point.index);
 }
 
 function highlight(point: Point) {
-  const nodes = document.querySelectorAll<HTMLElement>(".r-main-area :is(.r-section-list,.r-table,.r-gallery) :is([data-album-key],[data-bookmark-row])");
+  const nodes = document.querySelectorAll<HTMLElement>(".r-main-area :is(.r-section-list,.r-gallery) :is([data-album-key],[data-bookmark-row])");
   for (const node of nodes) {
     if (point.rowId !== undefined ? node.dataset.bookmarkRow !== String(point.rowId) : node.dataset.albumKey !== point.key) continue;
-    const viewport = node.closest(".r-section-list,.r-table,.r-gallery");
+    const viewport = node.closest(".r-section-list,.r-gallery");
     if (!viewport) continue;
     const bounds = viewport.getBoundingClientRect(), rect = node.getBoundingClientRect();
     if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) continue;
