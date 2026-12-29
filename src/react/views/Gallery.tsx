@@ -39,6 +39,10 @@ export function AlbumGallery({ positionKey, data, scope, onLoad, albumKey }: {
     section={selection} onLoad={onLoad} pageErrors={data?.errors} retry={() => onLoad(0)} />;
 }
 
+function useIndices(first: number, last: number) {
+  return useMemo(() => Array.from({ length: last - first + 1 }, (_, i) => first + i), [first, last]);
+}
+
 function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing, error: gridError, retry, pickingImage, section, onLoad, pageErrors }: {
   albumKey?: string; positionKey: string; pages?: ReadonlyMap<number, RowRecord[]>; total: number; loading: boolean; refreshing: boolean;
   error?: string | null; pageErrors?: ReadonlyMap<number, string>; retry: () => void; pickingImage?: boolean; section?: SectionSelection; onLoad?: (page: number) => void;
@@ -56,33 +60,29 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
     });
   }, [layout, loading, refreshing, total, viewport]);
   const overscan = usePressure(level => level === "critical" ? 0 : level === "saving" ? 1 : 2);
-  const indices = layout?.visible(size.top, size.height, overscan) ?? [];
-  const visiblePages = [...new Set(indices.map(index => Math.floor(index / PAGE_SIZE)))];
-  const pageKey = visiblePages.join(",");
-  const failedPage = pageErrors?.has(0) ? 0 : pageErrors?.size
-    ? indices.map(index => Math.floor(index / PAGE_SIZE)).find(page => pageErrors.has(page))
-    : undefined;
+  const { first, last } = layout?.visibleRange(size.top, size.height, overscan) ?? { first: 0, last: -1 };
+  const indices = useIndices(first, last);
+  const visiblePages = useIndices(Math.floor(first / PAGE_SIZE), Math.floor(last / PAGE_SIZE));
+  const failedPage = pageErrors?.has(0) ? 0 : visiblePages.find(page => pageErrors?.has(page));
   const error = failedPage !== undefined ? pageErrors?.get(failedPage) : gridError;
   const retryPage = failedPage !== undefined && onLoad ? () => onLoad(failedPage) : retry;
-  const first = indices[0] ?? 0;
-  const last = indices[indices.length - 1] ?? -1;
   const pendingStep = useRef<{ from: HTMLButtonElement; index: number; resetToken: number } | null>(null);
   useLayoutEffect(() => { if (!loading && !refreshing && last >= first) rememberRange(first, last); }, [positionKey, first, last, loading, refreshing, size.top, layout]);
   useEffect(() => {
-    if (!pageKey || refreshing || loading) return;
-    const visible = pageKey.split(",").map(Number);
+    if (!visiblePages.length || refreshing || loading) return;
     if (onLoad) {
       if (pageErrors?.has(0)) return;
-      for (const page of visible) {
+      for (const page of visiblePages) {
         if (!pages?.has(page) && !pageErrors?.has(page)) onLoad(page);
       }
     } else {
       // A keyboard step can need an adjacent page outside the rendered range.
-      if (pendingStep.current) visible.push(Math.floor(pendingStep.current.index / PAGE_SIZE));
-      ensureVisibleRowPages(visible);
+      const step = pendingStep.current;
+      ensureVisibleRowPages(step ? [...visiblePages, Math.floor(step.index / PAGE_SIZE)] : visiblePages);
     }
-  }, [pageKey, refreshing, loading, onLoad, pages, pageErrors]);
-  const visibleIds = indices.map(index => pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE]?.id).filter((id): id is number => id !== undefined).join(",");
+  }, [visiblePages, refreshing, loading, onLoad, pages, pageErrors]);
+  const visibleIds = useMemo(() => indices.map(index => pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE]?.id)
+    .filter((id): id is number => id !== undefined).join(","), [indices, pages]);
   useEffect(() => {
     const ids = new Set(visibleIds ? visibleIds.split(",").map(Number) : []);
     thumbnails.retain(ids);
@@ -134,22 +134,28 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
     finishStep(event);
   };
 
+  const lastTop = useRef(size.top);
+  useLayoutEffect(() => { lastTop.current = size.top; }, [size.top]);
+  // Only a change in geometry needs both scroll positions for the cell transitions.
+  const scroll = useMemo(() => ({ from: lastTop.current, to: size.top }), [layout]);
+  const cells = useMemo(() => layout && !loading && indices.map(index => {
+    const row = pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
+    const position = layout.cell(index);
+    if (!row) {
+      const style = { left: position.x, top: position.y, width: position.width, "--image-height": `${position.height}px` } as CSSProperties;
+      return <div key={`placeholder-${index}`} className="r-card-skeleton" style={style}><div className="r-thumb r-image-placeholder" /></div>;
+    }
+    return <GalleryCell key={row.id} box={position} index={index} scroll={scroll} height={size.height} reducedMotion={reducedMotion}>
+      <GalleryCard albumKey={albumKey} row={row} index={index} section={section} pickingImage={pickingImage} />
+    </GalleryCell>;
+  }), [layout, loading, indices, pages, scroll, size.height, reducedMotion, albumKey, section, pickingImage]);
+
   return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图库"} aria-busy={loading || refreshing} onScroll={syncScroll}
     aria-description={section || pickingImage ? undefined : "缩略图获得焦点时，按左右方向键查看相邻图片"}
     onKeyDown={section || pickingImage ? undefined : browse} onBlur={cancelStep} onPointerDown={cancelStep} onWheel={cancelStep}>
     {loading ? <div className="r-state-message" role="status">正在加载图片…</div> : error && total === 0 ? <div className="r-state-message"><p>{error}</p><Button onClick={retryPage}>重试</Button></div>
       : total === 0 ? <EmptyRowResults />
-      : layout && <div className="r-gallery-spacer" style={{ height: layout.spacerHeight }}>{indices.map(index => {
-        const row = pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE];
-        const position = layout.cell(index);
-        if (!row) {
-          const style = { left: position.x, top: position.y, width: position.width, "--image-height": `${position.height}px` } as CSSProperties;
-          return <div key={`placeholder-${index}`} className="r-card-skeleton" style={style}><div className="r-thumb r-image-placeholder" /></div>;
-        }
-        return <GalleryCell key={row.id} box={position} index={index} top={size.top} height={size.height} reducedMotion={reducedMotion}>
-          <GalleryCard albumKey={albumKey} row={row} index={index} section={section} pickingImage={pickingImage} />
-        </GalleryCell>;
-      })}</div>}
+      : layout && <div className="r-gallery-spacer" style={{ height: layout.spacerHeight }}>{cells}</div>}
     {error && total > 0 && <div className="r-inline-error" role="alert"><span>{error}</span><Button size="sm" onClick={retryPage}>重试</Button></div>}
   </div>;
 }
