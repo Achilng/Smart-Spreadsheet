@@ -39,7 +39,9 @@ pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>
     let mut limits = Limits::default();
     let bytes = usize::try_from(limits.max_alloc.unwrap_or(u64::MAX)).unwrap_or(usize::MAX);
     let mut decoder = png::Decoder::new_with_limits(input, png::Limits { bytes });
-    decoder.set_ignore_text_chunk(false);
+    // 这里只采样像素。文字由 png_text 单独解析，避免每个等待解码的任务再保留一份。
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
     let header = decoder.read_header_info().map_err(decode_error)?;
     limits.check_dimensions(header.width, header.height)?;
     if header.interlaced || !eligible(header.width, header.height) {

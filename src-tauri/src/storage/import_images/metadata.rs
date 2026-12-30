@@ -91,35 +91,43 @@ struct DecodedPng {
     _permit: DecodePermit,
 }
 
-fn decode_png(path: &Path, dimensions: Option<(u32, u32)>) -> Option<(MetadataRead, DecodedPng)> {
+fn decode_png(
+    path: &Path,
+    dimensions: &mut Option<(u32, u32)>,
+) -> Option<(MetadataRead, DecodedPng)> {
     let mut input = PngInput {
         file: fs::File::open(path).ok()?,
         sequential_digest: Some(Sha256::new()),
     };
-    if dimensions.is_some_and(|(width, height)| png_rows::eligible(width, height)) {
-        let reader = BufReader::with_capacity(64 * 1024, &mut input);
-        if let Some(rows) = png_rows::open(reader).ok()?
-            && rows.output_color_type().0 == png::ColorType::Rgba
-        {
-            let permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
-            if cancel::is_requested() {
-                return None;
-            }
-            let (width, height) = rows.info().size();
-            let mut alpha = StealthRows::new(width, height);
-            let pixels = png_rows::hash_sample(rows, |y, row| alpha.push(y, row)).ok()?;
-            let digest = input.finish();
-            let read = read_with_hidden(path, alpha.finish());
-            return Some((read, DecodedPng { pixels, digest, _permit: permit }));
+    // 不必先打开第二个解码器来检查尺寸。无透明通道时只读文件头。
+    let reader = BufReader::with_capacity(64 * 1024, &mut input);
+    if let Ok(Some(rows)) = png_rows::open(reader) {
+        let (width, height) = rows.info().size();
+        *dimensions = Some((width, height));
+        if rows.output_color_type().0 != png::ColorType::Rgba || cancel::is_requested() {
+            return None;
         }
-        input.file.rewind().ok()?;
-        input.sequential_digest = Some(Sha256::new());
+        let permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
+        if cancel::is_requested() {
+            return None;
+        }
+        let mut alpha = StealthRows::new(width, height);
+        let pixels = png_rows::hash_sample(rows, |y, row| alpha.push(y, row)).ok()?;
+        let digest = input.finish();
+        let read = read_with_hidden(path, alpha.finish());
+        return Some((read, DecodedPng { pixels, digest, _permit: permit }));
     }
 
+    input.file.rewind().ok()?;
+    input.sequential_digest = Some(Sha256::new());
     let reader = BufReader::with_capacity(64 * 1024, &mut input);
     let mut decoder = ImageReader::with_format(reader, ImageFormat::Png)
         .into_decoder()
         .ok()?;
+    *dimensions = Some(decoder.dimensions());
+    if !decoder.color_type().has_alpha() || cancel::is_requested() {
+        return None;
+    }
     let permit = DecodePermit::for_decoder(&mut decoder, true).ok()?;
     if cancel::is_requested() {
         return None;
@@ -135,17 +143,8 @@ fn decode_png(path: &Path, dimensions: Option<(u32, u32)>) -> Option<(MetadataRe
 
 pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     let path = &image.absolute_path;
-    let header = ImageReader::open(path)
-        .ok()
-        .and_then(|reader| reader.into_decoder().ok())
-        .map(|decoder| (decoder.dimensions(), decoder.color_type()));
-    let dimensions = header.map(|(size, _)| size);
-    let may_have_alpha = header.is_none_or(|(_, color)| color.has_alpha());
-    let decoded = if may_have_alpha && !cancel::is_requested() {
-        decode_png(path, dimensions)
-    } else {
-        None
-    };
+    let mut dimensions = None;
+    let decoded = decode_png(path, &mut dimensions);
     let (chunks, decoded) = match decoded {
         Some((read, frame)) => (read.chunks, Some(frame)),
         None => (png_text::read_png_text_chunks(path).unwrap_or_default(), None),
