@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AlbumCover, RowPage } from "../../lib/api";
-import { usePressure } from "../../lib/images/memory-pressure";
+import { useDisplayPressure, usePressure } from "../../lib/images/memory-pressure";
 import { errorText } from "../../lib/utils/format";
 import { BookmarkButton } from "./BookmarkActions";
 import { useBookmarkActions } from "./use-bookmark-actions";
@@ -53,6 +53,7 @@ export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, 
   const ref = useRef<HTMLDivElement>(null);
   const bookmark = useBookmarkActions({ key: albumKey });
   const level = usePressure();
+  const coverCount = useDisplayPressure(value => value === "critical" ? 1 : 3);
   const [preview, setPreview] = useState<{ key: string; page: Preview | null }>(() => ({
     key: previewKey, page: initialPreview ? {
       covers: initialPreview.rows.slice(0, 3).map(row => [row.id, Boolean(row.imagePath?.trim() || row.storedImagePath?.trim())]),
@@ -89,7 +90,7 @@ export function RowAlbumCard({ albumKey, previewKey, label, count, actionLabel, 
   }, [visible, count, albumKey, loadCovers, attempt, previewKey, preview.key, page]);
   return <div ref={ref} role="listitem" className="r-group-album" data-album-key={albumKey}>
     <AlbumStack frontAction={<BookmarkButton bookmark={bookmark} />}
-      images={visible ? (page?.covers ?? []).slice(0, level === "critical" ? 1 : 3).map(([id, hasImage]) =>
+      images={visible ? (page?.covers ?? []).slice(0, coverCount).map(([id, hasImage]) =>
         <Thumbnail key={id} rowId={id} hasImage={hasImage} alt={label} />) : []}
       empty={error ? "封面加载失败" : count === 0 ? "空相册" : !page ? "正在加载…" : "暂无图片"}>
       <RightClickMenu items={[...bookmark.actions, ...(menu ?? [])]}>

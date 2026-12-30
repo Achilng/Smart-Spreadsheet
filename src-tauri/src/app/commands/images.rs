@@ -12,8 +12,13 @@ use tauri::ipc::Response;
 mod shared_buffer;
 
 #[tauri::command]
-pub(crate) async fn memory_pressure(app: tauri::AppHandle) -> crate::memory::Pressure {
-    app.state::<AppRuntime>().memory_pressure()
+pub(crate) async fn memory_pressure(app: tauri::AppHandle, include_display: Option<bool>) -> serde_json::Value {
+    let (capacity, display) = app.state::<AppRuntime>().memory_pressure();
+    if include_display == Some(true) {
+        serde_json::json!({ "capacity": capacity, "display": display })
+    } else {
+        serde_json::json!(capacity)
+    }
 }
 
 #[derive(serde::Serialize)]

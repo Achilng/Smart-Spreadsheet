@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 import { useProgressiveImage } from "./use-image";
 import { galleryPreviews } from "../../lib/images/progressive-images";
-import { usePressure } from "../../lib/images/memory-pressure";
+import { useDisplayPressure } from "../../lib/images/memory-pressure";
 
 type PreviewViewport = {
   targets: Map<Element, (visible: boolean) => void>;
@@ -31,7 +31,7 @@ function previewViewport(root: Element | Document): PreviewViewport {
 
 export const Thumbnail = memo(function Thumbnail({ rowId, detail = false, enhanced = false, hasImage = true, alt, className }: { rowId?: number; detail?: boolean; enhanced?: boolean; hasImage?: boolean; alt: string; className?: string }) {
   const root = useRef<HTMLDivElement>(null);
-  const level = usePressure();
+  const level = useDisplayPressure();
   const autoPreview = enhanced && level !== "critical";
   const [readyId, setReadyId] = useState<number | undefined>(() => enhanced && rowId !== undefined && galleryPreviews.cached(rowId) ? rowId : undefined);
   useEffect(() => {

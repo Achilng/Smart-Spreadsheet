@@ -179,15 +179,15 @@ impl AppRuntime {
         }
     }
 
-    pub(crate) fn memory_pressure(&self) -> Pressure {
-        let level = crate::memory::pressure();
+    pub(crate) fn memory_pressure(&self) -> (Pressure, Pressure) {
+        let (level, display) = crate::memory::pressure_levels();
         if let Ok(mut state) = self.state.try_lock() {
             if level > state.last_pressure && let Some(database) = &mut state.database {
                 database.release_query_memory();
             }
             state.last_pressure = level;
         }
-        level
+        (level, display)
     }
 
     pub(crate) fn snapshot(&self) -> Result<RuntimeSnapshot, AppRuntimeError> {

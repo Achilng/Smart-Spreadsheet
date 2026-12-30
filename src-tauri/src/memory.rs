@@ -13,7 +13,7 @@ pub(crate) enum Pressure {
 }
 
 #[cfg(windows)]
-pub(crate) fn memory_status() -> Option<(u64, u32)> {
+fn sample_memory() -> Option<(u64, u64, u32)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
     let mut status = MEMORYSTATUSEX {
@@ -27,7 +27,7 @@ pub(crate) fn memory_status() -> Option<(u64, u32)> {
     if let Some(remaining) = job_process_headroom() {
         available = available.min(remaining);
     }
-    Some((available / MIB, status.dwMemoryLoad))
+    Some((available / MIB, status.ullAvailPhys / MIB, status.dwMemoryLoad))
 }
 
 #[cfg(windows)]
@@ -69,53 +69,77 @@ fn job_process_headroom() -> Option<u64> {
     (success != 0).then(|| limits.ProcessMemoryLimit.saturating_sub(usage.PrivateUsage) as u64)
 }
 
+#[cfg(windows)]
+pub(crate) fn memory_status() -> Option<(u64, u32)> {
+    sample_memory().map(|(available, _, load)| (available, load))
+}
+
 #[cfg(not(windows))]
-fn memory_status() -> Option<(u64, u32)> {
+fn sample_memory() -> Option<(u64, u64, u32)> {
     None
 }
 
-struct Monitor {
-    level: Pressure,
-    checked: Option<Instant>,
+struct Level {
+    current: Pressure,
     recovering: Option<Instant>,
 }
 
+impl Level {
+    const fn new() -> Self {
+        Self { current: Pressure::Normal, recovering: None }
+    }
+
+    fn update(&mut self, now: Instant, available: u64, load: u32) {
+        let next = if available < 768 || load >= 96 {
+            Pressure::Critical
+        } else if available < 2048 || load >= 90 {
+            Pressure::Saving
+        } else {
+            Pressure::Normal
+        };
+        let recovered = match self.current {
+            Pressure::Critical => available >= 1152 && load <= 93,
+            Pressure::Saving => available >= 2560 && load <= 86,
+            Pressure::Normal => false,
+        };
+        if next >= self.current || !recovered {
+            self.recovering = None;
+            self.current = self.current.max(next);
+        } else if now.duration_since(*self.recovering.get_or_insert(now)) >= Duration::from_secs(15) {
+            self.current = if self.current == Pressure::Critical { Pressure::Saving } else { Pressure::Normal };
+            self.recovering = None;
+        }
+    }
+}
+
+struct Monitor {
+    checked: Option<Instant>,
+    capacity: Level,
+    display: Level,
+}
+
 static MONITOR: Mutex<Monitor> = Mutex::new(Monitor {
-    level: Pressure::Normal,
     checked: None,
-    recovering: None,
+    capacity: Level::new(),
+    display: Level::new(),
 });
 
 pub(crate) fn pressure() -> Pressure {
+    pressure_levels().0
+}
+
+pub(crate) fn pressure_levels() -> (Pressure, Pressure) {
     let mut monitor = MONITOR.lock().unwrap_or_else(|error| error.into_inner());
     let now = Instant::now();
-    if monitor.checked.is_some_and(|last| now.duration_since(last) < Duration::from_secs(2)) {
-        return monitor.level;
+    if monitor.checked.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2)) {
+        monitor.checked = Some(now);
+        if let Some((available, physical, load)) = sample_memory() {
+            monitor.capacity.update(now, available, load);
+            // 后端进程限额不代表 WebView 的显示余量。可见图片沿用整机物理内存判据。
+            monitor.display.update(now, physical, load);
+        }
     }
-    monitor.checked = Some(now);
-    let Some((available, load)) = memory_status() else {
-        return monitor.level;
-    };
-    let next = if available < 768 || load >= 96 {
-        Pressure::Critical
-    } else if available < 2048 || load >= 90 {
-        Pressure::Saving
-    } else {
-        Pressure::Normal
-    };
-    let recovered = match monitor.level {
-        Pressure::Critical => available >= 1152 && load <= 93,
-        Pressure::Saving => available >= 2560 && load <= 86,
-        Pressure::Normal => false,
-    };
-    if next >= monitor.level || !recovered {
-        monitor.recovering = None;
-        monitor.level = monitor.level.max(next);
-    } else if now.duration_since(*monitor.recovering.get_or_insert(now)) >= Duration::from_secs(15) {
-        monitor.level = if monitor.level == Pressure::Critical { Pressure::Saving } else { Pressure::Normal };
-        monitor.recovering = None;
-    }
-    monitor.level
+    (monitor.capacity.current, monitor.display.current)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

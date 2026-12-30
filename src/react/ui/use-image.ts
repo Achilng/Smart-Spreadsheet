@@ -3,7 +3,7 @@ import { ImageLoader, isImageLoadCancelled } from "../../lib/images/image-loader
 import { useImageCache } from "../state/image-cache";
 import { thumbnails } from "../state/image-cache";
 import { detailPreviews, galleryPreviews } from "../../lib/images/progressive-images";
-import { usePressure } from "../../lib/images/memory-pressure";
+import { useDisplayPressure } from "../../lib/images/memory-pressure";
 export { thumbnails } from "../state/image-cache";
 
 export function useImage(loader: ImageLoader, rowId: number | undefined, priority = false, enabled = true) {
@@ -32,7 +32,7 @@ export function useImage(loader: ImageLoader, rowId: number | undefined, priorit
 
 /** Keep a lower-resolution image visible until the higher-resolution layer arrives. */
 export function useProgressiveImage(rowId: number | undefined, tier: "thumbnail" | "gallery" | "detail" = "detail", enabled = true) {
-  const critical = usePressure(level => level === "critical");
+  const critical = useDisplayPressure(level => level === "critical");
   if (critical && tier === "gallery") tier = "thumbnail";
   const thumb = useImage(thumbnails, rowId, false, enabled);
   const preview = useImage(tier === "detail" ? detailPreviews : galleryPreviews, tier === "thumbnail" ? undefined : rowId, true, enabled);

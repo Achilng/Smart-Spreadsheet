@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronDown, ChevronUp, ZoomIn } from "lucide-react";
 import { Button } from "../../ui/controls";
 import { useImage, thumbnails } from "../../ui/use-image";
 import { compact, overview } from "../../../lib/images/thumbnails";
-import { usePressure } from "../../../lib/images/memory-pressure";
+import { useDisplayPressure } from "../../../lib/images/memory-pressure";
 import { cellKey, dimensions, keys, type Axis, type Dataset, type GridProps } from "./model";
 import "./grid.css";
 
@@ -377,7 +377,7 @@ export const Grid = memo(function Grid(props: GridProps) {
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
-  const pressure = usePressure();
+  const pressure = useDisplayPressure();
   const pixels = size * ratio;
   const tier = pixels <= 48 || (pressure !== "normal" && size <= 48) ? overview
     : pixels <= 96 || pressure === "critical" ? compact : thumbnails;
