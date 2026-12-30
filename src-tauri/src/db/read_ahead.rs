@@ -37,6 +37,14 @@ impl ReadAhead {
     }
 
     pub(super) fn start_bounded(connection: &Connection, max_bytes: u64) -> Option<Self> {
+        Self::start_bounded_if(connection, max_bytes, |_| true)
+    }
+
+    pub(super) fn start_bounded_if(
+        connection: &Connection,
+        max_bytes: u64,
+        allow_after_probe: impl FnOnce(u64) -> bool,
+    ) -> Option<Self> {
         let slot = READER.try_lock().ok()?;
         let path = Path::new(connection.path()?);
         let metadata = path.metadata().ok()?;
@@ -61,6 +69,7 @@ impl ReadAhead {
             || actual.file_attributes() & REMOTE_DATA != 0
             || !fixed_volume(&file)
             || !cold(&file, len)
+            || !allow_after_probe(len)
         {
             return None;
         }
