@@ -4,13 +4,16 @@
 //! 32 位大端数据位数和 gzip JSON 依次写入每个像素 Alpha 值的最低位。
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
-use image::RgbaImage;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use serde_json::Value;
 use thiserror::Error;
+
+use super::png_rows;
+use crate::memory::DecodePermit;
 
 const MAGIC: &[u8] = b"stealth_pngcomp";
 const HEADER_BYTES: usize = MAGIC.len() + 4;
@@ -38,8 +41,31 @@ pub enum StealthPngError {
 pub fn read_stealth_png_metadata(
     path: impl AsRef<Path>,
 ) -> Result<Option<BTreeMap<String, String>>, StealthPngError> {
-    let image = image::open(path)?.to_rgba8();
-    read_stealth_png_metadata_from_rgba(&image)
+    let mut source = ImageReader::open(path).map_err(image::ImageError::from)?;
+    if source.format() == Some(ImageFormat::Png) {
+        let mut input = source.into_inner();
+        if let Some(rows) = png_rows::open(&mut input)? {
+            let _permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
+            if rows.output_color_type().0 == png::ColorType::Rgb {
+                png_rows::visit_rows(rows, |_, _| {})?;
+                return Ok(None);
+            }
+            let (width, height) = rows.info().size();
+            let mut hidden = StealthRows::new(width, height);
+            png_rows::visit_rows(rows, |y, row| hidden.push(y, row))?;
+            return hidden.finish();
+        }
+        input.rewind().map_err(image::ImageError::from)?;
+        source = ImageReader::with_format(input, ImageFormat::Png);
+    }
+    let mut decoder = source.into_decoder()?;
+    let has_alpha = decoder.color_type().has_alpha();
+    let _permit = DecodePermit::for_decoder(&mut decoder, has_alpha)?;
+    let image = DynamicImage::from_decoder(decoder)?;
+    if !has_alpha {
+        return Ok(None);
+    }
+    read_stealth_png_metadata_from_rgba(&image.into_rgba8())
 }
 
 pub fn read_stealth_png_metadata_from_rgba(

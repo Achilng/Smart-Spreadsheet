@@ -61,6 +61,11 @@ pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>
     Ok(Some(reader))
 }
 
+pub(crate) fn frame_bytes<R: BufRead + Seek>(reader: &Reader<R>) -> u64 {
+    let (width, height) = reader.info().size();
+    u64::from(width) * u64::from(height) * reader.output_color_type().0.samples() as u64
+}
+
 /// 行号从 0 开始。末行回调后仍可能校验失败，仅在返回 Ok 时使用收集的数据。
 pub(crate) fn visit_rows<R: BufRead + Seek>(
     mut reader: Reader<R>,

@@ -222,6 +222,24 @@ impl DecodePermit {
         Self::reserve(kind, bytes)
     }
 
+    pub(crate) fn for_decoder(
+        decoder: &mut impl image::ImageDecoder,
+        needs_rgba: bool,
+    ) -> image::ImageResult<Self> {
+        let bytes = decoder.total_bytes();
+        // 与 ImageReader::decode 一样，在分配像素前检查原图大小。
+        let mut limits = image::Limits::default();
+        limits.reserve(bytes)?;
+        decoder.set_limits(limits)?;
+        let conversion = if needs_rgba && decoder.color_type() != image::ColorType::Rgba8 {
+            let (w, h) = decoder.dimensions();
+            (u64::from(w) * u64::from(h)).saturating_mul(4)
+        } else {
+            0
+        };
+        Ok(Self::acquire_import(bytes.saturating_add(conversion)))
+    }
+
     pub(crate) fn acquire_import(bytes: u64) -> Self {
         Self::reserve(DecodeKind::Import, bytes)
     }
