@@ -144,6 +144,7 @@ pub(crate) struct AppRuntime {
     locator_path: PathBuf,
     state: Mutex<RuntimeState>,
     deletion: Mutex<()>,
+    image_reader: Mutex<Option<images::QueryImageReader>>,
 }
 
 impl AppRuntime {
@@ -168,6 +169,7 @@ impl AppRuntime {
         Self {
             locator_path,
             deletion: Mutex::new(()),
+            image_reader: Mutex::new(None),
             state: Mutex::new(RuntimeState {
                 active,
                 startup_error,
