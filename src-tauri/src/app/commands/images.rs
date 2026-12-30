@@ -129,6 +129,18 @@ pub(crate) async fn get_row_preview(
     .map_err(|e| format!("预览图加载异常: {e}"))?
 }
 
+pub(in crate::app) fn image_bytes_response(
+    webview: &tauri::Webview,
+    bytes: Vec<u8>,
+    supports_chunks: Option<bool>,
+    label: &'static str,
+) -> Response {
+    if supports_chunks != Some(true) {
+        return Response::new(bytes);
+    }
+    ImageResource::response(webview, ImageData::from_preview(bytes), label)
+}
+
 struct ImageResource {
     chunks: Mutex<ImageChunks>,
     label: &'static str,

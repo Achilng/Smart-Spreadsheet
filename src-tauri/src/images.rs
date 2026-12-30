@@ -164,6 +164,16 @@ pub(crate) enum ImageData {
     Chunks(ImageChunks),
 }
 
+impl ImageData {
+    pub(crate) fn from_preview(bytes: Vec<u8>) -> Self {
+        if should_chunk(bytes.len() as u64) {
+            Self::Chunks(ImageChunks { source: ChunkSource::Preview(bytes), offset: 0 })
+        } else {
+            Self::Bytes(bytes)
+        }
+    }
+}
+
 fn should_chunk(size: u64) -> bool {
     const CHUNK_THRESHOLD: u64 = 1024 * 1024;
     size >= CHUNK_THRESHOLD && (cfg!(windows) || crate::memory::pressure() != crate::memory::Pressure::Normal)
@@ -191,10 +201,7 @@ pub(crate) fn preview_data(
         } else {
             match image.load(constrained)? {
                 DerivedOutput::File(reader) => cached(reader),
-                DerivedOutput::Bytes(payload) if should_chunk(payload.png_bytes.len() as u64) => {
-                    ChunkSource::Preview(payload.png_bytes)
-                }
-                DerivedOutput::Bytes(payload) => return Ok(ImageData::Bytes(payload.png_bytes)),
+                DerivedOutput::Bytes(payload) => return Ok(ImageData::from_preview(payload.png_bytes)),
             }
         };
         Ok(ImageData::Chunks(ImageChunks { source, offset: 0 }))

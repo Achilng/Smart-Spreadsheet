@@ -1,4 +1,4 @@
-use super::AppRuntime;
+use super::{AppRuntime, commands::images::image_bytes_response};
 use crate::{
     db::{
         TagSummary,
@@ -474,6 +474,8 @@ pub(crate) async fn material_image(
     runtime: State<'_, AppRuntime>,
     id: i64,
     thumbnail: bool,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     let directory = runtime.active_directory().map_err(text)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -481,7 +483,7 @@ pub(crate) async fn material_image(
             .open_database()
             .map_err(text)?
             .material_image(id, thumbnail)
-            .map(Response::new)
+            .map(|bytes| image_bytes_response(&webview, bytes, supports_chunks, "素材封面"))
             .map_err(text)
     })
     .await
@@ -492,6 +494,8 @@ pub(crate) async fn material_image(
 pub(crate) async fn material_version_image(
     runtime: State<'_, AppRuntime>,
     id: i64,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     let directory = runtime.active_directory().map_err(text)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -499,7 +503,7 @@ pub(crate) async fn material_version_image(
             .open_database()
             .map_err(text)?
             .material_version_image(id)
-            .map(Response::new)
+            .map(|bytes| image_bytes_response(&webview, bytes, supports_chunks, "素材版本封面"))
             .map_err(text)
     })
     .await

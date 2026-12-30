@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { imageBuffer, readImage } from "../images/transfer";
 import type { TagSummary } from "./tags";
 
 export interface MaterialVersion { id: number; name: string; text: string; hasImage: boolean }
@@ -16,5 +17,7 @@ export const inspectMaterialImage = (path: string) => invoke<MaterialInspection>
 export const inspectMaterialLibraryImage = (rowId: number) => invoke<{ path: string; inspection: MaterialInspection }>("inspect_material_library_image", { rowId });
 export const saveMaterial = (draft: MaterialDraft) => invoke<Material>("save_material", { draft });
 export const deleteMaterial = (id: number) => invoke<void>("delete_material", { id });
-export const materialImage = (id: number, thumbnail: boolean) => invoke<ArrayBuffer>("material_image", { id, thumbnail });
-export const materialVersionImage = (id: number) => invoke<ArrayBuffer>("material_version_image", { id });
+export const materialImage = (id: number, thumbnail: boolean) =>
+  imageBuffer(readImage("material_image", { id, thumbnail }, "素材封面"));
+export const materialVersionImage = (id: number) =>
+  imageBuffer(readImage("material_version_image", { id }, "素材版本封面"));
