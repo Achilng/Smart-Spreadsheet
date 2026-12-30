@@ -187,8 +187,10 @@ impl Database {
         if let Some(versions) = &draft.versions {
             let mut kept = std::collections::HashSet::new();
             let uploaded = |index: usize| version_images.get(index).and_then(Option::as_ref);
-            // Snapshot each shared source before any version can replace or delete it.
-            let mut sources = std::collections::HashMap::new();
+            let source_for = |index, version: &MaterialVersionDraft| {
+                version.image_source_id.filter(|&source| version.id != Some(source) && uploaded(index).is_none())
+            };
+            let mut last_use = std::collections::HashMap::new();
             for (index, version) in versions.iter().enumerate() {
                 if let Some(version_id) = version.id {
                     let owner: Option<i64> = tx
@@ -202,34 +204,46 @@ impl Database {
                         return Err(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery));
                     }
                 }
-                if uploaded(index).is_none()
-                    && let Some(source_id) = version.image_source_id
-                    && version.id != Some(source_id)
-                    && let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(source_id)
+                if let Some(source_id) = source_for(index, version)
+                    && last_use.insert(source_id, index).is_none()
                 {
-                    slot.insert(tx.query_row(
-                        "SELECT cover,thumbnail FROM material_versions WHERE id=?1 AND material_id=?2",
+                    tx.query_row(
+                        "SELECT 1 FROM material_versions WHERE id=?1 AND material_id=?2",
                         params![source_id, id],
-                        |r| {
-                            let cover: Option<Vec<u8>> = r.get(0)?;
-                            let thumb: Option<Vec<u8>> = r.get(1)?;
-                            Ok(cover.zip(thumb))
-                        },
-                    )?);
+                        |_| Ok(()),
+                    )?;
                 }
             }
-            for (position, version) in versions.iter().enumerate() {
+            let mut sources = std::collections::HashMap::new();
+            for (index, version) in versions.iter().enumerate() {
+                let source_id = source_for(index, version);
+                // Snapshot the original image on first use or before overwriting its row, whichever comes first.
+                for key in [version.id, source_id].into_iter().flatten() {
+                    if last_use.get(&key).is_some_and(|&last| last >= index)
+                        && let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(key)
+                    {
+                        slot.insert(tx.query_row(
+                            "SELECT cover,thumbnail FROM material_versions WHERE id=?1 AND material_id=?2",
+                            params![key, id],
+                            |r| {
+                                let cover: Option<Vec<u8>> = r.get(0)?;
+                                let thumb: Option<Vec<u8>> = r.get(1)?;
+                                Ok(cover.zip(thumb))
+                            },
+                        )?);
+                    }
+                }
                 let name = if version.name.trim().is_empty() {
-                    format!("版本 {}", position + 1)
+                    format!("版本 {}", index + 1)
                 } else {
                     version.name.trim().to_owned()
                 };
-                let upload = uploaded(position);
-                let image = upload.or_else(|| sources.get(&version.image_source_id?)?.as_ref());
+                let upload = uploaded(index);
+                let image = upload.or_else(|| sources.get(&source_id?)?.as_ref());
                 let (cover, thumb) = image.map_or((None, None), |(a, b)| {
                     (Some(a.as_slice()), Some(b.as_slice()))
                 });
-                let position = position as i64;
+                let position = index as i64;
                 if let Some(version_id) = version.id {
                     let keep_image = upload.is_none() && version.image_source_id == Some(version_id);
                     let keep_default = !keep_image && image.is_none() && tx.query_row(
@@ -250,8 +264,10 @@ impl Database {
                     tx.execute("INSERT INTO material_versions(material_id,name,text,position,cover,thumbnail) VALUES (?1,?2,?3,?4,?5,?6)", params![id,name,version.text,position,cover,thumb])?;
                     kept.insert(tx.last_insert_rowid());
                 }
+                if let Some(source_id) = source_id && last_use.get(&source_id) == Some(&index) {
+                    sources.remove(&source_id);
+                }
             }
-            drop(sources);
             let existing = tx
                 .prepare("SELECT id FROM material_versions WHERE material_id=?1")?
                 .query_map([id], |r| r.get::<_, i64>(0))?
