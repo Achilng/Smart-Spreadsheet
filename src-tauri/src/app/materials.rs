@@ -64,7 +64,8 @@ fn render<R: BufRead + Seek, T>(
     if is_png {
         let mut input = reader.into_inner();
         // 素材会把小图放大到指定长边，仍须使用原来的插值算法。
-        if let Some(rows) = png_rows::open_with_limits(&mut input, limits()).map_err(text)? {
+        let purpose = png_rows::Purpose::Thumbnail(edge);
+        if let Some((rows, _)) = png_rows::open_for(&mut input, limits(), purpose).map_err(text)? {
             if rows.info().width.max(rows.info().height) >= edge {
                 return from_rows(rows).map_err(text);
             }

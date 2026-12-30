@@ -166,18 +166,13 @@ fn preview_blocks<R: BufRead + Seek>(
     size: (u32, u32),
     mut send: impl FnMut(&mut Vec<u8>) -> io::Result<()>,
 ) -> ImageResult<()> {
-    let (color, depth) = rows.output_color_type();
     let stride = rows.output_line_size(size.0).ok_or_else(wrong_size)?;
-    let mut band = Thumbnail::for_output(rows.info().size(), color.samples(), size, 0);
+    let mut band = Thumbnail::for_output(rows.info().size(), rows.output_color_type(), size, 0);
     while let Some(row) = rows.next_row().map_err(decode_error)? {
         if band.output.capacity() == 0 {
             band.output.try_reserve_exact(PNG_BLOCK + 2 * stride).map_err(io::Error::other)?;
         }
-        if depth == BitDepth::Sixteen {
-            band.push_samples::<2>(row.data());
-        } else {
-            band.push(row.data());
-        }
+        band.push(row.data());
         if band.output.len() >= PNG_BLOCK {
             send(&mut band.output)?;
             band.output.clear();
@@ -389,6 +384,7 @@ pub(crate) fn thumbnail_bytes<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u
 
 pub(crate) struct Thumbnail {
     channels: usize,
+    depth: BitDepth,
     across: Vec<std::ops::Range<u32>>,
     bands: Vec<std::ops::Range<u32>>,
     input_row: u32,
@@ -399,31 +395,32 @@ pub(crate) struct Thumbnail {
 
 impl Thumbnail {
     pub(crate) fn new<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u32) -> Self {
-        let (width, height) = reader.info().size();
-        let channels = reader.output_color_type().0.samples();
-        Self::from_dimensions(width, height, channels, max_edge)
+        Self::from_dimensions(reader.info().size(), reader.output_color_type(), max_edge)
     }
 
     pub(crate) fn rgb(width: u32, height: u32, max_edge: u32) -> Self {
-        Self::from_dimensions(width, height, 3, max_edge)
+        Self::from_dimensions((width, height), (ColorType::Rgb, BitDepth::Eight), max_edge)
     }
 
-    fn from_dimensions(width: u32, height: u32, channels: usize, max_edge: u32) -> Self {
-        let size = preview_size((width, height), max_edge);
-        let capacity = size.0 as usize * size.1 as usize * channels;
-        Self::for_output((width, height), channels, size, capacity)
+    fn from_dimensions(source: (u32, u32), format: (ColorType, BitDepth), max_edge: u32) -> Self {
+        let size = preview_size(source, max_edge);
+        let pixel_bytes = format.0.samples() * (format.1 as usize / 8);
+        let capacity = size.0 as usize * size.1 as usize * pixel_bytes;
+        Self::for_output(source, format, size, capacity)
     }
 
     fn for_output(
         (width, height): (u32, u32),
-        channels: usize,
+        (color, depth): (ColorType, BitDepth),
         (out_width, out_height): (u32, u32),
         capacity: usize,
     ) -> Self {
+        let channels = color.samples();
         debug_assert!(matches!(channels, 3 | 4));
         let resize = width != out_width || height != out_height;
         Self {
             channels,
+            depth,
             across: spans(width, out_width).collect(),
             bands: spans(height, out_height).collect(),
             input_row: 0,
@@ -434,7 +431,11 @@ impl Thumbnail {
     }
 
     pub(crate) fn push(&mut self, row: &[u8]) {
-        self.push_samples::<1>(row);
+        if self.depth == BitDepth::Sixteen {
+            self.push_samples::<2>(row);
+        } else {
+            self.push_samples::<1>(row);
+        }
     }
 
     fn push_samples<const BYTES: usize>(&mut self, row: &[u8]) {
@@ -502,12 +503,15 @@ impl Thumbnail {
     }
 
     pub(crate) fn finish(self) -> ImageResult<DynamicImage> {
-        pixels(
-            self.across.len() as u32,
-            self.bands.len() as u32,
-            self.channels,
-            self.output,
-        )
+        let width = self.across.len() as u32;
+        let height = self.bands.len() as u32;
+        if self.depth == BitDepth::Sixteen {
+            let pairs = self.output.as_chunks::<2>().0;
+            let samples = pairs.iter().map(|&pair| u16::from_be_bytes(pair));
+            pixels16(width, height, self.channels, samples.collect())
+        } else {
+            pixels(width, height, self.channels, self.output)
+        }
     }
 }
 
@@ -515,16 +519,6 @@ pub(crate) fn thumbnail<R: BufRead + Seek>(
     reader: Reader<R>,
     max_edge: u32,
 ) -> ImageResult<DynamicImage> {
-    let (color, depth) = reader.output_color_type();
-    if depth == BitDepth::Sixteen {
-        let source = reader.info().size();
-        let size = preview_size(source, max_edge);
-        let capacity = reader.output_line_size(size.0).ok_or_else(wrong_size)? * size.1 as usize;
-        let mut image = Thumbnail::for_output(source, color.samples(), size, capacity);
-        visit_rows(reader, |_, row| image.push_samples::<2>(row))?;
-        let samples = image.output.as_chunks::<2>().0.iter().map(|&pair| u16::from_be_bytes(pair));
-        return pixels16(size.0, size.1, color.samples(), samples.collect());
-    }
     let mut image = Thumbnail::new(&reader, max_edge);
     visit_rows(reader, |_, row| image.push(row))?;
     image.finish()
