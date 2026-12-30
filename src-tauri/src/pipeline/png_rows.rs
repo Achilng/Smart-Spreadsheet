@@ -9,7 +9,7 @@ use png::{BitDepth, ColorType, Reader};
 const SIDE: usize = 32;
 
 pub(crate) fn eligible(width: u32, height: u32) -> bool {
-    // 限定行宽和权重表长度。32 行 RGBA 浮点中间结果最多占 16 MiB。
+    // 限定行宽和权重表长度。3 行 RGBA 浮点中间结果最多占 1.5 MiB。
     width <= 32768
         && (256..=32768).contains(&height)
         && u64::from(width) * u64::from(height) >= 1024 * 1024
@@ -180,20 +180,9 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
     let stride = width as usize * channels;
     // 与 resize_exact(Triangle) 一样先纵向、再横向，最后才舍入为 u8。
     let vertical = triangle_weights(height as usize);
-    let mut rows = vec![0.0f32; stride * SIDE];
-    visit_rows(reader, |y, data| {
-        visit(y, data);
-        for ((start, weights), row) in vertical.iter().zip(rows.chunks_exact_mut(stride)) {
-            if let Some(&weight) = weights.get((y as usize).wrapping_sub(*start)) {
-                for (sum, &sample) in row.iter_mut().zip(data) {
-                    *sum += f32::from(sample) * weight;
-                }
-            }
-        }
-    })?;
     let horizontal = triangle_weights(width as usize);
     let mut output = Vec::with_capacity(SIDE * SIDE * channels);
-    for row in rows.chunks_exact(stride) {
+    let mut finish_row = |row: &[f32]| {
         for (start, weights) in &horizontal {
             let mut sums = [0.0f32; 4];
             for (pixel, weight) in row[channels * start..].chunks_exact(channels).zip(weights) {
@@ -203,6 +192,27 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
             }
             output.extend(sums[..channels].iter().map(|v| v.round() as u8));
         }
-    }
+    };
+
+    // 三角核跨两个采样间距，边界向外取整后，同一源行最多落入三个相邻区间。
+    const ACTIVE: usize = 3;
+    let mut rows: [Vec<f32>; ACTIVE] = std::array::from_fn(|_| vec![0.0; stride]);
+    visit_rows(reader, |y, data| {
+        visit(y, data);
+        for (dst, (start, weights)) in vertical.iter().enumerate() {
+            let offset = (y as usize).wrapping_sub(*start);
+            let Some(&weight) = weights.get(offset) else {
+                continue;
+            };
+            let row = &mut rows[dst % ACTIVE];
+            for (sum, &sample) in row.iter_mut().zip(data) {
+                *sum += f32::from(sample) * weight;
+            }
+            if offset + 1 == weights.len() {
+                finish_row(row);
+                row.fill(0.0);
+            }
+        }
+    })?;
     pixels(SIDE as u32, SIDE as u32, channels, output)
 }
