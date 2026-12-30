@@ -684,21 +684,19 @@ impl Database {
     /// 仅构造随机画师池，不改写已保存的画师串和 LLM 来源。
     pub fn list_distinct_artists(&self) -> Result<Vec<String>, DatabaseError> {
         let mut statement = self.connection.prepare(
-            "SELECT artists, artist_llm IS NOT NULL FROM rows
-             WHERE artists IS NOT NULL AND TRIM(artists) != ''",
+            "SELECT artists, artist_llm IS NOT NULL FROM rows WHERE artists IS NOT NULL",
         )?;
-        let stored = statement
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = statement.query([])?;
         let mut set = std::collections::BTreeSet::new();
-        for (value, is_llm) in stored {
-            if is_llm {
-                set.extend(crate::pipeline::llm_artist_pool_fragments(&value));
+        while let Some(row) = rows.next()? {
+            let value = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if row.get::<_, bool>(1)? {
+                set.extend(crate::pipeline::llm_artist_pool_fragments(value));
                 continue;
             }
             for fragment in value.split('\n') {
                 let trimmed = fragment.trim();
-                if !trimmed.is_empty() {
+                if !trimmed.is_empty() && !set.contains(trimmed) {
                     set.insert(trimmed.to_string());
                 }
             }
