@@ -37,9 +37,7 @@ export function DetailContents({ row }: { row: RowRecord }) {
   const image = useProgressiveImage(hasImage ? row.id : undefined);
   const badge = modelVersionBadge(row.generationModel);
   useEffect(() => {
-    let disposed = false;
-    if (hasImage) void vibeStatuses.load(row.id).then(count => { if (!disposed) setVibeCount(count); }, () => {});
-    return () => { disposed = true; };
+    if (hasImage) return vibeStatuses.subscribe(row.id, setVibeCount);
   }, [row.id, hasImage, version]);
   useEffect(() => { setDecoded(true); }, [image.url]);
   useEffect(() => () => clearTimeout(copyTimer.current), []);

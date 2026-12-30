@@ -15,7 +15,6 @@ import type { SectionSelection } from "../state/selection";
 import type { RowRecord } from "../../lib/api";
 import { registerGalleryScroller } from "../state/bookmark-jump";
 import { useNavigation } from "../state/navigation";
-import { vibeStatuses } from "../../lib/images/vibe-statuses";
 
 export function Gallery() {
   const pickingImage = useGalleryPick(state => !!state.pick);
@@ -80,7 +79,6 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
   useEffect(() => {
     const ids = new Set(visibleIds ? visibleIds.split(",").map(Number) : []);
     thumbnails.retain(ids);
-    vibeStatuses.retain(ids);
   }, [visibleIds]);
 
   const lastTop = useRef(size.top);

@@ -3,127 +3,69 @@ import { getRowVibeStatus } from "../api";
 const MAX_CONCURRENT_REQUESTS = 4;
 const MAX_CACHED_STATUSES = 1000;
 
-interface CachedStatus {
-  count: number | null;
-  lastUsed: number;
-}
-
-interface PendingStatus {
-  generation: number;
-  promise: Promise<number | null>;
-}
-
-interface QueuedRequest {
+type Listener = (count: number | null) => void;
+interface StatusRequest {
   rowId: number;
-  generation: number;
-  resolve: (count: number | null) => void;
-  reject: (error: unknown) => void;
+  listeners: Set<Listener>;
 }
 
 class VibeStatusLoader {
-  readonly #cache = new Map<number, CachedStatus>();
-  readonly #pending = new Map<number, PendingStatus>();
-  readonly #queue: QueuedRequest[] = [];
+  readonly #cache = new Map<number, number | null>();
+  readonly #pending = new Map<number, StatusRequest>();
+  readonly #queue = new Set<StatusRequest>();
   #activeRequests = 0;
-  #clock = 0;
-  #generation = 0;
 
-  load(rowId: number): Promise<number | null> {
+  subscribe(rowId: number, listener: Listener) {
     const cached = this.#cache.get(rowId);
-    if (cached) {
-      cached.lastUsed = ++this.#clock;
-      return Promise.resolve(cached.count);
-    }
-    const pending = this.#pending.get(rowId);
-    if (pending) {
-      return pending.promise;
+    if (cached !== undefined) {
+      this.#cache.delete(rowId);
+      this.#cache.set(rowId, cached);
+      listener(cached);
+      return;
     }
 
-    const generation = this.#generation;
-    const promise = new Promise<number | null>((resolve, reject) => {
-      this.#queue.push({ rowId, generation, resolve, reject });
-      this.#drain();
-    });
-    this.#pending.set(rowId, { generation, promise });
-    return promise;
-  }
-
-  retain(rowIds: ReadonlySet<number>): void {
-    const retained: QueuedRequest[] = [];
-    for (const request of this.#queue.splice(0)) {
-      if (rowIds.has(request.rowId)) {
-        retained.push(request);
-      } else {
-        const pending = this.#pending.get(request.rowId);
-        if (pending?.generation === request.generation) {
-          this.#pending.delete(request.rowId);
-        }
-        request.reject(new Error("VIBE 状态已离开可视区域"));
-      }
+    let request = this.#pending.get(rowId);
+    if (!request) {
+      request = { rowId, listeners: new Set() };
+      this.#pending.set(rowId, request);
+      this.#queue.add(request);
     }
-    this.#queue.push(...retained);
+    request.listeners.add(listener);
+    this.#drain();
+    return () => {
+      request.listeners.delete(listener);
+      if (!request.listeners.size && this.#queue.delete(request)) this.#pending.delete(rowId);
+    };
   }
 
   /** 资料库内容变化后行 ID 可能复用，旧状态不得继续显示。 */
   clear(): void {
-    this.#generation += 1;
-    for (const request of this.#queue.splice(0)) {
-      request.reject(new Error("VIBE 状态缓存已重置"));
-    }
+    this.#queue.clear();
     this.#cache.clear();
     this.#pending.clear();
   }
 
   #drain(): void {
-    while (
-      this.#activeRequests < MAX_CONCURRENT_REQUESTS &&
-      this.#queue.length > 0
-    ) {
-      const request = this.#queue.shift();
-      if (!request) {
-        return;
-      }
-      this.#activeRequests += 1;
+    for (const request of this.#queue) {
+      if (this.#activeRequests >= MAX_CONCURRENT_REQUESTS) break;
+      this.#queue.delete(request);
+      this.#activeRequests++;
       void this.#run(request);
     }
   }
 
-  async #run(request: QueuedRequest): Promise<void> {
+  async #run(request: StatusRequest): Promise<void> {
+    const { rowId, listeners } = request;
     try {
-      const count = await getRowVibeStatus(request.rowId);
-      if (request.generation !== this.#generation) {
-        request.reject(new Error("VIBE 状态缓存已重置"));
-        return;
-      }
-      this.#cache.set(request.rowId, { count, lastUsed: ++this.#clock });
-      this.#evict();
-      request.resolve(count);
-    } catch (error) {
-      request.reject(error);
+      const count = await getRowVibeStatus(rowId).catch(() => undefined);
+      if (count === undefined || this.#pending.get(rowId) !== request) return;
+      this.#cache.set(rowId, count);
+      if (this.#cache.size > MAX_CACHED_STATUSES) this.#cache.delete(this.#cache.keys().next().value!);
+      for (const listener of listeners) listener(count);
     } finally {
-      const pending = this.#pending.get(request.rowId);
-      if (pending?.generation === request.generation) {
-        this.#pending.delete(request.rowId);
-      }
-      this.#activeRequests -= 1;
+      if (this.#pending.get(rowId) === request) this.#pending.delete(rowId);
+      this.#activeRequests--;
       this.#drain();
-    }
-  }
-
-  #evict(): void {
-    while (this.#cache.size > MAX_CACHED_STATUSES) {
-      let oldestRowId: number | null = null;
-      let oldestUse = Number.POSITIVE_INFINITY;
-      for (const [rowId, status] of this.#cache) {
-        if (status.lastUsed < oldestUse) {
-          oldestUse = status.lastUsed;
-          oldestRowId = rowId;
-        }
-      }
-      if (oldestRowId === null) {
-        return;
-      }
-      this.#cache.delete(oldestRowId);
     }
   }
 }
