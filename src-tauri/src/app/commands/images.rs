@@ -23,7 +23,7 @@ pub(crate) async fn get_row_character_prompts(
     runtime: tauri::State<'_, AppRuntime>,
 ) -> Result<RowCharacterPrompts, String> {
     // Capture the library before dispatch so a library switch cannot redirect this read.
-    let directory = runtime.active_directory().map_err(error_text)?;
+    let directory = runtime.image_directory().map_err(error_text)?;
     tauri::async_runtime::spawn_blocking(move || {
         let locator = directory.open_database().map_err(error_text)?
             .row_image_locator(row_id).map_err(error_text)?;
