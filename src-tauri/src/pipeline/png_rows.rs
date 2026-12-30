@@ -220,6 +220,7 @@ pub(crate) fn write_preview<R: BufRead + Seek + Send>(
     mut rows: Reader<R>,
     size: (u32, u32),
     capacity: usize,
+    try_plain: bool,
     retry: Option<png::DeflateCompression>,
 ) -> ImageResult<Preview> {
     use png::DeflateCompression::{FdeflateUltraFast, NoCompression};
@@ -244,7 +245,7 @@ pub(crate) fn write_preview<R: BufRead + Seek + Send>(
     let mut second = encode(&plain, NoCompression)?;
     let mut stream = first.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?;
     {
-        let mut first_block_fallback = retry.is_none().then_some(&mut second);
+        let mut first_block_fallback = (try_plain && retry.is_none()).then_some(&mut second);
         let mut backup = None;
         stream_preview(&mut rows, size, |data| {
             stream.write_all(data)?;

@@ -437,12 +437,13 @@ impl DerivedImage<'_> {
         if cached.is_some() && let Some(payload) = read_cached_image(&cache_path, origin)? {
             return Ok((payload, None));
         }
+        let decode_source = || decode_resized(path, Some(signature.0), max_edge, origin);
         let payload = if max_edge < THUMBNAIL_MAX_EDGE {
             let thumb = image_cache_path(directory, row_id, "thumb",
                 &(source.0, source.1, signature, Some(THUMBNAIL_MAX_EDGE)));
-            decode_resized(&thumb, max_edge, origin).or_else(|_| decode_resized(path, max_edge, origin))?
+            decode_resized(&thumb, None, max_edge, origin).or_else(|_| decode_source())?
         } else {
-            decode_resized(path, max_edge, origin)?
+            decode_source()?
         };
         let reader = write_cache_atomically(directory, &cache_path, &payload.png_bytes, stream_large)?;
         Ok((payload, reader))
@@ -451,6 +452,7 @@ impl DerivedImage<'_> {
 
 fn decode_resized(
     path: &Path,
+    source_bytes: Option<u64>,
     max_edge: u32,
     origin: ImageOrigin,
 ) -> Result<ImagePayload, RowImageError> {
@@ -482,7 +484,9 @@ fn decode_resized(
                 }
                 let _permit = DecodePermit::acquire_preview(budget);
                 let color = rows.output_color_type();
-                let png_bytes = match png_rows::write_preview(rows, size, capacity, None)? {
+                // 首块可能比整图更难压缩。源文件很小时先保留压缩流，超限时仍重试。
+                let try_plain = source_bytes.is_none_or(|bytes| bytes >= (raw / 2) as u64);
+                let png_bytes = match png_rows::write_preview(rows, size, capacity, try_plain, None)? {
                     png_rows::Preview::Encoded(bytes) => bytes,
                     png_rows::Preview::Retry(compression) => {
                         use std::io::Seek;
@@ -492,7 +496,7 @@ fn decode_resized(
                                 *valid && r.info().size() == original && r.output_color_type() == color
                             })
                             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-                        match png_rows::write_preview(rows, size, capacity, Some(compression))? {
+                        match png_rows::write_preview(rows, size, capacity, false, Some(compression))? {
                             png_rows::Preview::Encoded(bytes) => bytes,
                             png_rows::Preview::Retry(_) => return Err(io::Error::other("预览编码失败").into()),
                         }
