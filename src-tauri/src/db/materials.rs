@@ -148,6 +148,20 @@ impl Database {
         images: Option<(&[u8], &[u8])>,
         version_images: &[Option<(Vec<u8>, Vec<u8>)>],
     ) -> Result<Material, DatabaseError> {
+        let uploads = version_images
+            .iter()
+            .map(|image| image.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())))
+            .collect();
+        self.save_prepared_material(draft, images, uploads, Ok)
+    }
+
+    pub(crate) fn save_prepared_material<I, B: AsRef<[u8]>>(
+        &mut self,
+        draft: &MaterialDraft,
+        images: Option<I>,
+        mut version_images: Vec<Option<I>>,
+        load: impl Fn(I) -> std::io::Result<(B, B)>,
+    ) -> Result<Material, DatabaseError> {
         if let Some(versions) = &draft.versions {
             if versions.is_empty()
                 || versions.len() > 128
@@ -156,6 +170,9 @@ impl Database {
                 return Err(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery));
             }
         }
+        let read = |image| {
+            load(image).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+        };
         let tx = self.connection.transaction()?;
         let title = draft.title.trim();
         let title = if title.is_empty() {
@@ -168,27 +185,27 @@ impl Database {
             if changed == 0 {
                 return Err(DatabaseError::Sqlite(rusqlite::Error::QueryReturnedNoRows));
             }
-            if let Some((cover, thumbnail)) = images {
+            if let Some(image) = images {
+                let (cover, thumbnail) = read(image)?;
                 tx.execute(
                     "UPDATE materials SET cover=?1, thumbnail=?2 WHERE id=?3",
-                    params![cover, thumbnail, id],
+                    params![cover.as_ref(), thumbnail.as_ref(), id],
                 )?;
             }
             id
         } else {
-            let (cover, thumbnail) =
-                images.ok_or(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery))?;
+            let image = images.ok_or(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery))?;
+            let (cover, thumbnail) = read(image)?;
             tx.execute(
                 "INSERT INTO materials(title,text,cover,thumbnail) VALUES (?1,?2,?3,?4)",
-                params![title, draft.text, cover, thumbnail],
+                params![title, draft.text, cover.as_ref(), thumbnail.as_ref()],
             )?;
             tx.last_insert_rowid()
         };
         if let Some(versions) = &draft.versions {
             let mut kept = std::collections::HashSet::new();
-            let uploaded = |index: usize| version_images.get(index).and_then(Option::as_ref);
-            let source_for = |index, version: &MaterialVersionDraft| {
-                version.image_source_id.filter(|&source| version.id != Some(source) && uploaded(index).is_none())
+            let source_for = |version: &MaterialVersionDraft, uploaded: bool| {
+                version.image_source_id.filter(|&source| version.id != Some(source) && !uploaded)
             };
             let mut last_use = std::collections::HashMap::new();
             for (index, version) in versions.iter().enumerate() {
@@ -204,7 +221,8 @@ impl Database {
                         return Err(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery));
                     }
                 }
-                if let Some(source_id) = source_for(index, version)
+                let uploaded = version_images.get(index).is_some_and(Option::is_some);
+                if let Some(source_id) = source_for(version, uploaded)
                     && last_use.insert(source_id, index).is_none()
                 {
                     tx.query_row(
@@ -216,7 +234,8 @@ impl Database {
             }
             let mut sources = std::collections::HashMap::new();
             for (index, version) in versions.iter().enumerate() {
-                let source_id = source_for(index, version);
+                let pending = version_images.get_mut(index).and_then(Option::take);
+                let source_id = source_for(version, pending.is_some());
                 // Snapshot the original image on first use or before overwriting its row, whichever comes first.
                 for key in [version.id, source_id].into_iter().flatten() {
                     if last_use.get(&key).is_some_and(|&last| last >= index)
@@ -238,15 +257,19 @@ impl Database {
                 } else {
                     version.name.trim().to_owned()
                 };
-                let upload = uploaded(index);
-                let image = upload.or_else(|| sources.get(&source_id?)?.as_ref());
-                let (cover, thumb) = image.map_or((None, None), |(a, b)| {
-                    (Some(a.as_slice()), Some(b.as_slice()))
-                });
+                let upload = pending.map(&read).transpose()?;
+                let (cover, thumb) = upload
+                    .as_ref()
+                    .map(|(a, b)| (a.as_ref(), b.as_ref()))
+                    .or_else(|| {
+                        let (a, b) = sources.get(&source_id?)?.as_ref()?;
+                        Some((a.as_slice(), b.as_slice()))
+                    })
+                    .unzip();
                 let position = index as i64;
                 if let Some(version_id) = version.id {
                     let keep_image = upload.is_none() && version.image_source_id == Some(version_id);
-                    let keep_default = !keep_image && image.is_none() && tx.query_row(
+                    let keep_default = !keep_image && cover.is_none() && tx.query_row(
                         "SELECT length(cover) IS NULL FROM material_versions WHERE id=?1",
                         [version_id],
                         |r| r.get::<_, bool>(0),
