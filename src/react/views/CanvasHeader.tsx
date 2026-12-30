@@ -3,7 +3,7 @@ import { selectedCount, useSelection } from "../state/selection";
 import { Ellipsis, Eye, Grid2X2, Lock, SlidersHorizontal, X } from "lucide-react";
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { clearFilters, hasActiveFilters, setQuery, useLibrary, useRows } from "../state/library";
+import { clearFilters, hasActiveFilters, setQuery, useRows } from "../state/library";
 import { useWorkspace } from "../state/workspace";
 import { viewLabel } from "../../lib/utils/view-modes";
 import { formatCount } from "../../lib/utils/format";
@@ -114,10 +114,9 @@ type FilterToggleProps = { filtersOpen: boolean; onFilters: () => void };
 
 export function ImageFilterToggle({ filtersOpen, onFilters }: FilterToggleProps) {
   const filtered = useRows(state => hasActiveFilters(state.query));
-  return <Button variant="ghost" className="is-toggle r-image-filter" aria-expanded={filtersOpen} aria-label="图片筛选"
-    data-tooltip={filtersOpen ? "收起图片筛选" : "展开图片筛选"}
+  return <Button variant="ghost" className="is-toggle r-image-filter" aria-expanded={filtersOpen}
     data-filtered={filtered} aria-description={filtered ? "已启用筛选" : undefined} onClick={onFilters}>
-    <SlidersHorizontal size={16} aria-hidden="true" /><span>图片筛选</span>
+    <SlidersHorizontal size={15} />图片筛选
   </Button>;
 }
 
@@ -158,14 +157,14 @@ export function GalleryLabelToggle() {
   const Icon = held || pinned ? Lock : Eye;
   return <Hint text={pinned ? "点击解锁，恢复悬停预览" : held ? "点击锁定，松开 Alt 后继续显示标签和模型版本" : "悬停或按住 Alt 预览所有图片的标签和模型版本，点击锁定"}>
     <Button variant={held && !pinned ? "primary" : "ghost"} className="r-gallery-label-toggle"
-      aria-label={label} aria-pressed={pinned} data-visible={pinned || hovered || held}
+      aria-pressed={pinned} data-visible={pinned || hovered || held}
       onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true); }}
       onPointerLeave={() => setHovered(false)} onPointerCancel={() => setHovered(false)}
       onClick={() => {
         setHovered(false);
         useWorkspace.setState({ galleryLabelsPinned: !pinned });
       }}>
-      <Icon size={16} aria-hidden="true" /><span>{label}</span>
+      <Icon size={15} aria-hidden="true" />{label}
     </Button>
   </Hint>;
 }
@@ -221,22 +220,14 @@ export function ImageActionsMenu() {
 export function CanvasHeader({ filtersOpen, onFilters }: FilterToggleProps) {
   const view = useWorkspace(state => state.viewMode);
   const query = useRows(state => state.query);
-  const matching = useRows(state => state.total);
-  const total = useLibrary(state => state.snapshot?.library?.rowCount ?? 0);
+  const total = useRows(state => state.total);
   const { frame, header } = useCanvasHeaderMotion(view);
   if (view !== "gallery") return null;
-  return <div ref={frame} className="r-canvas-header">
-    <header ref={header} key={view} className="r-page-head">
-      <h1 className="r-page-title">{viewLabel(view)}
-        <span className="r-page-count">{hasActiveFilters(query) && `${formatCount(matching)} / `}{formatCount(total)} 张</span>
-      </h1>
-      <div className="r-page-actions">
-        <GalleryLabelToggle />
-        <CanvasSizeControl />
-        <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
-        <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
-        <ImageActionsMenu />
-      </div>
-    </header>
-  </div>;
+  return <div ref={frame} className="r-canvas-header"><header ref={header} key={view} className="r-page-head"><h1 className="r-page-title">{viewLabel(view)}<span className="r-page-count">{formatCount(total)} 张符合条件</span></h1><div className="r-page-actions">
+    <GalleryLabelToggle />
+    <CanvasSizeControl />
+    <ImageSortMenu value={query.sort} onChange={sort => setQuery({ sort })} />
+    <ImageFilterToggle filtersOpen={filtersOpen} onFilters={onFilters} />
+    <ImageActionsMenu />
+  </div></header></div>;
 }

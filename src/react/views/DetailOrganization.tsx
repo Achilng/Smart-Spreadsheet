@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { tagColorFor } from "../../lib/utils/tag-colors";
 import { Popover } from "radix-ui";
-import { ChevronDown, Folder, Plus, StickyNote, X } from "lucide-react";
+import { ChevronDown, Plus, X } from "lucide-react";
 import { create } from "zustand";
 import { editSelectionTags, type RowRecord } from "../../lib/api";
 import { useLibrary } from "../state/library";
@@ -25,14 +25,9 @@ function toggleFold(name: string) {
   try { localStorage.setItem(foldKey, JSON.stringify(next)); } catch { /* Current session still remembers the choice. */ }
 }
 export function DetailFold({ name, label, summary, children }: { name: string; label: string; summary?: string | null; children: ReactNode }) {
-  const open = useDetailFoldOpen(name);
+  const open = useFolds(state => Boolean(state[name]));
   const id = useId();
-  return <div className="rd-fold" data-name={name}>
-    <button type="button" className="rd-fold-toggle" aria-expanded={open} aria-controls={id} onClick={() => toggleFold(name)}>
-      <strong>{label}</strong><span>{!open && summary}</span><ChevronDown size={14} />
-    </button>
-    <div id={id} hidden={!open} className="rd-fold-body">{children}</div>
-  </div>;
+  return <div className="rd-fold"><button type="button" className="rd-fold-toggle" aria-expanded={open} aria-controls={id} onClick={() => toggleFold(name)}><ChevronDown size={14} /><strong>{label}</strong><span>{summary}</span></button><div id={id} hidden={!open}>{children}</div></div>;
 }
 
 export function DetailOrganization({ row }: { row: RowRecord }) {
@@ -43,9 +38,7 @@ export function DetailOrganization({ row }: { row: RowRecord }) {
   const loading = useGroups(state => state.loading);
   const loadError = useGroups(state => state.error);
   const busy = useTasks(state => state.busy);
-  const noteOpen = useDetailFoldOpen("note");
-  const noteEditor = useRef<{ begin: () => void }>(null);
-  const groupName = row.groupName || "未分组";
+  const noteOpen = useFolds(state => Boolean(state.note));
   const id = useId();
   const assign = async (group: typeof groups[number] | null) => {
     if (busy) return;
@@ -55,23 +48,15 @@ export function DetailOrganization({ row }: { row: RowRecord }) {
   };
   return <><div className="rd-organize">
     <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (next) { setQuery(""); void loadGroups(); } }}>
-      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-group-trigger" aria-label={`分组：${groupName}`} data-tooltip={groupName}>
-        <Folder size={15} /><span>{groupName}</span><ChevronDown size={12} />
-      </Button></Popover.Trigger>
+      <Popover.Trigger asChild><Button size="sm" variant="ghost" className="rd-group-trigger" data-tooltip={row.groupName || "未分组"}><span>分组</span><span>{row.groupName || "未分组"}</span><ChevronDown size={12} /></Button></Popover.Trigger>
       <Popover.Portal><Popover.Content className="rd-picker" align="start" sideOffset={6} collisionPadding={12} aria-label="选择分组">
         <Input aria-label="搜索分组" placeholder="搜索分组…" value={query} onChange={event => setQuery(event.target.value)} />
         <div className="rd-picker-list"><button type="button" disabled={busy} onClick={() => void assign(null)}>未分组{!row.groupId && " · 当前"}</button>{groups.filter(group => group.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(group => <button type="button" key={group.id} disabled={busy} onClick={() => void assign(group)}>{group.name}{row.groupId === group.id && " · 当前"}</button>)}</div>
         {loading && <p className="r-muted">正在加载…</p>}{loadError && <p role="alert">{loadError}<Button size="sm" onClick={() => void loadGroups()}>重试</Button></p>}{error && <p role="alert">{error}</p>}
       </Popover.Content></Popover.Portal>
     </Popover.Root>
-    <Button variant="ghost" size="sm" data-tooltip={!noteOpen && row.note ? row.note : undefined} aria-expanded={noteOpen} aria-controls={id}
-      onClick={() => {
-        toggleFold("note");
-        if (!noteOpen && !row.note && !busy) noteEditor.current?.begin();
-      }}>
-      <StickyNote size={15} />{noteOpen ? "收起备注" : row.note ? "备注" : "添加备注"}
-    </Button>
-  </div><div id={id} hidden={!noteOpen} className="rd-note"><FieldEditor ref={noteEditor} row={row} label="备注" field="note" /></div></>;
+    <Button variant="ghost" size="sm" data-tooltip={row.note || "添加备注"} aria-expanded={noteOpen} aria-controls={id} onClick={() => toggleFold("note")}>{row.note ? "备注" : "添加备注"}<ChevronDown size={12} /></Button>
+  </div><div id={id} hidden={!noteOpen} className="rd-note"><FieldEditor row={row} label="备注" field="note" /></div></>;
 }
 
 export function DetailTags({ row }: { row: RowRecord }) {
@@ -90,17 +75,13 @@ export function DetailTags({ row }: { row: RowRecord }) {
   useLayoutEffect(() => {
     const resize = () => {
       if (!measure.current || !rail.current) return;
-      const gap = parseFloat(getComputedStyle(rail.current).columnGap);
-      const widths = Array.from(measure.current.children, child => child.getBoundingClientRect().width + gap);
-      const overflowWidth = widths.pop() ?? 0;
+      const widths = Array.from(measure.current.children).map(child => child.getBoundingClientRect().width);
       const addWidth = rail.current.querySelector(".rd-tag-add")?.getBoundingClientRect().width ?? 0;
-      const available = rail.current.getBoundingClientRect().width - addWidth;
-      let used = widths.reduce((sum, width) => sum + width, 0);
-      if (used > available) {
-        used += overflowWidth;
-        while (widths.length && used > available) used -= widths.pop()!;
-      }
-      setVisible(widths.length);
+      const available = rail.current.clientWidth - addWidth;
+      const total = widths.reduce((sum, width) => sum + width + 6, 0);
+      let used = 0, count = 0;
+      for (const width of widths) { if (used + width + 6 > available - (total > available ? 48 : 0)) break; used += width + 6; count++; }
+      setVisible(count);
     };
     const observer = new ResizeObserver(resize);
     if (rail.current) observer.observe(rail.current);
@@ -126,18 +107,15 @@ export function DetailTags({ row }: { row: RowRecord }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <div className="rd-tag-rail" ref={rail}>
         {row.tags.slice(0, visible).map(tag => <button type="button" className="rd-tag-token" data-colored key={tag}
-          style={tagStyle(tag)} data-tooltip={open ? undefined : tag} aria-label={`编辑标签：${tag}`} onClick={() => setOpen(true)}>{tag}</button>)}
+          style={tagStyle(tag)} data-tooltip={tag} aria-label={`编辑标签：${tag}`} onClick={() => setOpen(true)}>{tag}</button>)}
         {visible < row.tags.length && <button className="rd-tag-token" type="button" aria-label={`查看全部 ${row.tags.length} 个标签`} onClick={() => setOpen(true)}>+{row.tags.length - visible}</button>}
         <Popover.Trigger asChild>
-          <Button size="sm" variant="ghost" className="rd-tag-add" aria-label="添加标签" data-tooltip={open ? undefined : "添加标签"}>
-            <Plus size={15} />{!row.tags.length && "添加标签"}
+          <Button size="sm" variant="ghost" className="rd-tag-add" aria-label="添加标签" data-tooltip="添加标签">
+            <Plus size={14} />{!row.tags.length && "添加标签"}
           </Button>
         </Popover.Trigger>
       </div>
-      <div ref={measure} className="rd-tag-measure" aria-hidden="true">
-        {row.tags.map(tag => <span className="rd-tag-token" key={tag}>{tag}</span>)}
-        <span className="rd-tag-token">+{row.tags.length}</span>
-      </div>
+      <div ref={measure} className="rd-tag-measure" aria-hidden="true">{row.tags.map(tag => <span className="rd-tag-token" key={tag}>{tag}</span>)}</div>
       <Popover.Portal><Popover.Content className="rd-picker" align="end" sideOffset={6} collisionPadding={12} aria-label="编辑图片标签" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
         <input ref={input} className="r-input" aria-label="搜索或新建标签" placeholder="搜索或新建标签…" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); add(query); } }} />
         {row.tags.length > 0 && <><p className="rd-picker-label">已添加</p><div className="rd-picker-tags">{row.tags.map(tag => <button type="button" key={tag} disabled={busy} onClick={() => void save(row.tags.filter(value => value !== tag))} aria-label={`移除标签 ${tag}`}>{tag}<X size={12} /></button>)}</div></>}
