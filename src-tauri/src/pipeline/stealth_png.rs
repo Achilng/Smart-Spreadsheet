@@ -135,16 +135,21 @@ fn decode_payload(
     if json_bytes.len() > limit {
         return Err(StealthPngError::InvalidLength);
     }
-    let value: Value = serde_json::from_slice(&json_bytes)?;
-    let object = value.as_object().ok_or(StealthPngError::NotAnObject)?;
+    let Value::Object(object) = serde_json::from_slice(&json_bytes)? else {
+        return Err(StealthPngError::NotAnObject);
+    };
+    drop(json_bytes);
     let mut metadata = BTreeMap::new();
     for (key, value) in object {
-        if !keep(key, value) { continue; }
-        let text = match value {
-            Value::String(text) => text.clone(),
-            value => serde_json::to_string(value)?,
+        if !keep(&key, &value) {
+            continue;
+        }
+        let mut text = match value {
+            Value::String(text) => text,
+            value => serde_json::to_string(&value)?,
         };
-        metadata.insert(key.clone(), text);
+        text.shrink_to_fit();
+        metadata.insert(key, text);
     }
     Ok(Some(metadata))
 }
