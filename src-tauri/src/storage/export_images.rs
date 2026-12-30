@@ -13,7 +13,7 @@ use walkdir::WalkDir;
 use super::{DataDirectory, StorageError};
 use crate::db::{ExportRow, RowSelection, TagMutationError};
 use crate::memory::{DecodePermit, Pressure, pressure};
-use crate::pipeline::parallel;
+use crate::pipeline::{parallel, png_rows};
 
 const PROGRESS_EVERY_FILES: usize = 20;
 const MAX_EXPORT_WORKERS: usize = 8;
@@ -692,15 +692,16 @@ fn write_stripped_png(
         error: None,
     };
     let reader = if low_memory || stream {
-        if let Some(rows) = crate::pipeline::png_rows::open(&mut input)?
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)?
             .filter(|r| low_memory || r.info().width * r.info().height >= 1024 * 1024)
         {
             let (width, height) = rows.info().size();
             let line = u64::from(width) * 4;
             const CODEC_BUFFERS: u64 = 1024 * 1024;
             const ROW_BUFFERS: u64 = 12;
+            let input_line = line * (rows.output_color_type().1 as u64 / 8);
             let _permit = low_memory
-                .then(|| DecodePermit::acquire_import(CODEC_BUFFERS + ROW_BUFFERS * line));
+                .then(|| DecodePermit::acquire_import(CODEC_BUFFERS + ROW_BUFFERS * input_line));
             write_stripped_png_rows(rows, &mut output, png::DeflateCompression::FdeflateUltraFast)?;
             output.flush()?;
 
@@ -713,7 +714,7 @@ fn write_stripped_png(
                     png::DeflateCompression::NoCompression
                 };
                 input.rewind()?;
-                let rows = crate::pipeline::png_rows::open(input)?
+                let rows = png_rows::open_for_analysis(input)?
                     .filter(|reader| reader.info().size() == (width, height))
                     .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
                 output.writer.rewind()?;
@@ -723,7 +724,7 @@ fn write_stripped_png(
             }
             return Ok(());
         }
-        crate::pipeline::png_rows::fallback(input)?
+        png_rows::fallback(input)?
     } else {
         image::ImageReader::with_format(input, image::ImageFormat::Png)
     };
@@ -744,23 +745,39 @@ fn write_stripped_png_rows(
     mut rows: png::Reader<impl BufRead + Seek>,
     output: &mut PngOutput<impl Write>,
     compression: png::DeflateCompression,
-) -> io::Result<()> {
+) -> image::ImageResult<()> {
     let (width, height) = rows.info().size();
-    let color = rows.output_color_type().0;
+    let (color, depth) = rows.output_color_type();
     let mut encoder = png::Encoder::new(output, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_deflate_compression(compression);
     encoder.set_filter(png::Filter::Sub);
-    let mut writer = encoder.write_header()?;
-    let mut stream = writer.stream_writer_with_size(256 * 1024)?;
+    let mut writer = encoder.write_header().map_err(io::Error::from)?;
+    let mut stream = writer.stream_writer_with_size(256 * 1024).map_err(io::Error::from)?;
     let mut rgba = image::RgbaImage::new(width, 1);
+    let decode_error = |error| match depth {
+        png::BitDepth::Sixteen => png_rows::decode_error(error),
+        _ => image::ImageError::IoError(io::Error::from(error)),
+    };
     // 读到 None 即与 image 的 next_frame 一样校验完 IDAT，无需再读取帧后的附属块和 IEND。
-    while let Some(row) = rows.next_row()? {
+    while let Some(row) = rows.next_row().map_err(decode_error)? {
         let row = row.data();
         if color == png::ColorType::Rgba {
-            rgba.copy_from_slice(row);
+            if depth == png::BitDepth::Sixteen {
+                for (sample, &pair) in rgba.iter_mut().zip(row.as_chunks::<2>().0) {
+                    *sample = png_rows::sample_16_to_8(pair);
+                }
+            } else {
+                rgba.copy_from_slice(row);
+            }
             crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
+        } else if depth == png::BitDepth::Sixteen {
+            let samples = row.as_chunks::<2>().0;
+            for (&rgb, pixel) in samples.as_chunks::<3>().0.iter().zip(rgba.pixels_mut()) {
+                let [r, g, b] = rgb.map(png_rows::sample_16_to_8);
+                pixel.0 = [r, g, b, 255];
+            }
         } else {
             for (rgb, pixel) in row.chunks_exact(3).zip(rgba.pixels_mut()) {
                 pixel.0 = [rgb[0], rgb[1], rgb[2], 255];
@@ -768,8 +785,8 @@ fn write_stripped_png_rows(
         }
         stream.write_all(&rgba)?;
     }
-    stream.finish()?;
-    writer.finish()?;
+    stream.finish().map_err(io::Error::from)?;
+    writer.finish().map_err(io::Error::from)?;
     Ok(())
 }
 

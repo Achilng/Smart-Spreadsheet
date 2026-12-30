@@ -13,7 +13,7 @@ fn eligible(width: u32, height: u32) -> bool {
         && u64::from(width) * u64::from(height) >= 192 * 192
 }
 
-fn decode_error(error: png::DecodingError) -> ImageError {
+pub(crate) fn decode_error(error: png::DecodingError) -> ImageError {
     match error {
         png::DecodingError::IoError(error) => ImageError::IoError(error),
         png::DecodingError::Parameter(_) => ImageError::Parameter(ParameterError::from_kind(
@@ -32,8 +32,8 @@ fn wrong_size() -> ImageError {
     ))
 }
 
-pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>> {
-    open_with_limits(input, Limits::default())
+pub(crate) fn sample_16_to_8(bytes: [u8; 2]) -> u8 {
+    ((u32::from(u16::from_be_bytes(bytes)) + 128) / 257) as u8
 }
 
 pub(crate) fn open_for_analysis<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>> {
