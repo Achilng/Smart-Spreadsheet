@@ -696,7 +696,7 @@ impl Database {
             }
             for fragment in value.split('\n') {
                 let trimmed = fragment.trim();
-                if !trimmed.is_empty() && !set.contains(trimmed) {
+                if !trimmed.is_empty() {
                     set.insert(trimmed.to_string());
                 }
             }
