@@ -1,8 +1,8 @@
 use super::dto::RowPageDto;
-use super::error_text;
+use super::{error_text, run_database_task};
 use crate::app::AppRuntime;
 use crate::db::{RowQuery, RowRecord, RowSelection, SortMode};
-use tauri::{Manager, State};
+use tauri::Manager;
 
 #[tauri::command]
 pub(crate) async fn query_rows(
@@ -21,11 +21,11 @@ pub(crate) async fn query_rows(
 }
 
 #[tauri::command]
-pub(crate) fn get_rows_by_ids(
+pub(crate) async fn get_rows_by_ids(
     row_ids: Vec<i64>,
-    runtime: State<'_, AppRuntime>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<RowRecord>, String> {
-    runtime.get_rows_by_ids(&row_ids).map_err(error_text)
+    run_database_task(app, move |runtime| runtime.get_rows_by_ids(&row_ids)).await
 }
 
 #[tauri::command]
@@ -47,28 +47,29 @@ pub(crate) async fn bookmark_position(
 }
 
 #[tauri::command]
-pub(crate) fn get_row_index(
+pub(crate) async fn get_row_index(
     row_id: i64,
     sort: Option<SortMode>,
-    runtime: State<'_, AppRuntime>,
+    app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    runtime
-        .row_index_by_id_sorted(row_id, sort.unwrap_or_default())
-        .map_err(error_text)
+    run_database_task(app, move |runtime| {
+        runtime.row_index_by_id_sorted(row_id, sort.unwrap_or_default())
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn count_selected_rows(
+pub(crate) async fn count_selected_rows(
     selection: RowSelection,
-    runtime: State<'_, AppRuntime>,
+    app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    runtime.count_selected_rows(&selection).map_err(error_text)
+    run_database_task(app, move |runtime| runtime.count_selected_rows(&selection)).await
 }
 
 #[tauri::command]
-pub(crate) fn selected_row_ids(
+pub(crate) async fn selected_row_ids(
     selection: RowSelection,
-    runtime: State<'_, AppRuntime>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<i64>, String> {
-    runtime.selected_row_ids(&selection).map_err(error_text)
+    run_database_task(app, move |runtime| runtime.selected_row_ids(&selection)).await
 }

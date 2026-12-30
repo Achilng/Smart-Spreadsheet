@@ -12,41 +12,13 @@ pub struct ContentHashCandidate {
 }
 
 impl Database {
+    pub(super) const FIND_CONTENT_HASH: &str = "SELECT 1 FROM rows WHERE content_hash = ?1";
+
     pub fn existing_content_hashes(
         &mut self,
         candidates: &[String],
     ) -> Result<HashSet<String>, DatabaseError> {
-        const CANDIDATES_TABLE: &str = "temp.content_hash_candidates";
-        let transaction = self.connection.transaction()?;
-        transaction.execute_batch(&format!(
-            "DROP TABLE IF EXISTS {CANDIDATES_TABLE};
-             CREATE TEMP TABLE {CANDIDATES_TABLE} (
-                 content_hash TEXT PRIMARY KEY
-             ) STRICT, WITHOUT ROWID;"
-        ))?;
-        {
-            let mut insert = transaction.prepare(&format!(
-                "INSERT OR IGNORE INTO {CANDIDATES_TABLE}(content_hash) VALUES (?1)"
-            ))?;
-            for candidate in candidates {
-                insert.execute([candidate])?;
-            }
-        }
-        let existing = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT rows.content_hash
-                 FROM rows
-                 JOIN {CANDIDATES_TABLE} AS candidates
-                   ON candidates.content_hash = rows.content_hash
-                 GROUP BY rows.content_hash"
-            ))?;
-            statement
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<HashSet<_>, _>>()?
-        };
-        transaction.execute_batch(&format!("DROP TABLE {CANDIDATES_TABLE};"))?;
-        transaction.commit()?;
-        Ok(existing)
+        self.existing_import_keys(candidates, Self::FIND_CONTENT_HASH)
     }
 
     pub fn missing_content_hashes(&self) -> Result<Vec<ContentHashCandidate>, DatabaseError> {
@@ -54,7 +26,9 @@ impl Database {
             "SELECT id, image_path, stored_image_path
              FROM rows
              WHERE content_hash IS NULL
-             ORDER BY id",
+             ORDER BY id
+             LIMIT (SELECT COUNT(*) FROM rows)
+                 - (SELECT COUNT(*) FROM rows WHERE content_hash IS NOT NULL)",
         )?;
         let candidates = statement
             .query_map([], |row| {
@@ -100,7 +74,9 @@ impl Database {
             "SELECT id, image_path, stored_image_path
              FROM rows
              WHERE perceptual_hash IS NULL
-             ORDER BY id",
+             ORDER BY id
+             LIMIT (SELECT COUNT(*) FROM rows)
+                 - (SELECT COUNT(*) FROM rows WHERE perceptual_hash IS NOT NULL)",
         )?;
         let candidates = statement
             .query_map([], |row| {
@@ -146,7 +122,8 @@ impl Database {
 
     pub fn missing_perceptual_hash_count(&self) -> Result<usize, DatabaseError> {
         let count: i64 = self.connection.query_row(
-            "SELECT COUNT(*) FROM rows WHERE perceptual_hash IS NULL",
+            "SELECT (SELECT COUNT(*) FROM rows)
+                  - (SELECT COUNT(*) FROM rows WHERE perceptual_hash IS NOT NULL)",
             [],
             |row| row.get(0),
         )?;
@@ -154,13 +131,28 @@ impl Database {
     }
 
     pub fn all_perceptual_hashes(&self) -> Result<Vec<(i64, String)>, DatabaseError> {
+        let mut hashes = Vec::new();
+        self.visit_perceptual_hashes(|id, hash| hashes.push((id, hash.to_owned())))?;
+        Ok(hashes)
+    }
+
+    pub(crate) fn visit_perceptual_hashes(
+        &self,
+        mut visit: impl FnMut(i64, &str),
+    ) -> Result<(), DatabaseError> {
         let mut statement = self.connection.prepare(
             "SELECT id, perceptual_hash FROM rows WHERE perceptual_hash IS NOT NULL",
         )?;
-        let results = statement
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(results)
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let id = row.get(0)?;
+            match row.get_ref(1)?.as_str() {
+                Ok(hash) => visit(id, hash),
+                // Keep rusqlite's original column and UTF-8 errors for malformed rows.
+                Err(_) => visit(id, &row.get::<_, String>(1)?),
+            }
+        }
+        Ok(())
     }
 }
 

@@ -1,7 +1,9 @@
 use super::dto::RowPageDto;
-use super::error_text;
+use super::{error_text, spawn_database_task};
 use crate::app::AppRuntime;
-use crate::db::{DedupeMode, GroupSummary, RowQuery, RowSelection, SortMode};
+use crate::db::{
+    DedupeMode, GroupChanges, GroupEdit, GroupSummary, RowQuery, RowSelection, SortMode,
+};
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -40,6 +42,32 @@ pub(crate) async fn list_groups(app: tauri::AppHandle) -> Result<Vec<GroupSummar
     })
     .await
     .map_err(|error| format!("读取任务异常中止: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn edit_group_membership(
+    edit: GroupEdit,
+    target_group_id: Option<i64>,
+    app: tauri::AppHandle,
+) -> Result<GroupChanges, String> {
+    spawn_database_task(app, move |runtime| {
+        runtime.edit_group_membership(&edit, target_group_id)
+    })
+    .await
+    .map_err(error_text)?
+}
+
+#[tauri::command]
+pub(crate) async fn apply_group_changes(
+    changes: GroupChanges,
+    reverse: bool,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    spawn_database_task(app, move |runtime| {
+        runtime.apply_group_changes(&changes, reverse)
+    })
+    .await
+    .map_err(error_text)?
 }
 
 #[tauri::command]

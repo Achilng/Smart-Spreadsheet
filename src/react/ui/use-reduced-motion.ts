@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { usePressure } from "../../lib/images/memory-pressure";
+import { useDisplayPressure } from "../../lib/images/memory-pressure";
 
 let preference: MediaQueryList | undefined;
 const media = () => preference ??= window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -13,6 +13,6 @@ const subscribe = (notify: () => void) => {
 
 /** Keep JS animations in sync with live OS changes, just like the CSS media query. */
 export function useReducedMotionPreference() {
-  const saving = usePressure(level => level !== "normal");
+  const saving = useDisplayPressure(level => level !== "normal");
   return useSyncExternalStore(subscribe, snapshot, serverSnapshot) || saving;
 }

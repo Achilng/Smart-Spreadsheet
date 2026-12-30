@@ -1,13 +1,16 @@
 import { create } from "zustand";
-import { assignRowsToGroup, createGroup, deleteEmptyGroups, deleteGroup, filteredGroupCounts, getGroupMembers, listGroups, mutableRowState, renameGroup, restoreGroup, restoreMutableRowStates, ungroupRows, type GroupSummary, type MutableRowState, type RowSelection } from "../../lib/api";
+import {
+  albumCovers, applyGroupChanges, createGroup, deleteEmptyGroups, deleteGroup, editGroupMembership,
+  filteredGroupCounts, getGroupMembers, listGroups, renameGroup, restoreGroup,
+  type GroupEdit, type GroupSummary, type RowSelection,
+} from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
-import { beginHistoryGroup, captureSelectionStates, commitHistoryGroup, recordHistory, recordRowStateChange } from "./history";
+import { recordHistory } from "./history";
 import { queryForView, useLibrary, useRows } from "./library";
 import { afterLibraryMutation } from "./library-changes";
 import { useWorkspace } from "./workspace";
-import { albumCovers } from "../../lib/api";
 
-import { createSectionPager, limitClosedSections, type SectionMembers } from "./section-members";
+import { createSectionPager, type SectionMembers } from "./section-members";
 export type { SectionMembers } from "./section-members";
 interface GroupsState {
   visibleGroups: GroupSummary[];
@@ -16,7 +19,6 @@ interface GroupsState {
   expanded: string[]; members: Record<string, SectionMembers>; version: number;
 }
 export const useGroups = create<GroupsState>(() => ({ list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, version: 0 }));
-limitClosedSections(useGroups);
 
 export function orderedGroups(groups: GroupSummary[], byCount: boolean, search: string) {
   const term = search.trim().toLocaleLowerCase();
@@ -35,12 +37,7 @@ export function loadGroupCovers(keys: string[]) {
   const query = browseQuery();
   return albumCovers(query, "none", keys, query.sort);
 }
-const memberPager = createSectionPager({
-  read: key => useGroups.getState().members[key],
-  write: (key, value) => useGroups.setState(state => ({ members: { ...state.members, [key]: value } })),
-  clear: preserve => useGroups.setState(state => ({ members: preserve ? Object.fromEntries(state.expanded.filter(key => state.members[key]).map(key => [key, { ...state.members[key], loading: false, stale: true }])) : {} })),
-  fetch: browseGroupMembers,
-});
+const memberPager = createSectionPager(useGroups, browseGroupMembers);
 let listGeneration = 0;
 let directory: string | null | undefined;
 export async function loadGroups(): Promise<void> {
@@ -77,6 +74,7 @@ export function syncGroups(force = false): Promise<void> {
 }
 export const invalidateGroups = () => syncGroups(true);
 export const loadGroupMembers = memberPager.load;
+export const showGroupPages = memberPager.show;
 export function toggleGroup(key: string): void {
   const state = useGroups.getState();
   const expanded = state.expanded.includes(key) ? state.expanded.filter(item => item !== key) : [...state.expanded, key];
@@ -96,21 +94,20 @@ export async function renameExistingGroup(group: GroupSummary, name: string): Pr
   if (renamed.name !== group.name) recordHistory({ label: `重命名分组「${group.name}」`, undo: async () => { await renameGroup(group.id, group.name); await refreshGroupsAfterMutation(); }, redo: async () => { await renameGroup(group.id, renamed.name); await refreshGroupsAfterMutation(); } });
   await refreshGroupsAfterMutation();
 }
-export async function removeGroup(group: GroupSummary): Promise<void> {
-  const members: MutableRowState[] = [];
-  for (let offset = 0; ; offset += 500) {
-    const page = await getGroupMembers(group.id, offset, 500);
-    members.push(...page.rows.map(mutableRowState));
-    if (!page.hasMore || !page.rows.length) break;
+async function changeGroup(edit: GroupEdit, targetGroupId: number | null, label: string): Promise<number> {
+  const changes = await editGroupMembership(edit, targetGroupId);
+  if (changes.previous.length || changes.removedGroup) {
+    const restore = async (reverse: boolean) => {
+      await applyGroupChanges(changes, reverse);
+      await refreshGroupsAfterMutation();
+    };
+    recordHistory({ label, undo: () => restore(true), redo: () => restore(false) });
   }
-  await deleteGroup(group.id);
-  recordHistory({ label: `删除分组「${group.name}」`, undo: async () => {
-    await restoreGroup(group);
-    try { if (members.length) await restoreMutableRowStates(members); }
-    catch (error) { await deleteGroup(group.id); throw error; }
-    await refreshGroupsAfterMutation();
-  }, redo: async () => { await deleteGroup(group.id); await refreshGroupsAfterMutation(); } });
   await refreshGroupsAfterMutation();
+  return changes.affectedRows;
+}
+export async function removeGroup(group: GroupSummary): Promise<void> {
+  await changeGroup({ kind: "remove", groupId: group.id }, null, `删除分组「${group.name}」`);
 }
 export async function cleanEmptyGroups(): Promise<number> {
   const empty = (await listGroups()).filter(group => !group.memberCount);
@@ -124,26 +121,9 @@ export async function cleanEmptyGroups(): Promise<number> {
   await refreshGroupsAfterMutation(); return count;
 }
 export async function assignToGroup(selection: RowSelection, group: GroupSummary | null): Promise<number> {
-  const before = await captureSelectionStates(selection);
-  const count = group ? await assignRowsToGroup(selection, group.id) : await ungroupRows(selection);
-  await afterLibraryMutation({
-    history: () => recordRowStateChange(group ? `分配到分组「${group.name}」` : "取消分组", before),
-    afterRefresh: () => syncGroups(true),
-  });
-  return count;
+  return changeGroup({ kind: "selection", selection }, group?.id ?? null, group ? `分配到分组「${group.name}」` : "取消分组");
 }
 export async function mergeGroups(source: GroupSummary, target: GroupSummary): Promise<number> {
   if (source.id === target.id) throw new Error("不能合并到同一个分组。");
-  const ids: number[] = [];
-  for (let offset = 0; ; offset += 500) {
-    const page = await getGroupMembers(source.id, offset, 500);
-    ids.push(...page.rows.map(row => row.id));
-    if (!page.hasMore || !page.rows.length) break;
-  }
-  const grouped = beginHistoryGroup(`将「${source.name}」合并到「${target.name}」`);
-  try {
-    const count = ids.length ? await assignToGroup({ kind: "explicit", rowIds: ids }, target) : 0;
-    await removeGroup({ ...source, memberCount: 0 });
-    return count;
-  } finally { if (grouped) commitHistoryGroup(); }
+  return changeGroup({ kind: "remove", groupId: source.id }, target.id, `将「${source.name}」合并到「${target.name}」`);
 }

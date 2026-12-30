@@ -1,14 +1,27 @@
-use super::AppRuntime;
+use super::{
+    AppRuntime,
+    commands::images::{ImageTransfer, image_bytes_response},
+};
 use crate::{
     db::{
         TagSummary,
-        materials::{Material, MaterialDraft, MaterialPage, VersionImages},
+        materials::{Material, MaterialDraft, MaterialPage},
     },
-    pipeline,
+    images::ImageChunks,
+    pipeline::{
+        self,
+        png_rows::{self, Thumbnail},
+        read_metadata::{read_novelai_metadata, read_with_hidden},
+        stealth_png::StealthRows,
+    },
 };
 use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::Serialize;
-use std::{collections::BTreeMap, io::Cursor, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, Cursor, Seek},
+    path::Path,
+};
 use tauri::{State, ipc::Response};
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -26,17 +39,67 @@ pub(crate) struct MetadataSection {
 pub(crate) struct MaterialInspection {
     title: String,
     preview: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview_transfer: Option<ImageTransfer>,
     sections: Vec<MetadataSection>,
     warning: Option<String>,
 }
 
-pub(crate) fn encode(image: &DynamicImage, edge: u32) -> Result<Vec<u8>, String> {
-    let mut out = Cursor::new(Vec::new());
-    image
-        .thumbnail(edge, edge)
-        .write_to(&mut out, ImageFormat::Png)
-        .map_err(text)?;
-    Ok(out.into_inner())
+fn encode(image: &DynamicImage) -> Result<Vec<u8>, String> {
+    use png::DeflateCompression::{FdeflateUltraFast, NoCompression};
+    use std::io::Write;
+
+    let (width, height) = (image.width(), image.height());
+    let large = width.max(height) > PREVIEW;
+    let (color, samples) = match image {
+        DynamicImage::ImageRgb16(data) if large => (png::ColorType::Rgb, data.as_raw()),
+        DynamicImage::ImageRgba16(data) if large => (png::ColorType::Rgba, data.as_raw()),
+        _ => {
+            let mut out = Cursor::new(Vec::new());
+            image.write_to(&mut out, ImageFormat::Png).map_err(text)?;
+            return Ok(out.into_inner());
+        }
+    };
+
+    let stride = width as usize * color.samples();
+    let raw = (stride * 2 + 1) * height as usize;
+    let capacity = raw + 64 * 1024;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(text)?;
+    bytes.resize(capacity, 0);
+    let write = |out: &mut Cursor<&mut [u8]>, compression, filter| {
+        let mut encoder = png::Encoder::new(out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_deflate_compression(compression);
+        encoder.set_filter(filter);
+        let mut writer = encoder.write_header()?;
+        let mut stream = writer.stream_writer_with_size(128 * 1024)?;
+        let mut row = vec![0; stride * 2];
+        for source in samples.chunks_exact(stride) {
+            for (dst, sample) in row.as_chunks_mut::<2>().0.iter_mut().zip(source) {
+                *dst = sample.to_be_bytes();
+            }
+            stream.write_all(&row)?;
+        }
+        stream.finish()?;
+        writer.finish()
+    };
+    let mut output = Cursor::new(&mut bytes[..raw]);
+    let result = write(&mut output, FdeflateUltraFast, png::Filter::Adaptive);
+    let len = if result.is_err() && output.position() as usize == raw {
+        let mut plain = Cursor::new(bytes.as_mut_slice());
+        write(&mut plain, NoCompression, png::Filter::NoFilter).map_err(text)?;
+        plain.position() as usize
+    } else {
+        result.map_err(text)?;
+        output.position() as usize
+    };
+    bytes.truncate(len);
+    if len < capacity / 2 {
+        bytes.shrink_to_fit();
+    }
+    Ok(bytes)
 }
 
 fn limits() -> image::Limits {
@@ -47,24 +110,139 @@ fn limits() -> image::Limits {
     limits
 }
 
-pub(crate) fn decode(path: &Path) -> Result<DynamicImage, String> {
-    let mut reader = ImageReader::open(path)
-        .map_err(text)?
-        .with_guessed_format()
-        .map_err(text)?;
+fn render<R: BufRead + Seek, T>(
+    reader: ImageReader<R>,
+    edge: u32,
+    from_rows: impl FnOnce(png::Reader<&mut R>) -> image::ImageResult<T>,
+    from_image: impl FnOnce(DynamicImage, bool) -> T,
+) -> Result<T, String> {
+    let mut reader = reader.with_guessed_format().map_err(text)?;
+    let is_png = reader.format() == Some(ImageFormat::Png);
+    if is_png {
+        let mut input = reader.into_inner();
+        // 素材会把小图放大到指定长边，仍须使用原来的插值算法。
+        let purpose = png_rows::Purpose::Thumbnail(edge);
+        if let Some((rows, _)) = png_rows::open_for(&mut input, limits(), purpose).map_err(text)? {
+            if rows.info().width.max(rows.info().height) >= edge {
+                return from_rows(rows).map_err(text);
+            }
+            let image = png_rows::decode_frame(rows).map_err(text)?;
+            return Ok(from_image(image, true));
+        }
+        reader = png_rows::fallback(input).map_err(text)?;
+    }
     reader.limits(limits());
-    reader.decode().map_err(text)
+    reader
+        .decode()
+        .map(|image| from_image(image, is_png))
+        .map_err(text)
 }
 
-pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(text)?;
-    reader.limits(limits());
-    reader.decode().map_err(text)
+fn covers<R: BufRead + Seek>(reader: ImageReader<R>) -> Result<[DynamicImage; 2], String> {
+    const LARGE: u32 = 1600;
+    const SMALL: u32 = 360;
+    render(
+        reader,
+        LARGE,
+        |rows| {
+            let mut large = Thumbnail::new(&rows, LARGE);
+            let mut small = Thumbnail::new(&rows, SMALL);
+            png_rows::visit_rows(rows, |_, row| {
+                large.push(row);
+                small.push(row);
+            })?;
+            Ok([large.finish()?, small.finish()?])
+        },
+        |image, _| [image.thumbnail(LARGE, LARGE), image.thumbnail(SMALL, SMALL)],
+    )
 }
 
-/// The cover and thumbnail stored for a material or version.
-pub(crate) fn cover_pair(image: &DynamicImage) -> Result<(Vec<u8>, Vec<u8>), String> {
-    Ok((encode(image, 1600)?, encode(image, 360)?))
+pub(crate) fn decode(path: &Path) -> Result<[DynamicImage; 2], String> {
+    covers(ImageReader::open(path).map_err(text)?)
+}
+
+pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<[DynamicImage; 2], String> {
+    covers(ImageReader::new(Cursor::new(bytes)))
+}
+
+pub(crate) fn cover_pair([large, small]: &[DynamicImage; 2]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    Ok((encode(large)?, encode(small)?))
+}
+
+fn cover_from_path(path: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    cover_pair(&decode(Path::new(path))?)
+}
+
+enum PreparedCover {
+    Memory((Vec<u8>, Vec<u8>)),
+    Cached {
+        file: std::fs::File,
+        cover_len: usize,
+        thumb_len: usize,
+    },
+}
+
+impl PreparedCover {
+    fn prepare(pair: (Vec<u8>, Vec<u8>), cache: &Path, remaining: &mut usize) -> Self {
+        let size = pair.0.capacity().saturating_add(pair.1.capacity());
+        if size > *remaining && let Ok(file) = Self::cache(cache, &pair) {
+            return Self::Cached {
+                file,
+                cover_len: pair.0.len(),
+                thumb_len: pair.1.len(),
+            };
+        }
+        *remaining = remaining.saturating_sub(size);
+        Self::Memory(pair)
+    }
+
+    fn cache(directory: &Path, pair: &(Vec<u8>, Vec<u8>)) -> io::Result<std::fs::File> {
+        use std::io::Write;
+
+        let path = crate::fsx::unique_sibling_path(&directory.join("material-cover"), "tmp");
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+            options.share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.read(true).write(true).create_new(true).open(&path)?;
+        // Unix 在写入前解除路径，读写始终使用同一文件句柄。
+        #[cfg(not(windows))]
+        drop(crate::fsx::TemporaryFile::new(path));
+        file.write_all(&pair.0)?;
+        file.write_all(&pair.1)?;
+        file.rewind()?;
+        Ok(file)
+    }
+
+    fn read(self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        use std::io::Read;
+
+        match self {
+            Self::Memory(pair) => Ok(pair),
+            Self::Cached {
+                mut file,
+                cover_len,
+                thumb_len,
+            } => {
+                let mut read = |len| -> io::Result<Vec<u8>> {
+                    let mut bytes = Vec::new();
+                    bytes.try_reserve_exact(len).map_err(io::Error::other)?;
+                    bytes.resize(len, 0);
+                    file.read_exact(&mut bytes)?;
+                    Ok(bytes)
+                };
+                Ok((read(cover_len)?, read(thumb_len)?))
+            }
+        }
+    }
 }
 
 fn metadata_sections(chunks: &BTreeMap<String, String>) -> Vec<MetadataSection> {
@@ -134,44 +312,79 @@ fn metadata_sections(chunks: &BTreeMap<String, String>) -> Vec<MetadataSection> 
     sections
 }
 
+const PREVIEW: u32 = 600;
+
 fn inspect(path: &Path) -> Result<MaterialInspection, String> {
-    let image = decode(path)?;
-    let mut warning = None;
-    let mut chunks = BTreeMap::new();
-    // Identify actual contents, not the extension. JPEG/WebP etc. remain usable as covers.
-    if ImageReader::open(path)
-        .map_err(text)?
-        .with_guessed_format()
-        .map_err(text)?
-        .format()
-        == Some(ImageFormat::Png)
-    {
-        let read = pipeline::read_metadata::read_novelai_metadata(path, Some(&image.to_rgba8()));
-        if !read.warnings.is_empty() {
-            warning = Some(format!("{}。仍可手动填写文本。", read.warnings.join("；")));
-        }
-        chunks = read.chunks;
+    let (preview, metadata) = render(
+        ImageReader::open(path).map_err(text)?,
+        PREVIEW,
+        |rows| {
+            let mut preview = Thumbnail::new(&rows, PREVIEW);
+            let mut hidden = (rows.output_color_type().0 == png::ColorType::Rgba)
+                .then(|| StealthRows::new(&rows));
+            png_rows::visit_rows(rows, |y, row| {
+                preview.push(row);
+                if let Some(alpha) = &mut hidden {
+                    alpha.push(y, row);
+                }
+            })?;
+            let read = read_with_hidden(path, hidden.map_or(Ok(None), StealthRows::finish));
+            Ok((preview.finish()?, Some(read)))
+        },
+        |image, is_png| {
+            let preview = image.thumbnail(PREVIEW, PREVIEW);
+            let read = is_png.then(|| {
+                if image.color().has_alpha() {
+                    read_novelai_metadata(path, Some(&image.into_rgba8()))
+                } else {
+                    read_with_hidden(path, Ok(None))
+                }
+            });
+            (preview, read)
+        },
+    )?;
+    let (sections, warning) = if let Some(read) = metadata {
+        let warning = (!read.warnings.is_empty())
+            .then(|| format!("{}。仍可手动填写文本。", read.warnings.join("；")));
+        (metadata_sections(&read.chunks), warning)
     } else {
-        warning =
-            Some("此格式可作为展示图；目前元数据提取支持 PNG（含 NovelAI 隐藏元数据）。".into());
-    }
+        let warning = "此格式可作为展示图；目前元数据提取支持 PNG（含 NovelAI 隐藏元数据）。";
+        (Vec::new(), Some(warning.into()))
+    };
     Ok(MaterialInspection {
         title: path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into(),
-        preview: encode(&image, 600)?,
-        sections: metadata_sections(&chunks),
+        preview: encode(&preview)?,
+        preview_transfer: None,
+        sections,
         warning,
     })
 }
 
+impl MaterialInspection {
+    fn prepare_preview(&mut self, webview: &tauri::Webview, supports_chunks: Option<bool>) {
+        const JSON_PREVIEW_LIMIT: usize = 128 * 1024;
+        if supports_chunks == Some(true) && self.preview.len() >= JSON_PREVIEW_LIMIT {
+            let chunks = ImageChunks::preview(std::mem::take(&mut self.preview));
+            self.preview_transfer = Some(ImageTransfer::register(webview, chunks, "素材预览图"));
+        }
+    }
+}
+
 #[tauri::command]
-pub(crate) async fn inspect_material_image(path: String) -> Result<MaterialInspection, String> {
-    tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path)))
+pub(crate) async fn inspect_material_image(
+    path: String,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
+) -> Result<MaterialInspection, String> {
+    let mut inspection = tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path)))
         .await
-        .map_err(text)?
+        .map_err(text)??;
+    inspection.prepare_preview(&webview, supports_chunks);
+    Ok(inspection)
 }
 
 #[derive(Serialize)]
@@ -210,11 +423,16 @@ fn inspect_library_image(
 pub(crate) async fn inspect_material_library_image(
     runtime: State<'_, AppRuntime>,
     row_id: i64,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<LibraryMaterialInspection, String> {
     let directory = runtime.active_directory().map_err(text)?;
-    tauri::async_runtime::spawn_blocking(move || inspect_library_image(&directory, row_id))
-        .await
-        .map_err(text)?
+    let mut result =
+        tauri::async_runtime::spawn_blocking(move || inspect_library_image(&directory, row_id))
+            .await
+            .map_err(text)??;
+    result.inspection.prepare_preview(&webview, supports_chunks);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -300,11 +518,8 @@ pub(crate) async fn save_material(
         }
         let images = draft
             .image_path
-            .as_ref()
-            .map(|path| -> Result<_, String> {
-                let image = decode(Path::new(path))?;
-                Ok((encode(&image, 1600)?, encode(&image, 360)?))
-            })
+            .as_deref()
+            .map(cover_from_path)
             .transpose()?;
         if draft
             .versions
@@ -313,30 +528,32 @@ pub(crate) async fn save_material(
         {
             return Err("请保留 1 至 128 个版本".into());
         }
-        let version_images: VersionImages = draft
-            .versions
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|version| {
-                version
-                    .image_path
-                    .as_ref()
-                    .map(|path| -> Result<_, String> {
-                        let image = decode(Path::new(path))?;
-                        Ok((encode(&image, 1600)?, encode(&image, 360)?))
-                    })
-                    .transpose()
-            })
-            .collect::<Result<_, _>>()?;
+        let versions = draft.versions.as_deref().unwrap_or_default();
+        let uploads = versions.iter().filter(|v| v.image_path.is_some()).count()
+            + usize::from(images.is_some());
+        let mut remaining = if uploads <= 1 {
+            usize::MAX
+        } else {
+            use crate::memory::Pressure;
+            let mib = match crate::memory::pressure() {
+                Pressure::Critical => 3,
+                Pressure::Saving => 24,
+                Pressure::Normal => 128,
+            };
+            mib * 1024 * 1024
+        };
+        let cache = directory.thumbnail_cache_path();
+        let mut prepare = |pair| PreparedCover::prepare(pair, &cache, &mut remaining);
+        let images = images.map(&mut prepare);
+        let mut version_images = Vec::with_capacity(versions.len());
+        for version in versions {
+            let pair = version.image_path.as_deref().map(cover_from_path).transpose()?;
+            version_images.push(pair.map(&mut prepare));
+        }
         directory
             .open_database()
             .map_err(text)?
-            .save_material_versions(
-                &draft,
-                images.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())),
-                &version_images,
-            )
+            .save_prepared_material(&draft, images, version_images, PreparedCover::read)
             .map_err(text)
     })
     .await
@@ -362,6 +579,8 @@ pub(crate) async fn material_image(
     runtime: State<'_, AppRuntime>,
     id: i64,
     thumbnail: bool,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     let directory = runtime.active_directory().map_err(text)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -369,7 +588,7 @@ pub(crate) async fn material_image(
             .open_database()
             .map_err(text)?
             .material_image(id, thumbnail)
-            .map(Response::new)
+            .map(|bytes| image_bytes_response(&webview, bytes, supports_chunks, "素材封面"))
             .map_err(text)
     })
     .await
@@ -380,6 +599,8 @@ pub(crate) async fn material_image(
 pub(crate) async fn material_version_image(
     runtime: State<'_, AppRuntime>,
     id: i64,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     let directory = runtime.active_directory().map_err(text)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -387,7 +608,7 @@ pub(crate) async fn material_version_image(
             .open_database()
             .map_err(text)?
             .material_version_image(id)
-            .map(Response::new)
+            .map(|bytes| image_bytes_response(&webview, bytes, supports_chunks, "素材版本封面"))
             .map_err(text)
     })
     .await

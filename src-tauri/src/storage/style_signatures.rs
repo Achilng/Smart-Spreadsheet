@@ -21,40 +21,56 @@ impl DataDirectory {
         &self,
         progress: impl Fn(StyleSignatureProgress),
     ) -> Result<StyleSignatureProgress, StorageError> {
-        /// 分批落库：中断可续跑（版本标记最后写入），内存占用为常数。
-        const WRITE_BATCH_ROWS: usize = 500;
+        const BATCH_ROWS: usize = 500;
         let mut database = self.open_database()?;
         if database.style_signature_version()? == Some(STYLE_SIGNATURE_VERSION) {
             return Ok(StyleSignatureProgress::default());
         }
-        let prompts = database.all_row_positive_prompts()?;
-        let total = prompts.len();
+        let (total, initial_max_id) = database.style_signature_scope()?;
         progress(StyleSignatureProgress {
+            processed: 0,
             total,
-            ..StyleSignatureProgress::default()
         });
         let progress_step = (total / 200).max(1);
-
-        let mut batch: Vec<(i64, Option<String>)> = Vec::with_capacity(WRITE_BATCH_ROWS.min(total.max(1)));
-        for (index, (row_id, positive_prompt)) in prompts.into_iter().enumerate() {
-            batch.push((
-                row_id,
-                crate::pipeline::style_signature_of(positive_prompt.as_deref()),
-            ));
-            if batch.len() >= WRITE_BATCH_ROWS {
-                database.update_style_signatures(&batch)?;
-                batch.clear();
-            }
-            let processed = index + 1;
-            if processed == total || processed % progress_step == 0 {
-                progress(StyleSignatureProgress { processed, total });
+        let mut processed = 0;
+        let mut next = (total > 0).then_some(i64::MIN);
+        let mut batch = Vec::with_capacity(BATCH_ROWS.min(total));
+        while let Some(first) = next {
+            let prompts = database.positive_prompt_batch(first, initial_max_id, BATCH_ROWS as i64)?;
+            next = match prompts.last() {
+                Some((id, _)) if prompts.len() == BATCH_ROWS && *id < initial_max_id => Some(id + 1),
+                _ => None,
+            };
+            for (row_id, positive_prompt) in prompts {
+                batch.push((
+                    row_id,
+                    crate::pipeline::style_signature_of(positive_prompt.as_deref()),
+                    positive_prompt,
+                ));
+                if batch.len() == BATCH_ROWS {
+                    database.update_matching_style_signatures(&batch)?;
+                    batch.clear();
+                }
+                processed += 1;
+                if processed == total || (processed < total && processed % progress_step == 0) {
+                    progress(StyleSignatureProgress { processed, total });
+                }
             }
         }
         if !batch.is_empty() {
-            database.update_style_signatures(&batch)?;
+            database.update_matching_style_signatures(&batch)?;
+        }
+        if processed < total {
+            progress(StyleSignatureProgress {
+                processed: total,
+                total,
+            });
         }
         database.set_style_signature_version(STYLE_SIGNATURE_VERSION)?;
-        Ok(StyleSignatureProgress { processed: total, total })
+        Ok(StyleSignatureProgress {
+            processed: total,
+            total,
+        })
     }
 }
 

@@ -1,5 +1,5 @@
 use super::files::refresh_stored_copy;
-use super::metadata::{MetadataInspection, inspect_metadata};
+use super::metadata::{MetadataInspection, finish_perceptual_hashes, inspect_metadata};
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
 use super::types::{
@@ -11,7 +11,6 @@ use crate::db::{ExistingImageUpdate, RuleExecutionSummary, RuleExecutionTrigger,
 use crate::pipeline::scan::collect_png_files;
 use crate::pipeline::{cancel, parallel};
 use crate::storage::content_hash::sha256_file;
-use crate::storage::perceptual_hash::compute_phash;
 use crate::storage::{
     DataDirectory, canonical_display_path, check_original, read_file_id,
 };
@@ -45,22 +44,13 @@ impl DataDirectory {
         reporter.emit(ImageImportStage::Scanning, total_found, total_found, true);
 
         let scan_root_display = source_identity_root(input, &input_display, source_type);
-        let identities = images
+        let mut identities = images
             .iter()
             .map(|image| match source_type {
                 SourceType::Archive => {
                     archive_member_identity(&input_display, &image.relative_path)
                 }
                 _ => file_identity(&format!("{scan_root_display}\\{}", image.relative_path)),
-            })
-            .collect::<Vec<_>>();
-        let image_paths = images
-            .iter()
-            .map(|image| match source_type {
-                SourceType::Archive => {
-                    format!("{input_display} > {}", image.relative_path)
-                }
-                _ => format!("{scan_root_display}\\{}", image.relative_path),
             })
             .collect::<Vec<_>>();
 
@@ -101,6 +91,7 @@ impl DataDirectory {
                 assignments.insert(index, (target, ExistingImageMatchKind::Identity));
             }
         }
+        drop(exact_targets);
         let matched_by_identity = u64::try_from(assignments.len()).unwrap_or(u64::MAX);
 
         // 路径匹配优先；为支持原图搬家，未命中路径的正常图片还会继续参与
@@ -108,10 +99,10 @@ impl DataDirectory {
         let processing_total = images.len();
         reporter.emit(ImageImportStage::Processing, 0, processing_total, true);
         let inspected = parallel::parallel_map_cancellable(
-            images.into_iter().enumerate().collect::<Vec<_>>(),
+            images,
             parallel::worker_count(processing_total),
             cancel::flag(),
-            |_, (index, image)| (index, inspect_metadata(image)),
+            |index, image| (index, inspect_metadata(image)),
             |completed| {
                 reporter.emit(
                     ImageImportStage::Processing,
@@ -126,7 +117,7 @@ impl DataDirectory {
         let valid = inspected
             .into_iter()
             .filter_map(|(index, inspection)| match inspection {
-                MetadataInspection::Valid(image) => Some((index, *image)),
+                MetadataInspection::Valid(image) => Some((index, image)),
                 MetadataInspection::Rejected(_) => {
                     if assignments.contains_key(&index) {
                         metadata_rejected += 1;
@@ -164,6 +155,7 @@ impl DataDirectory {
             .collect::<Vec<_>>();
         let targets_by_content =
             database.existing_image_targets_by_content_hash(&content_candidates)?;
+        drop(content_candidates);
         let mut ambiguous_indices = HashSet::new();
         for (index, _, content_hash) in &hashed {
             if assignments.contains_key(index) {
@@ -183,6 +175,7 @@ impl DataDirectory {
                 ambiguous_indices.insert(*index);
             }
         }
+        drop(targets_by_content);
 
         let metadata_candidates = hashed
             .iter()
@@ -193,6 +186,7 @@ impl DataDirectory {
             .collect::<Vec<_>>();
         let targets_by_metadata =
             database.existing_image_targets_by_metadata_fingerprint(&metadata_candidates)?;
+        drop(metadata_candidates);
         for (index, image, _) in &hashed {
             if assignments.contains_key(index) || ambiguous_indices.contains(index) {
                 continue;
@@ -211,7 +205,18 @@ impl DataDirectory {
                 ambiguous_indices.insert(*index);
             }
         }
+        drop(targets_by_metadata);
+        drop(assigned_rows);
 
+        let matched = u64::try_from(assignments.len()).unwrap_or(u64::MAX);
+        let ambiguous = u64::try_from(ambiguous_indices.len()).unwrap_or(u64::MAX);
+        let unmatched = u64::try_from(
+            total_found
+                .saturating_sub(assignments.len())
+                .saturating_sub(ambiguous_indices.len()),
+        )
+        .unwrap_or(u64::MAX);
+        drop(ambiguous_indices);
         let relinked_by_content = assignments
             .values()
             .filter(|(_, kind)| *kind == ExistingImageMatchKind::ContentHash)
@@ -220,45 +225,34 @@ impl DataDirectory {
             .values()
             .filter(|(_, kind)| *kind == ExistingImageMatchKind::Metadata)
             .count();
-        let prepared_jobs = hashed
+        let mut prepared = hashed
             .into_iter()
             .filter_map(|(index, image, content_hash)| {
-                let (target, _) = assignments.get(&index)?.clone();
+                let (target, _) = assignments.remove(&index)?;
+                let stored = target
+                    .stored_image_path
+                    .unwrap_or_else(|| format!("files/relinked/row-{}.png", target.row_id));
+                let relative = &image.source.relative_path;
+                let image_path = match source_type {
+                    SourceType::Archive => format!("{input_display} > {relative}"),
+                    _ => format!("{scan_root_display}\\{relative}"),
+                };
                 Some((
                     image,
-                    target,
+                    target.row_id,
+                    stored,
                     content_hash,
-                    identities[index].clone(),
-                    image_paths[index].clone(),
+                    std::mem::take(&mut identities[index]),
+                    image_path,
                 ))
             })
             .collect::<Vec<_>>();
+        drop(assignments);
+        drop(identities);
 
-        let phash_total = prepared_jobs.len();
-        reporter.emit(ImageImportStage::PerceptualHashing, 0, phash_total, true);
-        let prepared = parallel::parallel_map_cancellable(
-            prepared_jobs,
-            parallel::worker_count(phash_total),
-            cancel::flag(),
-            |_, (image, target, content_hash, identity, image_path)| {
-                let perceptual_hash = compute_phash(&image.source.absolute_path).ok();
-                (
-                    image,
-                    target,
-                    content_hash,
-                    perceptual_hash,
-                    identity,
-                    image_path,
-                )
-            },
-            |completed| {
-                reporter.emit(
-                    ImageImportStage::PerceptualHashing,
-                    completed,
-                    phash_total,
-                    completed == phash_total,
-                );
-            },
+        finish_perceptual_hashes(
+            prepared.iter_mut().map(|(image, ..)| image.as_mut()),
+            &reporter,
         )
         .ok_or(ImageImportError::UpdateCancelled)?;
 
@@ -266,33 +260,23 @@ impl DataDirectory {
         let mut updates = Vec::with_capacity(prepared.len());
         let copy_total = prepared.len();
         reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        for (copied, (image, target, content_hash, perceptual_hash, identity, image_path)) in
+        // 进度回调期间后续源文件可能被移动或改写，按顺序读取和替换每张图。
+        for (index, (image, row_id, stored_image_path, content_hash, identity, image_path)) in
             prepared.into_iter().enumerate()
         {
-            // 逐张响应取消：刷新受管副本是就地覆盖旧文件，已刷新的部分与
-            // 数据库并无不一致（元数据尚未写库，副本内容与原图一致），
-            // 因此取消时直接放弃剩余部分即可。
             if cancel::is_requested() {
                 return Err(ImageImportError::UpdateCancelled);
             }
-            let stored_image_path = target
-                .stored_image_path
-                .clone()
-                .unwrap_or_else(|| format!("files/relinked/row-{}.png", target.row_id));
+            let done = index + 1;
             if refresh_stored_copy(self, &image.source.absolute_path, &stored_image_path).is_err() {
                 copy_failures += 1;
-                reporter.emit(
-                    ImageImportStage::Copying,
-                    copied + 1,
-                    copy_total,
-                    copied + 1 == copy_total,
-                );
+                reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
                 continue;
             }
             // 缓存键包含文件元数据签名，替换受管副本后旧缓存自动失效，
             // 无需为每一行扫描整个缓存目录；旧文件由统一容量淘汰回收。
             updates.push(ExistingImageUpdate {
-                row_id: target.row_id,
+                row_id,
                 identity,
                 image_path,
                 source_size: i64::try_from(image.source.size).ok(),
@@ -306,7 +290,7 @@ impl DataDirectory {
                 negative_prompt: image.negative_prompt,
                 artists: image.artists,
                 content_hash,
-                perceptual_hash,
+                perceptual_hash: image.perceptual_hash,
                 metadata_fingerprint: image.metadata_fingerprint,
                 stored_image_path: Some(stored_image_path),
                 stored_image_is_original: true,
@@ -323,12 +307,7 @@ impl DataDirectory {
                 generation_cfg_rescale: image.generation_cfg_rescale,
                 generation_noise_schedule: image.generation_noise_schedule,
             });
-            reporter.emit(
-                ImageImportStage::Copying,
-                copied + 1,
-                copy_total,
-                copied + 1 == copy_total,
-            );
+            reporter.emit(ImageImportStage::Copying, done, copy_total, done == copy_total);
         }
         // 最后一个可取消检查点：从这里开始进入写库事务，不再响应取消。
         if cancel::is_requested() {
@@ -339,6 +318,7 @@ impl DataDirectory {
             .map(|update| update.row_id)
             .collect::<Vec<_>>();
         let updated = database.update_existing_images(&updates)?;
+        drop(updates);
         let rule_execution = database
             .execute_automation_rules(RuleExecutionTrigger::Update, &updated_row_ids)
             .unwrap_or_else(|error| {
@@ -348,15 +328,6 @@ impl DataDirectory {
                     error,
                 )
             });
-
-        let matched = u64::try_from(assignments.len()).unwrap_or(u64::MAX);
-        let ambiguous = u64::try_from(ambiguous_indices.len()).unwrap_or(u64::MAX);
-        let unmatched = u64::try_from(
-            total_found
-                .saturating_sub(assignments.len())
-                .saturating_sub(ambiguous_indices.len()),
-        )
-        .unwrap_or(u64::MAX);
 
         drop(run_temp);
         Ok(ExistingImageUpdateOutcome {

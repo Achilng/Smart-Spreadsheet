@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { applyTagChanges, getRowsByIds, mutableRowState, restoreMutableRowStates, selectedRowIds, type MutableRowState, type RowSelection, type TagChanges } from "../../lib/api";
+import { applyTagChanges, getRowsByIds, mutableRowState, restoreMutableRowStates, type MutableRowState, type TagChanges } from "../../lib/api";
 import { afterLibraryMutation } from "./library-changes";
 import { notify } from "./notices";
 import { runTask, useTasks } from "./tasks";
@@ -58,9 +58,6 @@ export const redoLastAction = () => applyHistory("redo");
 
 export async function captureRowStates(ids: number[]): Promise<MutableRowState[]> {
   return ids.length ? (await getRowsByIds([...new Set(ids)].sort((a, b) => a - b))).map(mutableRowState) : [];
-}
-export async function captureSelectionStates(selection: RowSelection): Promise<MutableRowState[]> {
-  return captureRowStates(await selectedRowIds(selection));
 }
 export async function restoreRowStates(states: MutableRowState[]): Promise<void> {
   if (!states.length) return;

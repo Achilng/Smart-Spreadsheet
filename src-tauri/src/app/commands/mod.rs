@@ -1,4 +1,7 @@
 //! Tauri IPC adapters, grouped by the operation they expose.
+use super::runtime::{AppRuntime, AppRuntimeError};
+use tauri::Manager;
+
 pub(crate) mod agent;
 pub(crate) mod artists;
 pub(crate) mod style_extraction;
@@ -29,4 +32,22 @@ pub(crate) mod windows;
 
 fn error_text(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+fn spawn_database_task<T: Send + 'static>(
+    app: tauri::AppHandle,
+    task: impl FnOnce(&AppRuntime) -> Result<T, AppRuntimeError> + Send + 'static,
+) -> tauri::async_runtime::JoinHandle<Result<T, String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        task(app.state::<AppRuntime>().inner()).map_err(error_text)
+    })
+}
+
+async fn run_database_task<T: Send + 'static>(
+    app: tauri::AppHandle,
+    task: impl FnOnce(&AppRuntime) -> Result<T, AppRuntimeError> + Send + 'static,
+) -> Result<T, String> {
+    spawn_database_task(app, task)
+        .await
+        .map_err(|error| format!("数据库任务异常中止: {error}"))?
 }

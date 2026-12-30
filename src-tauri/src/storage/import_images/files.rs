@@ -1,6 +1,6 @@
 use super::types::ImageImportError;
 use crate::db::SourceType;
-use crate::fsx::{replace_output_file, unique_sibling_path};
+use crate::fsx::{TemporaryFile, replace_output_file, unique_sibling_path};
 use crate::pipeline::scan::SourceImage;
 use crate::storage::DataDirectory;
 use std::fs;
@@ -10,17 +10,17 @@ pub(super) fn refresh_stored_copy(
     directory: &DataDirectory,
     source: &Path,
     relative: &str,
-) -> Result<(), std::io::Error> {
+) -> std::io::Result<()> {
     let target = directory.root().join(relative);
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
     let temporary = unique_sibling_path(&target, "image-update");
-    if let Err(error) = fs::copy(source, &temporary) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    replace_output_file(&temporary, &target)
+    let mut guard = TemporaryFile::new(temporary.clone());
+    fs::copy(source, &temporary)?;
+    replace_output_file(&temporary, &target)?;
+    guard.commit();
+    Ok(())
 }
 
 pub(super) fn validate_rejected_directory(

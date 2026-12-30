@@ -3,6 +3,7 @@
 //! user completes).
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BinaryHeap;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::tools::ToolOutput;
@@ -88,23 +89,33 @@ fn find_similar(runtime: &AppRuntime, conversation_id: &str, arguments: &Value) 
         }
         _ => return Err("请只给 rowId（图库图片），或者同时给 messageId 和 attachmentNumber（聊天附件）".into()),
     };
-    let (hashes, missing) = runtime.agent_db(false, |db| {
-        Ok((db.all_perceptual_hashes().map_err(|e| e.to_string())?, db.missing_perceptual_hash_count().map_err(|e| e.to_string())?))
+    let query_value = u64::from_str_radix(&hash, 16).ok();
+    let mut nearest = BinaryHeap::with_capacity(limit);
+    let mut total = 0usize;
+    let missing = runtime.agent_db(false, |db| {
+        crate::storage::visit_similar_images(db, query_value, threshold, |id, distance| {
+            if Some(id) == args.row_id {
+                return;
+            }
+            total += 1;
+            let candidate = (distance, id);
+            if nearest.len() < limit {
+                nearest.push(candidate);
+            } else if let Some(mut worst) = nearest.peek_mut()
+                && candidate < *worst
+            {
+                *worst = candidate;
+            }
+        }).map_err(|e| e.to_string())?;
+        db.missing_perceptual_hash_count().map_err(|e| e.to_string())
     })?;
-    let mut matches = hashes
-        .iter()
-        .filter(|(id, _)| Some(*id) != args.row_id)
-        .filter_map(|(id, stored)| crate::storage::phash_distance(&hash, stored).filter(|distance| *distance <= threshold).map(|distance| (*id, distance)))
-        .collect::<Vec<_>>();
-    matches.sort_by_key(|&(id, distance)| (distance, id));
-    let total = matches.len();
-    matches.truncate(limit);
-    let ids = matches.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let matches = nearest.into_sorted_vec();
+    let ids = matches.iter().map(|(_, id)| *id).collect::<Vec<_>>();
     let output = json!({
         "query": query,
         "threshold": threshold,
         "totalMatches": total,
-        "matches": matches.iter().map(|(id, distance)| json!({"rowId": id, "distance": distance})).collect::<Vec<_>>(),
+        "matches": matches.iter().map(|(distance, id)| json!({"rowId": id, "distance": distance})).collect::<Vec<_>>(),
         "missingHashes": missing,
         "refreshing": runtime.perceptual_hash_backfill_running(),
         "note": "distance 是指纹差异（0 = 指纹完全相同），越小越像。只能说明画面几乎相同，不代表画风相似。",

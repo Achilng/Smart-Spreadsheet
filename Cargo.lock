@@ -1972,6 +1972,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "953f07c43838f8e6f9758cab68bf5bed85465e7587ebe0b823f1bcd81978ad3a"
 
 [[package]]
+name = "lz4_flex"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3c60ef283d6bf3869b85affecc9245a1ea7ca0c428df9a4e201c2a8bf06d8c"
+
+[[package]]
 name = "lzma-rust"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3375,6 +3381,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "image",
+ "lz4_flex",
+ "png 0.18.1",
  "pulldown-cmark",
  "regex",
  "reqwest",
@@ -3396,6 +3404,8 @@ dependencies = [
  "trash",
  "unrar-ng",
  "walkdir",
+ "webview2-com",
+ "windows-core 0.61.2",
  "windows-sys 0.60.2",
  "zip 7.2.0",
 ]

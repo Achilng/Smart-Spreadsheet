@@ -52,7 +52,7 @@ export const useRows = create<RowsState>(() => ({
 }));
 let generation = 0;
 let initialized: Promise<void> | null = null;
-let pending = new Set<number>();
+const pending = new Map<number, Filters>();
 let replacing = false;
 let incoming = new Map<number, RowRecord[]>();
 let requiredPages = new Set([0]);
@@ -137,7 +137,7 @@ export function initializeLibrary(): Promise<void> {
 export function resetLibraryRows(): void {
   viewQueries.clear();
   viewPositions.clear();
-  generation++; pending = new Set(); incoming = new Map(); replacing = false; pendingScroll = null;
+  generation++; pending.clear(); incoming = new Map(); replacing = false; pendingScroll = null;
   visitedRowIds = new Map(); visiblePages = new Set([0]);
   clearScrollPositions();
   useRows.setState(state => ({ query: { ...defaultFilters, sort: state.query.sort }, pages: new Map(), total: 0, loading: false, refreshing: false, error: null, activeRow: null, resetToken: state.resetToken + 1, numberHit: null }));
@@ -186,7 +186,7 @@ interface ReloadOptions {
 export async function reloadRows(options: ReloadOptions = {}): Promise<void> {
   if (!options.navigation) beforeQueryChange(options.searchSession);
   generation += 1;
-  pending = new Set();
+  pending.clear();
   replacing = true;
   incoming = new Map();
   keepActive = options.keepActive ?? false;
@@ -211,11 +211,19 @@ export function ensureVisibleRowPages(pages: readonly number[]): void {
 export async function ensurePage(page: number): Promise<void> {
   const state = useRows.getState();
   if (pending.has(page) || state.error || (replacing ? incoming.has(page) : state.pages.has(page))) return;
-  pending.add(page);
   const requestGeneration = generation;
   const query = { ...state.query, tags: [...state.query.tags], filters: structuredClone(state.query.filters) };
+  pending.set(page, query);
   try {
-    const result = await enqueue(() => requestGeneration === generation, () => queryRows({ ...query, offset: page * PAGE_SIZE, limit: PAGE_SIZE }));
+    const result = await enqueue(
+      () => {
+        if (pending.get(page) !== query) return false;
+        if (replacing || visiblePages.has(page)) return true;
+        pending.delete(page);
+        return false;
+      },
+      () => queryRows({ ...query, offset: page * PAGE_SIZE, limit: PAGE_SIZE }),
+    );
     if (!result || requestGeneration !== generation || useRows.getState().error) return;
     const current = useRows.getState();
     let pages: Map<number, RowRecord[]>;
@@ -255,7 +263,7 @@ export async function ensurePage(page: number): Promise<void> {
   } catch (error) {
     if (requestGeneration === generation) useRows.setState({ loading: false, refreshing: false, error: errorText(error) });
   } finally {
-    if (requestGeneration === generation) pending.delete(page);
+    if (pending.get(page) === query) pending.delete(page);
   }
 }
 

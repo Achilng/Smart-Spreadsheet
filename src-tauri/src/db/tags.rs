@@ -1,15 +1,15 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::query::{DedupeMode, FILTER_TAGS_TABLE, TagMatchMode, create_filter_tags, populate_filtered_rows};
+use super::query::{DedupeMode, FILTERED_ROWS_TABLE, RowQuery, TagMatchMode, populate_filtered_rows};
 use super::LibraryFilter;
 use super::{Database, DatabaseError};
 
 pub(super) const TARGET_ROWS_TABLE: &str = "temp.tag_target_rows";
-const EXCLUDED_ROWS_TABLE: &str = "temp.tag_excluded_rows";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -244,60 +244,93 @@ impl Database {
         })
     }
 
+    fn with_selection_rows<T>(
+        &mut self,
+        selection: &RowSelection,
+        read: impl FnOnce(&Transaction<'_>, &str, Option<u64>) -> Result<T, TagMutationError>,
+    ) -> Result<T, TagMutationError> {
+        let transaction = self.connection.transaction()?;
+        let current = match self.query_cache.as_mut() {
+            Some(cache) if cache.is_current(&transaction)? => Some(cache),
+            _ => None,
+        };
+        let cached = current.as_deref().and_then(|cache| cache.count_for(selection_query(selection)?));
+        let table = if cached.is_some() {
+            FILTERED_ROWS_TABLE
+        } else {
+            create_selection_rows(&transaction, selection)?;
+            TARGET_ROWS_TABLE
+        };
+        let result = read(&transaction, table, cached)?;
+        if cached.is_none() {
+            drop_selection_tables(&transaction)?;
+        }
+        // 筛选可能补写主库搜索表。只认可临时表写入，且必须在事务成功后更新计数。
+        let temp_only = current.filter(|_| {
+            cached.is_none() && matches!(
+                transaction.transaction_state(Some(rusqlite::MAIN_DB)),
+                Ok(rusqlite::TransactionState::Read)
+            )
+        });
+        transaction.commit()?;
+        if let Some(cache) = temp_only {
+            cache.acknowledge_temp_writes(&self.connection);
+        }
+        Ok(result)
+    }
+
     pub fn count_selected_rows(
         &mut self,
         selection: &RowSelection,
     ) -> Result<u64, TagMutationError> {
-        let transaction = self.connection.transaction()?;
-        create_selection_rows(&transaction, selection)?;
-        let count = target_row_count(&transaction)?;
-        drop_selection_tables(&transaction)?;
-        transaction.commit()?;
-        Ok(count)
+        self.with_selection_rows(selection, |transaction, _, cached| {
+            cached.map_or_else(|| target_row_count(transaction), Ok)
+        })
     }
 
     pub fn selected_row_ids(
         &mut self,
         selection: &RowSelection,
     ) -> Result<Vec<i64>, TagMutationError> {
-        let transaction = self.connection.transaction()?;
-        create_selection_rows(&transaction, selection)?;
-        let row_ids = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT id FROM {TARGET_ROWS_TABLE} ORDER BY id"
-            ))?;
-            statement
+        self.with_selection_rows(selection, |transaction, table, _| {
+            let mut statement = transaction.prepare(&format!("SELECT id FROM {table} ORDER BY id"))?;
+            Ok(statement
                 .query_map([], |row| row.get::<_, i64>(0))?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        drop_selection_tables(&transaction)?;
-        transaction.commit()?;
-        Ok(row_ids)
+                .collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     pub fn list_selection_tags(
         &mut self,
         selection: &RowSelection,
     ) -> Result<Vec<TagSelectionSummary>, TagMutationError> {
-        let transaction = self.connection.transaction()?;
-        create_selection_rows(&transaction, selection)?;
-        let summaries = {
+        let summaries = self.with_selection_rows(selection, |transaction, table, cached| {
+            let selected = cached.map_or_else(|| target_row_count(transaction), Ok)?;
+            let probe_by_row = selected <= u64::from(super::MAX_PAGE_SIZE)
+                || transaction.query_row(
+                    "SELECT (SELECT COUNT(*) FROM rows) >= ?1 * 4
+                        AND EXISTS (SELECT 1 FROM row_tags LIMIT 1 OFFSET ?1)",
+                    [i64::try_from(selected).map_err(|_| DatabaseError::CountOverflow)?],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            let join = if probe_by_row { "CROSS JOIN" } else { "JOIN" };
             let mut statement = transaction.prepare(&format!(
-                "SELECT tags.name, COUNT(target.id)
+                "SELECT tags.name, COALESCE(matches.selected_rows, 0)
                  FROM tags
-                 LEFT JOIN row_tags ON row_tags.tag_id = tags.id
-                 LEFT JOIN {TARGET_ROWS_TABLE} AS target ON target.id = row_tags.row_id
-                 GROUP BY tags.id, tags.name
+                 LEFT JOIN (
+                     SELECT row_tags.tag_id, COUNT(*) AS selected_rows
+                     FROM {table} AS target
+                     {join} row_tags ON row_tags.row_id = target.id
+                     GROUP BY row_tags.tag_id
+                 ) AS matches ON matches.tag_id = tags.id
                  ORDER BY tags.name COLLATE BINARY"
             ))?;
-            statement
+            Ok(statement
                 .query_map([], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
                 })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        drop_selection_tables(&transaction)?;
-        transaction.commit()?;
+                .collect::<Result<Vec<_>, _>>()?)
+        })?;
         summaries
             .into_iter()
             .map(|(name, selected_rows)| {
@@ -346,18 +379,44 @@ fn mutate_tags(
     })
 }
 
-fn normalize_row_ids(row_ids: &[i64]) -> Result<Vec<i64>, TagMutationError> {
-    let mut seen = HashSet::with_capacity(row_ids.len());
-    let mut normalized = Vec::with_capacity(row_ids.len());
-    for &row_id in row_ids {
-        if row_id <= 0 {
-            return Err(TagMutationError::InvalidRowId(row_id));
-        }
-        if seen.insert(row_id) {
-            normalized.push(row_id);
-        }
+fn selection_query(selection: &RowSelection) -> Option<RowQuery> {
+    let RowSelection::Filtered {
+        tags, tag_mode, dedupe, single_artist_only, artist_filter, has_vibe,
+        untagged_only, filters, search, excluded_row_ids,
+    } = selection else {
+        return None;
+    };
+    if !excluded_row_ids.is_empty() {
+        return None;
     }
-    Ok(normalized)
+    Some(RowQuery {
+        offset: 0,
+        limit: 0,
+        tags: tags.clone(),
+        tag_mode: *tag_mode,
+        dedupe: *dedupe,
+        single_artist_only: *single_artist_only,
+        artist_filter: artist_filter.clone(),
+        has_vibe: *has_vibe,
+        untagged_only: *untagged_only,
+        filters: filters.clone(),
+        group_view: false,
+        hide_grouped: false,
+        search: search.clone(),
+    })
+}
+
+fn sorted_row_ids(row_ids: &[i64]) -> Result<Cow<'_, [i64]>, TagMutationError> {
+    if let Some(&id) = row_ids.iter().find(|&&id| id <= 0) {
+        return Err(TagMutationError::InvalidRowId(id));
+    }
+    if row_ids.is_sorted_by(|a, b| a < b) {
+        return Ok(Cow::Borrowed(row_ids));
+    }
+    let mut normalized = row_ids.to_vec();
+    normalized.sort_unstable();
+    normalized.dedup();
+    Ok(Cow::Owned(normalized))
 }
 
 pub(super) fn normalize_tags(tags: &[String]) -> Vec<String> {
@@ -372,25 +431,36 @@ pub(super) fn normalize_tags(tags: &[String]) -> Vec<String> {
     normalized
 }
 
-pub(super) fn create_selection_rows(
-    transaction: &Transaction<'_>,
-    selection: &RowSelection,
-) -> Result<(), TagMutationError> {
+fn reset_selection_table(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
     transaction.execute_batch(&format!(
         "DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};
          CREATE TEMP TABLE {TARGET_ROWS_TABLE} (
              id INTEGER PRIMARY KEY
          ) STRICT, WITHOUT ROWID;"
-    ))?;
+    ))
+}
 
+pub(super) fn create_explicit_selection_rows(
+    transaction: &Transaction<'_>,
+    row_ids: &[i64],
+) -> Result<(), TagMutationError> {
+    reset_selection_table(transaction)?;
+    let row_ids = sorted_row_ids(row_ids)?;
+    insert_row_ids(transaction, &row_ids)?;
+    let unknown_rows = find_unknown_rows(transaction, &row_ids)?;
+    if !unknown_rows.is_empty() {
+        return Err(TagMutationError::UnknownRows(unknown_rows));
+    }
+    Ok(())
+}
+
+pub(super) fn create_selection_rows(
+    transaction: &Transaction<'_>,
+    selection: &RowSelection,
+) -> Result<(), TagMutationError> {
     match selection {
         RowSelection::Explicit { row_ids } => {
-            let row_ids = normalize_row_ids(row_ids)?;
-            insert_row_ids(transaction, TARGET_ROWS_TABLE, &row_ids)?;
-            let unknown_rows = find_unknown_rows(transaction)?;
-            if !unknown_rows.is_empty() {
-                return Err(TagMutationError::UnknownRows(unknown_rows));
-            }
+            create_explicit_selection_rows(transaction, row_ids)?;
         }
         RowSelection::Filtered {
             tags,
@@ -404,19 +474,13 @@ pub(super) fn create_selection_rows(
             search,
             excluded_row_ids,
         } => {
+            reset_selection_table(transaction)?;
             let tags = normalize_tags(tags);
-            let excluded_row_ids = normalize_row_ids(excluded_row_ids)?;
-            create_filter_tags(transaction, &tags)?;
-            transaction.execute_batch(&format!(
-                "DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};
-                 CREATE TEMP TABLE {EXCLUDED_ROWS_TABLE} (
-                     id INTEGER PRIMARY KEY
-                 ) STRICT, WITHOUT ROWID;"
-            ))?;
-            insert_row_ids(transaction, EXCLUDED_ROWS_TABLE, &excluded_row_ids)?;
+            let excluded_row_ids = sorted_row_ids(excluded_row_ids)?;
             populate_filtered_rows(
                 transaction,
                 TARGET_ROWS_TABLE,
+                &tags,
                 *tag_mode,
                 *dedupe,
                 *single_artist_only,
@@ -427,35 +491,72 @@ pub(super) fn create_selection_rows(
                 false,
                 false,
                 search,
+                None,
             )?;
-            transaction.execute(
-                &format!(
-                    "DELETE FROM {TARGET_ROWS_TABLE}
-                     WHERE EXISTS (
-                         SELECT 1 FROM {EXCLUDED_ROWS_TABLE}
-                         WHERE {EXCLUDED_ROWS_TABLE}.id = {TARGET_ROWS_TABLE}.id
-                     )"
-                ),
-                [],
-            )?;
+            if !excluded_row_ids.is_empty() {
+                let mut delete = transaction
+                    .prepare(&format!("DELETE FROM {TARGET_ROWS_TABLE} WHERE id = ?1"))?;
+                for row_id in excluded_row_ids.iter() {
+                    delete.execute([row_id])?;
+                }
+            }
         }
     }
     Ok(())
 }
 
-fn insert_row_ids(
-    transaction: &Transaction<'_>,
-    table: &str,
-    row_ids: &[i64],
-) -> Result<(), rusqlite::Error> {
-    let mut insert = transaction.prepare(&format!("INSERT INTO {table}(id) VALUES (?1)"))?;
-    for row_id in row_ids {
-        insert.execute([row_id])?;
+fn insert_row_ids(transaction: &Transaction<'_>, row_ids: &[i64]) -> Result<(), rusqlite::Error> {
+    const BATCH: usize = 128;
+    let mut chunks = row_ids.chunks_exact(BATCH);
+    if row_ids.len() >= BATCH {
+        let values = ["(?)"; BATCH].join(",");
+        let mut insert = transaction.prepare(&format!(
+            "INSERT INTO {TARGET_ROWS_TABLE}(id) VALUES {values}"
+        ))?;
+        for ids in chunks.by_ref() {
+            insert.execute(rusqlite::params_from_iter(ids))?;
+        }
+    }
+    if !chunks.remainder().is_empty() {
+        let mut insert =
+            transaction.prepare(&format!("INSERT INTO {TARGET_ROWS_TABLE}(id) VALUES (?1)"))?;
+        for row_id in chunks.remainder() {
+            insert.execute([row_id])?;
+        }
     }
     Ok(())
 }
 
-fn find_unknown_rows(transaction: &Transaction<'_>) -> Result<Vec<i64>, rusqlite::Error> {
+fn find_unknown_rows(
+    transaction: &Transaction<'_>,
+    row_ids: &[i64],
+) -> Result<Vec<i64>, rusqlite::Error> {
+    if row_ids.len() >= 4_096 {
+        let total: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM rows", [], |row| row.get(0))?;
+        // 两边的编号都唯一。选区连续且数量和两端都相同，就没有缺失的图片。
+        let first = row_ids[0];
+        let last = row_ids[row_ids.len() - 1];
+        if total == row_ids.len() as i64
+            && last - first == total - 1
+            && transaction.query_row(
+                "SELECT (SELECT MIN(id) FROM rows) = ?1 AND (SELECT MAX(id) FROM rows) = ?2",
+                [first, last],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(Vec::new());
+        }
+        let pages: i64 = transaction.query_row("PRAGMA main.page_count", [], |row| row.get(0))?;
+        let scan_threshold = if pages >= total {
+            total / 32
+        } else {
+            total / 4
+        };
+        if row_ids.len() as i64 >= scan_threshold {
+            return find_unknown_rows_by_scan(transaction, row_ids);
+        }
+    }
     let mut statement = transaction.prepare(&format!(
         "SELECT target.id
          FROM {TARGET_ROWS_TABLE} AS target
@@ -468,6 +569,31 @@ fn find_unknown_rows(transaction: &Transaction<'_>) -> Result<Vec<i64>, rusqlite
         .collect::<Result<Vec<_>, _>>()
 }
 
+fn find_unknown_rows_by_scan(
+    transaction: &Transaction<'_>,
+    sorted_ids: &[i64],
+) -> Result<Vec<i64>, rusqlite::Error> {
+    let mut missing = vec![true; sorted_ids.len()];
+    let mut remaining = sorted_ids.len();
+    let mut statement = transaction.prepare("SELECT id FROM rows")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let Ok(index) = sorted_ids.binary_search(&row.get(0)?) else {
+            continue;
+        };
+        missing[index] = false;
+        remaining -= 1;
+        if remaining == 0 {
+            return Ok(Vec::new());
+        }
+    }
+    Ok(sorted_ids
+        .iter()
+        .zip(missing)
+        .filter_map(|(&id, missing)| missing.then_some(id))
+        .collect())
+}
+
 pub(super) fn target_row_count(transaction: &Transaction<'_>) -> Result<u64, TagMutationError> {
     let count: i64 = transaction.query_row(
         &format!("SELECT COUNT(*) FROM {TARGET_ROWS_TABLE}"),
@@ -477,14 +603,33 @@ pub(super) fn target_row_count(transaction: &Transaction<'_>) -> Result<u64, Tag
     u64::try_from(count).map_err(|_| TagMutationError::Database(DatabaseError::CountOverflow))
 }
 
-pub(super) fn drop_selection_tables(
+pub(super) fn drop_selection_tables(transaction: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    transaction.execute_batch(&format!("DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};"))
+}
+
+pub(super) const WRITE_BATCH_SIZE: usize = 1024;
+
+// 大语句会为触发器改过的每个页面保留一份内存日志。同一事务内按选区
+// 主键升序分段，限制单条语句的日志，同时保持“最近更新”的 ID 顺序。
+pub(super) fn write_selection_batches(
     transaction: &Transaction<'_>,
-) -> Result<(), rusqlite::Error> {
-    transaction.execute_batch(&format!(
-        "DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};
-         DROP TABLE IF EXISTS {EXCLUDED_ROWS_TABLE};
-         DROP TABLE IF EXISTS {FILTER_TAGS_TABLE};"
-    ))
+    sql: &str,
+    value: impl rusqlite::ToSql,
+) -> rusqlite::Result<usize> {
+    let mut boundary = transaction.prepare(&format!(
+        "SELECT id FROM {TARGET_ROWS_TABLE} WHERE id >= ?1
+         ORDER BY id LIMIT 1 OFFSET {WRITE_BATCH_SIZE}"
+    ))?;
+    let mut write = transaction.prepare(sql)?;
+    let mut first = i64::MIN;
+    let mut changed = 0;
+    loop {
+        let next: Option<i64> = boundary.query_row([first], |row| row.get(0)).optional()?;
+        let last = next.map_or(i64::MAX, |id| id - 1);
+        changed += write.execute(params![value, first, last])?;
+        let Some(id) = next else { return Ok(changed) };
+        first = id;
+    }
 }
 
 pub(super) fn add_tags(transaction: &Transaction<'_>, tags: &[String]) -> Result<usize, rusqlite::Error> {
@@ -496,12 +641,13 @@ pub(super) fn add_tags(transaction: &Transaction<'_>, tags: &[String]) -> Result
             [tag],
             |row| row.get(0),
         )?;
-        changed += transaction.execute(
+        changed += write_selection_batches(
+            transaction,
             &format!(
                 "INSERT OR IGNORE INTO row_tags(row_id, tag_id)
-                 SELECT id, ?1 FROM {TARGET_ROWS_TABLE}"
+                 SELECT id, ?1 FROM {TARGET_ROWS_TABLE} WHERE id BETWEEN ?2 AND ?3 ORDER BY id"
             ),
-            [tag_id],
+            tag_id,
         )?;
     }
     Ok(changed)
@@ -518,13 +664,13 @@ pub(super) fn remove_tags(transaction: &Transaction<'_>, tags: &[String]) -> Res
             )
             .optional()?;
         if let Some(tag_id) = tag_id {
-            changed += transaction.execute(
+            changed += write_selection_batches(
+                transaction,
                 &format!(
-                    "DELETE FROM row_tags
-                     WHERE tag_id = ?1
-                       AND row_id IN (SELECT id FROM {TARGET_ROWS_TABLE})"
+                    "DELETE FROM row_tags WHERE tag_id = ?1
+                     AND row_id IN (SELECT id FROM {TARGET_ROWS_TABLE} WHERE id BETWEEN ?2 AND ?3)"
                 ),
-                params![tag_id],
+                tag_id,
             )?;
         }
     }

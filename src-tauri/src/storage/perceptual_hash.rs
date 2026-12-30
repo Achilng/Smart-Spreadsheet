@@ -1,12 +1,15 @@
 use super::image_paths::resolve_hash_candidate_path;
-use std::io;
+use std::io::{self, BufRead, Seek};
 use std::path::Path;
 
 use image::imageops::FilterType;
+use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::Serialize;
 
 use super::{DataDirectory, StorageError};
-use crate::pipeline::parallel;
+use crate::db::{Database, DatabaseError};
+use crate::memory::DecodePermit;
+use crate::pipeline::{parallel, png_rows};
 
 const HASH_SIZE: usize = 8;
 const DCT_SIZE: usize = 32;
@@ -56,8 +59,8 @@ impl DataDirectory {
             parallel::worker_count(total),
             |_, candidate| {
                 let hash = resolve_hash_candidate_path(self, &candidate)
-                    .and_then(|path| compute_phash(&path))
-                    .ok();
+                    .ok()
+                    .and_then(|path| batch_phash(&path, || false));
                 (candidate.row_id, hash)
             },
             |completed| {
@@ -103,83 +106,108 @@ impl DataDirectory {
             .map_err(|e| StorageError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
 
         let database = self.open_database()?;
-        let all_hashes = database.all_perceptual_hashes()?;
-
-        let mut matches: Vec<SimilarImageMatch> = all_hashes
-            .into_iter()
-            .filter_map(|(row_id, hash_str)| {
-                let stored = u64::from_str_radix(&hash_str, 16).ok()?;
-                let distance = hamming_distance(query_value, stored);
-                if distance <= threshold {
-                    Some(SimilarImageMatch { row_id, distance })
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let mut matches = Vec::new();
+        visit_similar_images(&database, Some(query_value), threshold, |row_id, distance| {
+            matches.push(SimilarImageMatch { row_id, distance });
+        })?;
 
         matches.sort_by_key(|m| m.distance);
         Ok(matches)
     }
 }
 
+fn read_phash<R: BufRead + Seek>(
+    mut source: ImageReader<R>,
+    cancelled: impl FnOnce() -> bool,
+) -> image::ImageResult<String> {
+    if source.format() == Some(ImageFormat::Png) {
+        let mut input = source.into_inner();
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)? {
+            let _permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
+            if cancelled() {
+                return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+            }
+            let sample = png_rows::hash_sample(rows, |_, _| {})?;
+            return Ok(phash_of(&sample));
+        }
+        source = png_rows::fallback(input)?;
+    }
+
+    let mut decoder = source.into_decoder()?;
+    let _permit = DecodePermit::for_decoder(&mut decoder, false)?;
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+    }
+    Ok(phash_of(&DynamicImage::from_decoder(decoder)?))
+}
+
+pub(super) fn batch_phash(path: &Path, cancelled: impl FnOnce() -> bool) -> Option<String> {
+    read_phash(ImageReader::open(path).ok()?, cancelled).ok()
+}
+
 pub(crate) fn compute_phash(path: &Path) -> Result<String, io::Error> {
-    let img = image::open(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(phash_of(&img))
+    ImageReader::open(path)
+        .map_err(image::ImageError::from)
+        .and_then(|source| read_phash(source, || false))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// pHash of an image already in memory (e.g. a chat attachment), same algorithm as for files.
 pub(crate) fn compute_phash_bytes(bytes: &[u8]) -> Result<String, io::Error> {
-    let img = image::load_from_memory(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(phash_of(&img))
+    let source = ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
+    read_phash(source, || false)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Distance between two stored hashes (16 hex digits); None when either is malformed.
-pub(crate) fn phash_distance(a: &str, b: &str) -> Option<u32> {
-    Some(hamming_distance(u64::from_str_radix(a, 16).ok()?, u64::from_str_radix(b, 16).ok()?))
+pub(crate) fn visit_similar_images(
+    database: &Database,
+    query: Option<u64>,
+    threshold: u32,
+    mut visit: impl FnMut(i64, u32),
+) -> Result<(), DatabaseError> {
+    database.visit_perceptual_hashes(|id, hash| {
+        if let Some(query) = query
+            && let Ok(stored) = u64::from_str_radix(hash, 16)
+        {
+            let distance = hamming_distance(query, stored);
+            if distance <= threshold {
+                visit(id, distance);
+            }
+        }
+    })
 }
 
-fn phash_of(img: &image::DynamicImage) -> String {
+pub(super) fn phash_of(img: &image::DynamicImage) -> String {
     let gray = img
         .resize_exact(DCT_SIZE as u32, DCT_SIZE as u32, FilterType::Triangle)
         .to_luma8();
 
-    let pixels: Vec<f64> = gray.pixels().map(|p| p.0[0] as f64).collect();
+    static COSINES: std::sync::LazyLock<[[f64; DCT_SIZE]; HASH_SIZE]> =
+        std::sync::LazyLock::new(|| {
+            std::array::from_fn(|frequency| {
+                std::array::from_fn(|position| {
+                    ((2.0 * position as f64 + 1.0) * frequency as f64 * std::f64::consts::PI
+                        / (2.0 * DCT_SIZE as f64))
+                        .cos()
+                })
+            })
+        });
 
-    // 2D DCT-II：先对行做 DCT，再对列做 DCT。
-    let mut row_dct = vec![0.0_f64; DCT_SIZE * DCT_SIZE];
-    for y in 0..DCT_SIZE {
-        for u in 0..DCT_SIZE {
+    let mut low_freq = [0.0_f64; HASH_SIZE * HASH_SIZE];
+    let mut column = [0.0_f64; DCT_SIZE];
+    for (u, horizontal) in COSINES.iter().enumerate() {
+        for (y, row) in gray.as_raw().chunks_exact(DCT_SIZE).enumerate() {
             let mut sum = 0.0;
             for x in 0..DCT_SIZE {
-                sum += pixels[y * DCT_SIZE + x]
-                    * ((2.0 * x as f64 + 1.0) * u as f64 * std::f64::consts::PI
-                        / (2.0 * DCT_SIZE as f64))
-                        .cos();
+                sum += f64::from(row[x]) * horizontal[x];
             }
-            row_dct[y * DCT_SIZE + u] = sum;
+            column[y] = sum;
         }
-    }
-
-    let mut dct2 = vec![0.0_f64; DCT_SIZE * DCT_SIZE];
-    for u in 0..DCT_SIZE {
-        for v in 0..DCT_SIZE {
+        for (v, vertical) in COSINES.iter().enumerate() {
             let mut sum = 0.0;
             for y in 0..DCT_SIZE {
-                sum += row_dct[y * DCT_SIZE + u]
-                    * ((2.0 * y as f64 + 1.0) * v as f64 * std::f64::consts::PI
-                        / (2.0 * DCT_SIZE as f64))
-                        .cos();
+                sum += column[y] * vertical[y];
             }
-            dct2[v * DCT_SIZE + u] = sum;
-        }
-    }
-
-    // 取左上 8×8 低频系数（跳过 [0,0] 的 DC 分量）。
-    let mut low_freq = Vec::with_capacity(HASH_SIZE * HASH_SIZE);
-    for y in 0..HASH_SIZE {
-        for x in 0..HASH_SIZE {
-            low_freq.push(dct2[y * DCT_SIZE + x]);
+            low_freq[v * HASH_SIZE + u] = sum;
         }
     }
 

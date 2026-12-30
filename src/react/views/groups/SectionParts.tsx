@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { motion } from "motion/react";
 import { GalleryMotion } from "../../ui/GalleryMotion";
@@ -53,13 +53,9 @@ function MembersFooter({ data, onLoad }: Pick<BrowseSection, "data" | "onLoad">)
   </div>;
 }
 
-/** Mounted only in the virtual window. Concurrent cells share one page request. */
 function PendingCard({ section, page }: { section: BrowseSection; page: number }) {
   const failedPage = section.data?.errors.has(0) ? 0 : page;
   const error = section.data?.errors.get(failedPage);
-  useEffect(() => {
-    if (!error && !section.data?.stale) section.onLoad(page);
-  }, [section, page, error]);
   return error ? <Button data-tooltip={error} onClick={() => section.onLoad(failedPage)}>重试加载</Button>
     : <div className="r-image-placeholder" aria-label="正在加载图片" />;
 }
@@ -101,7 +97,9 @@ function useSectionAnchor(blocks: BrowseBlock[], columns: number, rowHeight: num
 }
 
 /** Flatten sections before windowing so an expanded album never mounts all its images. */
-export function SectionBrowseList({ sections, scope }: { sections: BrowseSection[]; scope: "groups" | "duplicates" }) {
+export function SectionBrowseList({ sections, scope, showPages }: {
+  sections: BrowseSection[]; scope: "groups" | "duplicates"; showPages: (key: string, pages: readonly number[]) => () => void;
+}) {
   const { selection, offsets } = useMemo(() => sectionOrder(scope, sections), [scope, sections]);
   const cardSize = useWorkspace(state => state.galleryCardSize);
   const { ref, columns, cardWidth } = useGridColumns(cardSize, GALLERY_GAP);
@@ -118,6 +116,21 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
   }, [sections, columns]);
   const stickyRows = useMemo(() => blocks.flatMap((block, index) => block.kind === "header" ? [index] : []), [blocks]);
   const virtualRef = useSectionAnchor(blocks, columns, rowHeight);
+  function showRows(indices: readonly number[]) {
+    const visible = new Map<string, number[]>();
+    for (const index of indices) {
+      const { kind, section, start } = blocks[index];
+      if (kind !== "images" || !section.data || section.data.stale) continue;
+      const pages = visible.get(section.key) ?? [];
+      const end = Math.min(start + columns, section.data.totalCount);
+      for (let page = Math.floor(start / PAGE_SIZE); page * PAGE_SIZE < end; page++) {
+        if (pages.at(-1) !== page) pages.push(page);
+      }
+      visible.set(section.key, pages);
+    }
+    const release = Array.from(visible, ([key, pages]) => showPages(key, pages));
+    return () => { for (const stop of release) stop(); };
+  }
   useLayoutEffect(() => registerSectionScroller((key, index) => {
     const virtual = virtualRef.current;
     if (!virtual?.scrollElement || !columns) return false;
@@ -130,7 +143,7 @@ export function SectionBrowseList({ sections, scope }: { sections: BrowseSection
     return true;
   }), [blocks, columns, virtualRef]);
   return <div ref={ref} className="r-virtual-sections" role="list" aria-label="组内图片" style={{ "--image-height": cardWidth + "px" } as CSSProperties}>
-    <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} itemKey={index => {
+    <VirtualRows virtualRef={virtualRef} count={blocks.length} layoutKey={`${columns}:${cardWidth}`} stickyRows={stickyRows} onVisibleRows={showRows} itemKey={index => {
       const block = blocks[index]; return `${block.section.key}:${block.kind}:${block.start}`;
     }} estimateSize={index => {
       const { kind, section } = blocks[index];

@@ -1,30 +1,36 @@
 use std::collections::HashMap;
 
-use rusqlite::types::Value;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::types::{ToSqlOutput, Value, ValueRef};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::library_filters::{LibraryFilter, append_library_filters};
+use super::library_filters::{FilterGroupOperator, LibraryFilter, append_library_filters};
 use super::tags::normalize_tags;
-use super::search::{SEARCH_COLUMNS, is_search_separator, normalize_search, prepare_search_text, search_row_id};
+use super::search::{
+    SEARCH_COLUMNS, SearchGrams, is_search_separator, normalize_search, prepare_search_text,
+    search_row_id,
+};
 #[cfg(test)]
 use super::search::SEARCH_SEPARATORS;
-use super::{Database, DatabaseError};
+use super::{Database, DatabaseError, search_blocks};
 
 pub const MAX_PAGE_SIZE: u32 = 500;
-pub(super) const FILTER_TAGS_TABLE: &str = "temp.query_filter_tags";
 /// 主查询的筛选结果缓存表：随 `Database::query_cache` 一起跨调用复用。
 pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 /// 分组成员等一次性查询的物化表，与缓存表分开以免破坏缓存。
 const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
+const UNGROUPED_ROWS: &str = "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)";
+const PROMPT_KEY: &str = "NULLIF(TRIM(COALESCE(rows.positive_prompt, '')), '')";
+const SMALL_FILTER_LIMIT: usize = 2048;
 
-/// 已物化筛选结果的标识。key 覆盖全部筛选参数；数据变更通过
-/// `Database::bump_data_version` 直接清空缓存。
 #[derive(Debug)]
 pub(super) struct QueryCache {
-    key: String,
+    key: RowQuery,
+    grams: SearchGrams,
+    changes: u64,
     pub(super) total_count: u64,
+    ungrouped_count: Option<u64>,
     pub(super) can_prune: bool,
     pub(super) data_version: i64,
 }
@@ -152,6 +158,13 @@ pub struct DedupeCluster {
 }
 
 impl Database {
+    pub(crate) fn release_query_memory(&mut self) {
+        if let Some(cache) = &mut self.query_cache {
+            cache.grams = SearchGrams::default();
+        }
+        let _ = self.connection.release_memory();
+    }
+
     pub fn query_rows(&mut self, query: &RowQuery) -> Result<RowPage, DatabaseError> {
         self.query_rows_sorted(query, SortMode::TimeAsc)
     }
@@ -168,20 +181,27 @@ impl Database {
             });
         }
         let offset = i64::try_from(query.offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        let total_count = self.ensure_filtered_rows(query)?;
-        create_page_rows_table(&self.connection)?;
-        create_page_rows(
+        self.with_filtered_rows(query, |db, cache| {
+            db.read_filtered_page(query, sort, offset, cache.total_count)
+        })
+    }
+
+    fn read_filtered_page(
+        &self,
+        query: &RowQuery,
+        sort: SortMode,
+        offset: i64,
+        total_count: u64,
+    ) -> Result<RowPage, DatabaseError> {
+        let rows = read_page_rows(
             &self.connection,
             FILTERED_ROWS_TABLE,
+            total_count,
             query.limit,
             offset,
             sort,
             Some(query),
         )?;
-        let mut rows = query_page_metadata(&self.connection)?;
-        attach_page_tags(&self.connection, &mut rows)?;
-        self.connection
-            .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
 
         Ok(RowPage {
             rows,
@@ -191,53 +211,102 @@ impl Database {
         })
     }
 
-    fn ensure_filtered_rows(&mut self, query: &RowQuery) -> Result<u64, DatabaseError> {
-        let tags = normalize_tags(&query.tags);
-        let cache_key = query_cache_key(query, &tags);
-        let data_version: i64 = self.connection.pragma_query_value(None, "data_version", |row| row.get(0))?;
-        let cached_total = self
-            .query_cache
-            .as_ref()
-            .filter(|cache| cache.key == cache_key && cache.data_version == data_version)
-            .map(|cache| cache.total_count);
+    fn with_filtered_rows<T>(
+        &mut self,
+        query: &RowQuery,
+        read: impl FnOnce(&Self, &mut QueryCache) -> Result<T, DatabaseError>,
+    ) -> Result<T, DatabaseError> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let mut cache = Self::ensure_filtered_rows(&transaction, query, self.query_cache.take())?;
+        let unchanged_before_read = cache.changes == transaction.total_changes();
+        if !unchanged_before_read {
+            cache.ungrouped_count = None;
+        }
+        let result = read(self, &mut cache)?;
+        // total_changes 也统计本次读取写入的临时表，不能掩盖之前同连接的数据改动。
+        if unchanged_before_read {
+            cache.acknowledge_temp_writes(&transaction);
+        }
+        transaction.commit()?;
+        self.query_cache = Some(cache);
+        Ok(result)
+    }
 
-        Ok(match cached_total {
-            Some(total) => total,
-            None => {
-                self.query_cache = None;
-                let transaction = self.connection.transaction()?;
-                create_filter_tags(&transaction, &tags)?;
-                create_filtered_rows_table(&transaction, FILTERED_ROWS_TABLE)?;
-                populate_filtered_rows(
-                    &transaction,
-                    FILTERED_ROWS_TABLE,
-                    query.tag_mode,
-                    query.dedupe,
-                    query.single_artist_only,
-                    &query.artist_filter,
-                    query.has_vibe,
-                    query.untagged_only,
-                    &query.filters,
-                    query.group_view,
-                    query.hide_grouped,
-                    &query.search,
-                )?;
-                transaction.execute_batch(&format!("DROP TABLE {FILTER_TAGS_TABLE};"))?;
-                transaction.commit()?;
-                let total = query_total_count(&self.connection, FILTERED_ROWS_TABLE)?;
-                self.query_cache = Some(QueryCache {
-                    key: cache_key,
-                    total_count: total,
-                    can_prune: !query.group_view && query.dedupe == DedupeMode::None && query.filters.is_empty(),
-                    data_version,
-                });
-                total
+    fn ensure_filtered_rows(
+        transaction: &Connection,
+        query: &RowQuery,
+        previous: Option<QueryCache>,
+    ) -> Result<QueryCache, DatabaseError> {
+        let key = query_cache_key(query.clone());
+        let data_version = transaction.pragma_query_value(None, "data_version", |row| row.get(0))?;
+        let normal = crate::memory::pressure() == crate::memory::Pressure::Normal;
+        let mut cached = match previous.filter(|cache| cache.data_version == data_version) {
+            Some(mut cache) if cache.key == key => {
+                if !normal {
+                    cache.grams = SearchGrams::default();
+                }
+                return Ok(cache);
             }
+            other => other.filter(|cache| cache.changes == transaction.total_changes()),
+        };
+        let mut grams = cached
+            .as_mut()
+            .filter(|_| normal)
+            .map(|cache| std::mem::take(&mut cache.grams))
+            .unwrap_or_default();
+
+        if let Some(cache) = cached
+            && let (Some(prefix), Some(word)) = (plain_search(&cache.key), plain_search(&key))
+            && word.starts_with(prefix)
+            && cache.total_count <= query_total_count(transaction, "rows")? / 4
+        {
+            if search_blocks::exists(transaction)? {
+                search_blocks::refine(transaction, FILTERED_ROWS_TABLE, word)?;
+            } else {
+                transaction.execute(
+                    &format!(
+                        "DELETE FROM {FILTERED_ROWS_TABLE} AS candidate
+                         WHERE NOT EXISTS (SELECT 1 FROM main.row_search_v1 AS search_text
+                             WHERE search_text.id = candidate.id AND ({}))",
+                        match_parameter(1)
+                    ),
+                    [word],
+                )?;
+            }
+        } else {
+            create_filtered_rows_table(transaction, FILTERED_ROWS_TABLE)?;
+            populate_filtered_rows(
+                transaction,
+                FILTERED_ROWS_TABLE,
+                &key.tags,
+                query.tag_mode,
+                query.dedupe,
+                query.single_artist_only,
+                &query.artist_filter,
+                query.has_vibe,
+                query.untagged_only,
+                &query.filters,
+                query.group_view,
+                query.hide_grouped,
+                &query.search,
+                normal.then_some(&mut grams),
+            )?;
+        }
+        let total_count = query_total_count(transaction, FILTERED_ROWS_TABLE)?;
+        Ok(QueryCache {
+            key,
+            grams,
+            changes: transaction.total_changes(),
+            total_count,
+            ungrouped_count: None,
+            can_prune: !query.group_view
+                && query.dedupe == DedupeMode::None
+                && query.filters.is_empty(),
+            data_version,
         })
     }
 
-    /// Look up only the bookmarked IDs in the exact order used by the viewport.
-    /// Rank before matching candidates so filters and removals cannot shift the result.
+    /// Use the first surviving bookmark in caller order and its zero-based viewport position.
     pub fn bookmark_position(
         &mut self,
         query: &RowQuery,
@@ -252,7 +321,42 @@ impl Database {
                 maximum: MAX_PAGE_SIZE,
             });
         }
-        self.ensure_filtered_rows(query)?;
+        self.with_filtered_rows(query, |db, cache| {
+            db.read_bookmark(query, sort, mode, album_key, ids, cache.total_count)
+        })
+    }
+
+    fn read_bookmark(
+        &self,
+        query: &RowQuery,
+        sort: SortMode,
+        mode: DedupeMode,
+        album_key: Option<&str>,
+        ids: &[i64],
+        total: u64,
+    ) -> Result<Option<(i64, i64)>, DatabaseError> {
+        if album_key.is_none() && search_row_id(&query.search).is_none() {
+            let mut matched = self.connection.prepare(&format!(
+                "SELECT 1 FROM {FILTERED_ROWS_TABLE} WHERE id = ?1"
+            ))?;
+            for &id in ids {
+                if !matched.exists([id])? {
+                    continue;
+                }
+                let position = if sort == SortMode::RecentlyUpdated {
+                    self.recent_position(id, Some(total))?
+                } else {
+                    let before = if sort == SortMode::TimeAsc { "<" } else { ">" };
+                    self.connection.query_row(
+                        &format!("SELECT COUNT(*) FROM {FILTERED_ROWS_TABLE} WHERE id {before} ?1"),
+                        [id],
+                        |row| row.get(0),
+                    )?
+                };
+                return Ok(Some((id, position)));
+            }
+            return Ok(None);
+        }
         let order = query_order_sql(sort, Some(query));
         let mut values = Vec::new();
         let predicate = match (album_key, dedupe_identity(mode)) {
@@ -296,7 +400,6 @@ impl Database {
                 maximum: MAX_ALBUMS,
             });
         }
-        self.ensure_filtered_rows(query)?;
         let mut values = Vec::with_capacity(keys.len());
         let mut statements = Vec::with_capacity(keys.len());
         let order = query_order_sql(sort, Some(query));
@@ -332,24 +435,43 @@ impl Database {
         let priority = search_row_id(&query.search)
             .map(|id| format!("(id = {id}) DESC, ")).unwrap_or_default();
         let sql = format!("SELECT * FROM ({}) ORDER BY slot, {priority}{sorted}", statements.join(" UNION ALL "));
-        let mut statement = self.connection.prepare(&sql)?;
-        let mut rows = statement.query(params_from_iter(values))?;
-        let mut covers = vec![Vec::new(); keys.len()];
-        while let Some(row) = rows.next()? {
-            let slot = row.get::<_, i64>(0)? as usize;
-            covers[slot].push((row.get(1)?, row.get(2)?));
-        }
-        Ok(covers)
+        self.with_filtered_rows(query, |db, _| {
+            let mut statement = db.connection.prepare(&sql)?;
+            let mut rows = statement.query(params_from_iter(values))?;
+            let mut covers = vec![Vec::new(); keys.len()];
+            while let Some(row) = rows.next()? {
+                let slot = row.get::<_, i64>(0)? as usize;
+                covers[slot].push((row.get(1)?, row.get(2)?));
+            }
+            Ok(covers)
+        })
     }
 
     pub fn filtered_group_counts(&mut self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
-        self.ensure_filtered_rows(query)?;
+        self.with_filtered_rows(query, Self::read_group_counts)
+    }
+
+    fn read_group_counts(
+        &self,
+        cache: &mut QueryCache,
+    ) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
+        let total = cache.total_count;
+        let derive_ungrouped_count = total > u64::from(MAX_PAGE_SIZE);
+        let filter = if derive_ungrouped_count { "WHERE rows.group_id IS NOT NULL" } else { "" };
         let mut statement = self.connection.prepare(&format!(
             "SELECT rows.group_id, COUNT(*) FROM {FILTERED_ROWS_TABLE} AS matched
-             JOIN rows ON rows.id = matched.id GROUP BY rows.group_id"
+             JOIN rows ON rows.id = matched.id {filter} GROUP BY rows.group_id"
         ))?;
-        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
-            .collect::<Result<Vec<_>, _>>()?)
+        let mut groups = statement.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if derive_ungrouped_count {
+            let ungrouped = total - groups.iter().map(|(_, count)| count).sum::<u64>();
+            cache.ungrouped_count = Some(ungrouped);
+            if ungrouped > 0 {
+                groups.insert(0, (None, ungrouped));
+            }
+        }
+        Ok(groups)
     }
 
     pub fn get_rows_by_ids(&mut self, ids: &[i64]) -> Result<Vec<RowRecord>, DatabaseError> {
@@ -387,28 +509,56 @@ impl Database {
         row_id: i64,
         sort: SortMode,
     ) -> Result<u64, DatabaseError> {
-        let exists: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM rows WHERE id = ?1)",
-            [row_id],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(DatabaseError::RowNotFound(row_id));
-        }
-        let order_by = sort_order_sql(sort, "rows");
-        let index: i64 = self.connection.query_row(
+        let index = if sort == SortMode::RecentlyUpdated {
+            self.recent_position(row_id, None)?
+        } else {
+            let (op, edge) = if sort == SortMode::TimeAsc {
+                ("<", "MIN(id) + ?2")
+            } else {
+                (">", "MAX(id) - ?2")
+            };
+            self.connection.query_row(
+                &format!(
+                    "SELECT CASE WHEN ?1 {op} (SELECT {edge} FROM rows)
+                         THEN (SELECT COUNT(*) FROM rows WHERE id {op} ?1)
+                         ELSE (SELECT COUNT(*) FILTER (WHERE id {op} ?1) FROM rows)
+                     END FROM rows WHERE id = ?1"
+                ),
+                params![row_id, MAX_PAGE_SIZE],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(DatabaseError::RowNotFound(row_id))?
+        };
+        u64::try_from(index).map_err(|_| DatabaseError::CountOverflow)
+    }
+
+    fn recent_position(&self, row_id: i64, filtered_total: Option<u64>) -> Result<i64, DatabaseError> {
+        let source = match filtered_total {
+            None => "rows".to_owned(),
+            Some(total) => {
+                let join = if total <= u64::from(MAX_PAGE_SIZE) { "CROSS JOIN" } else { "JOIN" };
+                format!("{FILTERED_ROWS_TABLE} AS matched {join} rows ON rows.id = matched.id")
+            }
+        };
+        // 旧库中 NULL 和空串排在一起，只有目标时间为空时才需合并两者再比较 ID。
+        self.connection.query_row(
             &format!(
-                "SELECT ordinal - 1
-                 FROM (
-                     SELECT rows.id, ROW_NUMBER() OVER (ORDER BY {order_by}) AS ordinal
-                     FROM rows
-                 )
-                 WHERE id = ?1"
+                "SELECT CASE WHEN target.updated_at > '' THEN
+                     (SELECT COUNT(*) FROM {source}
+                      WHERE rows.updated_at > target.updated_at) +
+                     (SELECT COUNT(*) FROM {source}
+                      WHERE rows.updated_at = target.updated_at AND rows.id > target.id)
+                 ELSE
+                     (SELECT COUNT(*) FROM {source}
+                      WHERE (COALESCE(rows.updated_at, ''), rows.id) > ('', target.id))
+                 END FROM rows AS target WHERE target.id = ?1"
             ),
             [row_id],
             |row| row.get(0),
-        )?;
-        u64::try_from(index).map_err(|_| DatabaseError::CountOverflow)
+        )
+        .optional()?
+        .ok_or(DatabaseError::RowNotFound(row_id))
     }
 
     pub fn get_group_members(
@@ -431,41 +581,79 @@ impl Database {
             });
         }
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        let matched = if let Some(query) = query {
-            self.ensure_filtered_rows(query)?;
-            format!("JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id")
+        if let Some(query) = query {
+            self.with_filtered_rows(query, |db, cache| {
+                if group_id.is_none()
+                    && matches!(sort, SortMode::TimeAsc | SortMode::TimeDesc)
+                    && cache.total_count > u64::from(MAX_PAGE_SIZE)
+                {
+                    return db.read_ungrouped_page(cache, query, offset, limit, sort);
+                }
+                db.read_group_page(
+                    group_id, offset_i64, limit, sort, Some((query, cache.total_count)),
+                )
+            })
         } else {
-            String::new()
+            let transaction = self.connection.unchecked_transaction()?;
+            let page = self.read_group_page(group_id, offset_i64, limit, sort, None)?;
+            transaction.commit()?;
+            Ok(page)
+        }
+    }
+
+    fn read_ungrouped_page(
+        &self,
+        cache: &mut QueryCache,
+        query: &RowQuery,
+        offset: u64,
+        limit: u32,
+        sort: SortMode,
+    ) -> Result<RowPage, DatabaseError> {
+        let total_count = match cache.ungrouped_count {
+            Some(count) => count,
+            None => {
+                let grouped = query_total_count(
+                    &self.connection,
+                    &format!(
+                        "rows JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
+                         WHERE rows.group_id IS NOT NULL"
+                    ),
+                )?;
+                let count = cache.total_count - grouped;
+                cache.ungrouped_count = Some(count);
+                count
+            }
         };
-        let transaction = self.connection.transaction()?;
-        create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
-        transaction.execute(
-            &format!(
-                "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
-                 SELECT rows.id FROM rows {matched} WHERE rows.group_id IS ?1"
-            ),
-            [group_id],
+        let source = if total_count == cache.total_count {
+            FILTERED_ROWS_TABLE.to_owned()
+        } else {
+            format!("(SELECT rows.id FROM {FILTERED_ROWS_TABLE} AS rows WHERE {UNGROUPED_ROWS})")
+        };
+        let end = (offset + u64::from(limit)).min(total_count);
+        let tail = total_count - end;
+        let reverse = offset < end && tail < offset && search_row_id(&query.search).is_none();
+        let (start, size, order) = if reverse {
+            let opposite = if sort == SortMode::TimeAsc {
+                SortMode::TimeDesc
+            } else {
+                SortMode::TimeAsc
+            };
+            (tail, (end - offset) as u32, opposite)
+        } else {
+            (offset, limit, sort)
+        };
+        let mut rows = read_page_rows(
+            &self.connection,
+            &source,
+            total_count,
+            size,
+            start as i64,
+            order,
+            Some(query),
         )?;
-        create_page_rows_table(&transaction)?;
-        create_page_rows(
-            &transaction,
-            SCRATCH_ROWS_TABLE,
-            limit,
-            offset_i64,
-            sort,
-            query,
-        )?;
-
-        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
-        let mut rows = query_page_metadata(&transaction)?;
-        attach_page_tags(&transaction, &mut rows)?;
-
-        transaction.execute_batch(&format!(
-            "DROP TABLE {PAGE_ROWS_TABLE};
-             DROP TABLE {SCRATCH_ROWS_TABLE};"
-        ))?;
-        transaction.commit()?;
-
+        if reverse {
+            rows.reverse();
+        }
         Ok(RowPage {
             rows,
             total_count,
@@ -474,12 +662,70 @@ impl Database {
         })
     }
 
+    fn read_group_page(
+        &self,
+        group_id: Option<i64>,
+        offset_i64: i64,
+        limit: u32,
+        sort: SortMode,
+        filter: Option<(&RowQuery, u64)>,
+    ) -> Result<RowPage, DatabaseError> {
+        let connection = &self.connection;
+        let (query, matched) = filter.unzip();
+        create_filtered_rows_table(connection, SCRATCH_ROWS_TABLE)?;
+        let insert = format!("INSERT INTO {SCRATCH_ROWS_TABLE}(id) SELECT rows.id");
+        if matched.is_some_and(|count| count <= u64::from(MAX_PAGE_SIZE)) {
+            connection.execute(
+                &format!("{insert} FROM {FILTERED_ROWS_TABLE} AS matched
+                    CROSS JOIN rows ON rows.id = matched.id WHERE rows.group_id IS ?1"),
+                [group_id],
+            )?;
+        } else if let Some(id) = group_id {
+            let join = if matched.is_some() {
+                format!("JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id")
+            } else {
+                String::new()
+            };
+            connection.execute(&format!("{insert} FROM rows {join} WHERE rows.group_id = ?1"), [id])?;
+        } else {
+            let source = if matched.is_some() { FILTERED_ROWS_TABLE } else { "rows" };
+            connection.execute(&format!("{insert} FROM {source} AS rows WHERE {UNGROUPED_ROWS}"), [])?;
+        }
+        self.read_member_page(offset_i64, limit, sort, query)
+    }
+
+    fn read_member_page(
+        &self,
+        offset_i64: i64,
+        limit: u32,
+        sort: SortMode,
+        query: Option<&RowQuery>,
+    ) -> Result<RowPage, DatabaseError> {
+        let connection = &self.connection;
+        let total_count = query_total_count(connection, SCRATCH_ROWS_TABLE)?;
+        let rows = read_page_rows(
+            connection,
+            SCRATCH_ROWS_TABLE,
+            total_count,
+            limit,
+            offset_i64,
+            sort,
+            query,
+        )?;
+        connection.execute_batch(&format!("DROP TABLE {SCRATCH_ROWS_TABLE};"))?;
+
+        Ok(RowPage {
+            rows,
+            total_count,
+            offset: offset_i64 as u64,
+            limit,
+        })
+    }
+
     pub fn list_tags(&self) -> Result<Vec<TagSummary>, DatabaseError> {
         let mut statement = self.connection.prepare(
-            "SELECT tags.name, COUNT(row_tags.row_id)
+            "SELECT tags.name, (SELECT COUNT(*) FROM row_tags WHERE tag_id = tags.id)
              FROM tags
-             LEFT JOIN row_tags ON row_tags.tag_id = tags.id
-             GROUP BY tags.id, tags.name
              ORDER BY tags.name COLLATE BINARY",
         )?;
         let stored = statement
@@ -504,16 +750,14 @@ impl Database {
     /// 仅构造随机画师池，不改写已保存的画师串和 LLM 来源。
     pub fn list_distinct_artists(&self) -> Result<Vec<String>, DatabaseError> {
         let mut statement = self.connection.prepare(
-            "SELECT artists, artist_llm IS NOT NULL FROM rows
-             WHERE artists IS NOT NULL AND TRIM(artists) != ''",
+            "SELECT artists, artist_llm IS NOT NULL FROM rows WHERE artists IS NOT NULL",
         )?;
-        let stored = statement
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = statement.query([])?;
         let mut set = std::collections::BTreeSet::new();
-        for (value, is_llm) in stored {
-            if is_llm {
-                set.extend(crate::pipeline::llm_artist_pool_fragments(&value));
+        while let Some(row) = rows.next()? {
+            let value = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if row.get::<_, bool>(1)? {
+                set.extend(crate::pipeline::llm_artist_pool_fragments(value));
                 continue;
             }
             for fragment in value.split('\n') {
@@ -560,12 +804,32 @@ impl Database {
 
     pub fn filtered_clusters(&mut self, dedupe: DedupeMode, query: &RowQuery) -> Result<Vec<DedupeCluster>, DatabaseError> {
         let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else { return Ok(Vec::new()); };
-        self.ensure_filtered_rows(query)?;
-        let clusters = {
-            let mut statement = self.connection.prepare(&format!(
-                "SELECT g.dedupe_key, g.cnt, NULLIF(da.alias, '')
-                 FROM (
-                     SELECT dedupe_key, COUNT(*) AS cnt
+        self.with_filtered_rows(query, |db, cache| {
+            let total = cache.total_count;
+            if total < 2 {
+                return Ok(Vec::new());
+            }
+            let groups = if dedupe == DedupeMode::PositivePrompt
+                && total <= 2_048
+                && total <= query_total_count(&db.connection, "rows")? / 32
+            {
+                // 稀疏筛选用同键最小行号分组，避免扫描整张索引或为每条命中暂存长提示词。
+                format!(
+                    "WITH candidates AS (
+                         SELECT matched.id, {key_expression} AS prompt_key
+                         FROM {FILTERED_ROWS_TABLE} AS matched CROSS JOIN rows ON rows.id = matched.id
+                     ), grouped AS (
+                         SELECT MIN(id) AS member, COUNT(*) AS cnt FROM candidates
+                         GROUP BY (SELECT MIN(rows.id) FROM rows WHERE {key_expression} = candidates.prompt_key)
+                         HAVING cnt >= 2
+                     )
+                     SELECT {key_expression} AS dedupe_key, grouped.cnt
+                     FROM grouped JOIN rows ON rows.id = grouped.member
+                     WHERE {key_expression} IS NOT NULL"
+                )
+            } else {
+                format!(
+                    "SELECT dedupe_key, COUNT(*) AS cnt
                      FROM (
                          SELECT {key_expression} AS dedupe_key
                          FROM rows
@@ -573,12 +837,16 @@ impl Database {
                      )
                      WHERE dedupe_key IS NOT NULL
                      GROUP BY dedupe_key
-                     HAVING cnt >= 2
-                 ) g
+                     HAVING cnt >= 2"
+                )
+            };
+            let mut statement = db.connection.prepare(&format!(
+                "SELECT g.dedupe_key, g.cnt, NULLIF(da.alias, '')
+                 FROM ({groups}) g
                  LEFT JOIN dedupe_aliases da ON da.mode = ?1 AND da.key = g.dedupe_key
                  ORDER BY g.cnt DESC, g.dedupe_key"
             ))?;
-            statement
+            Ok(statement
                 .query_map([mode_str], |row| {
                     Ok(DedupeCluster {
                         key: row.get(0)?,
@@ -586,10 +854,8 @@ impl Database {
                         alias: row.get(2)?,
                     })
                 })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-
-        Ok(clusters)
+                .collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -627,49 +893,24 @@ impl Database {
                 limit,
             });
         };
-        let key = if dedupe == DedupeMode::Artists {
-            self.artist_key(key)?
-        } else {
-            Some(key.to_owned())
-        };
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        self.ensure_filtered_rows(query)?;
-        let transaction = self.connection.transaction()?;
-        create_filtered_rows_table(&transaction, SCRATCH_ROWS_TABLE)?;
-        transaction.execute(
-            &format!(
-                "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
-                 SELECT rows.id FROM rows
-                 JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
-                 WHERE {key_expression} = ?1"
-            ),
-            [key],
-        )?;
-        create_page_rows_table(&transaction)?;
-        create_page_rows(
-            &transaction,
-            SCRATCH_ROWS_TABLE,
-            limit,
-            offset_i64,
-            sort,
-            Some(query),
-        )?;
-
-        let total_count = query_total_count(&transaction, SCRATCH_ROWS_TABLE)?;
-        let mut rows = query_page_metadata(&transaction)?;
-        attach_page_tags(&transaction, &mut rows)?;
-
-        transaction.execute_batch(&format!(
-            "DROP TABLE {PAGE_ROWS_TABLE};
-             DROP TABLE {SCRATCH_ROWS_TABLE};"
-        ))?;
-        transaction.commit()?;
-
-        Ok(RowPage {
-            rows,
-            total_count,
-            offset,
-            limit,
+        self.with_filtered_rows(query, |db, _| {
+            let key = if dedupe == DedupeMode::Artists {
+                db.artist_key(key)?
+            } else {
+                Some(key.to_owned())
+            };
+            create_filtered_rows_table(&db.connection, SCRATCH_ROWS_TABLE)?;
+            db.connection.execute(
+                &format!(
+                    "INSERT INTO {SCRATCH_ROWS_TABLE}(id)
+                     SELECT rows.id FROM rows
+                     JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
+                     WHERE {key_expression} = ?1"
+                ),
+                [key],
+            )?;
+            db.read_member_page(offset_i64, limit, sort, Some(query))
         })
     }
 
@@ -713,9 +954,7 @@ impl Database {
 fn dedupe_identity(mode: DedupeMode) -> Option<(&'static str, &'static str)> {
     match mode {
         DedupeMode::Artists => Some(("rows.artist_match_key", "artists")),
-        DedupeMode::PositivePrompt => Some((
-            "NULLIF(TRIM(COALESCE(rows.positive_prompt, '')), '')", "positivePrompt",
-        )),
+        DedupeMode::PositivePrompt => Some((PROMPT_KEY, "positivePrompt")),
         DedupeMode::Vibes => Some((
             "NULLIF(TRIM(COALESCE(rows.vibe_signature, '')), '')", "vibes",
         )),
@@ -723,46 +962,62 @@ fn dedupe_identity(mode: DedupeMode) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// 缓存键覆盖影响筛选结果集的全部参数（分页参数除外）。
 fn duplicate_filter_query(tags: &[String], tag_mode: TagMatchMode, single_artist_only: bool, has_vibe: bool, untagged_only: bool, filters: &[LibraryFilter], hide_grouped: bool) -> RowQuery {
     RowQuery { offset: 0, limit: 1, tags: tags.to_vec(), tag_mode, single_artist_only, has_vibe, untagged_only,
         filters: filters.to_vec(), hide_grouped, dedupe: DedupeMode::None, group_view: false, artist_filter: String::new(), search: String::new() }
 }
 
-fn query_cache_key(query: &RowQuery, normalized_tags: &[String]) -> String {
-    format!(
-        "{tags:?}\u{1}{mode:?}\u{1}{dedupe:?}\u{1}{sao}\u{1}{artist}\u{1}{vibe}\u{1}{untagged}\u{1}{filters}\u{1}{gv}\u{1}{hg}\u{1}{search}",
-        tags = normalized_tags,
-        mode = query.tag_mode,
-        dedupe = query.dedupe,
-        sao = query.single_artist_only,
-        artist = query.artist_filter.trim(),
-        vibe = query.has_vibe,
-        untagged = query.untagged_only,
-        filters = serde_json::to_string(&query.filters).unwrap_or_default(),
-        gv = query.group_view,
-        hg = query.hide_grouped,
-        search = query.search.trim().to_lowercase(),
-    )
+impl QueryCache {
+    pub(super) fn is_current(&self, transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<bool> {
+        Ok(self.changes == transaction.total_changes()
+            && self.data_version == transaction.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0))?)
+    }
+
+    pub(super) fn count_for(&self, query: RowQuery) -> Option<u64> {
+        (self.key == query_cache_key(query)).then_some(self.total_count)
+    }
+
+    pub(super) fn acknowledge_temp_writes(&mut self, connection: &Connection) {
+        self.changes = connection.total_changes();
+    }
 }
 
-pub(super) fn create_filter_tags(
-    connection: &Connection,
-    tags: &[String],
-) -> Result<(), rusqlite::Error> {
-    connection.execute_batch(&format!(
-        "DROP TABLE IF EXISTS {FILTER_TAGS_TABLE};
-         CREATE TEMP TABLE {FILTER_TAGS_TABLE} (
-             name TEXT PRIMARY KEY COLLATE BINARY
-         ) STRICT, WITHOUT ROWID;"
-    ))?;
-    let mut insert = connection.prepare(&format!(
-        "INSERT INTO {FILTER_TAGS_TABLE}(name) VALUES (?1)"
-    ))?;
-    for tag in tags {
-        insert.execute([tag])?;
+fn query_cache_key(mut query: RowQuery) -> RowQuery {
+    query.offset = 0;
+    query.limit = 0;
+    query.tags = normalize_tags(&query.tags);
+    query.artist_filter = query.artist_filter.trim().to_owned();
+    query.search = query.search.trim().to_lowercase();
+    query
+}
+
+fn plain_search(query: &RowQuery) -> Option<&str> {
+    let search = query.search.as_str();
+    if !search.is_empty()
+        && !search.contains(is_search_separator)
+        && search_row_id(search).is_none()
+        && query.tags.is_empty()
+        && query.tag_mode == TagMatchMode::And
+        && query.dedupe == DedupeMode::None
+        && !query.group_view
+        && !query.hide_grouped
+        && !query.single_artist_only
+        && query.artist_filter.is_empty()
+        && !query.has_vibe
+        && !query.untagged_only
+        && query.filters.is_empty()
+    {
+        return Some(search);
     }
-    Ok(())
+    None
+}
+
+fn match_parameter(parameter: usize) -> String {
+    SEARCH_COLUMNS
+        .iter()
+        .map(|c| format!("INSTR(search_text.{c}, ?{parameter}) > 0"))
+        .collect::<Vec<_>>()
+        .join(" OR ")
 }
 
 fn create_page_rows_table(connection: &Connection) -> Result<(), rusqlite::Error> {
@@ -787,10 +1042,192 @@ fn create_filtered_rows_table(
     ))
 }
 
+struct PromptProbe<'db> {
+    statement: Option<rusqlite::Statement<'db>>,
+    row: u8,
+    checks: &'static [u8],
+    hits_left: u8,
+}
+
+impl<'db> PromptProbe<'db> {
+    fn new(connection: &'db Connection) -> Self {
+        let normal = crate::memory::pressure() == crate::memory::Pressure::Normal;
+        Self {
+            statement: Self::prepare(connection),
+            row: 0,
+            checks: if normal { &[1, 2, 9, 25] } else { &[1, 2, 3, 4] },
+            hits_left: if normal { 2 } else { 1 },
+        }
+    }
+
+    fn prepare(connection: &'db Connection) -> Option<rusqlite::Statement<'db>> {
+        // INDEXED BY 只能保证使用同名索引。定义不同可能变成全索引扫描。
+        const INDEX: &str = "rows_positive_dedupe_key";
+        let key = PROMPT_KEY.replace("rows.", "");
+        let ddl = format!("CREATE INDEX {INDEX} ON rows({key})");
+        let known = connection
+            .query_row(
+                "SELECT sql = ?2 FROM main.sqlite_schema
+                 WHERE type = 'index' AND name = ?1 AND tbl_name = 'rows'",
+                params![INDEX, ddl],
+                |row| row.get::<_, bool>(0),
+            )
+            .ok()?;
+        if !known {
+            return None;
+        }
+        connection
+            .prepare(&format!(
+                "SELECT 1 FROM main.rows INDEXED BY {INDEX}
+                 WHERE {PROMPT_KEY} = ?1 LIMIT 1 OFFSET 1"
+            ))
+            .ok()
+    }
+
+    fn found_duplicate(&mut self, key: ValueRef<'_>) -> bool {
+        let Some(check) = self.statement.as_mut() else {
+            return false;
+        };
+        self.row += 1;
+        let result = if self.row >= self.checks[0] && matches!(key, ValueRef::Text(_)) {
+            self.checks = &self.checks[1..];
+            // 保留 TEXT 类型，绑定字节切片会变成 BLOB。
+            check.exists([ToSqlOutput::Borrowed(key)])
+        } else {
+            Ok(false)
+        };
+        if matches!(result, Ok(true)) {
+            self.hits_left -= 1;
+        }
+        if result.is_err() || self.hits_left == 0 || self.row == 32 || self.checks.is_empty() {
+            self.statement = None;
+        }
+        result.unwrap_or(false)
+    }
+}
+
+fn group_filtered_prompts(
+    connection: &Connection,
+    target: &str,
+    predicate: &str,
+    values: &[Value],
+    pinned: Option<i64>,
+) -> rusqlite::Result<usize> {
+    let narrow = connection
+        .query_row(
+            "SELECT COALESCE((SELECT id FROM main.rows ORDER BY id LIMIT 1) >= 0
+                 AND (SELECT id FROM main.rows ORDER BY id DESC LIMIT 1) <= ?1, 0)",
+            [i64::from(u32::MAX)],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false);
+    if narrow {
+        group_prompt_ids::<u32, u32>(connection, target, predicate, values, pinned, |hash| hash as u32)
+    } else {
+        group_prompt_ids::<u64, i64>(connection, target, predicate, values, pinned, |hash| hash)
+    }
+}
+
+fn group_prompt_ids<K, V>(
+    connection: &Connection,
+    target: &str,
+    predicate: &str,
+    values: &[Value],
+    pinned: Option<i64>,
+    slot_key: impl Fn(u64) -> K,
+) -> rusqlite::Result<usize>
+where
+    K: Copy + Eq + std::hash::Hash + Into<u64>,
+    V: Copy + rusqlite::types::FromSql + Into<i64>,
+{
+    use std::hash::BuildHasher;
+
+    let mut scan = connection.prepare(&format!(
+        "SELECT rows.id, {PROMPT_KEY} FROM rows WHERE {predicate}"
+    ))?;
+    let mut lookup = connection.prepare(&format!("SELECT {PROMPT_KEY} FROM rows WHERE id = ?1"))?;
+    let mut insert = connection.prepare(&format!("INSERT INTO {target}(id) VALUES (?1)"))?;
+    let content_hash = std::collections::hash_map::RandomState::new();
+    const BUCKETS: usize = 10;
+    let mut representatives: [HashMap<K, V>; BUCKETS] = std::array::from_fn(|_| HashMap::new());
+    let mut text_by_slot = HashMap::<K, Box<[u8]>>::new();
+    const SMALL_CACHE_BYTES: usize = 6 * 1024 * 1024;
+    const LARGE_CACHE_BYTES: usize = 48 * 1024 * 1024;
+    let mut probe = PromptProbe::new(connection);
+    let mut cache_on_first_seen = false;
+    let mut cache_bytes_left = SMALL_CACHE_BYTES;
+    let mut entry_limit = 4_096;
+    let mut count = 0;
+    let mut rows = scan.query(params_from_iter(values))?;
+    while let Some(row) = rows.next()? {
+        let id = row.get::<_, V>(0)?;
+        let row_id: i64 = id.into();
+        let key = row.get_ref(1)?;
+        if probe.found_duplicate(key) {
+            if cache_on_first_seen && crate::memory::pressure() == crate::memory::Pressure::Normal {
+                cache_bytes_left += LARGE_CACHE_BYTES - SMALL_CACHE_BYTES;
+                entry_limit = 49_152;
+            }
+            cache_on_first_seen = true;
+        }
+        let Some(prompt) = key.as_bytes_or_null()? else {
+            count += insert.execute([row_id])?;
+            continue;
+        };
+        let mut hash = content_hash.hash_one(prompt);
+        loop {
+            let prompt_slot = slot_key(hash);
+            let number: u64 = prompt_slot.into();
+            let bucket = &mut representatives[(number % BUCKETS as u64) as usize];
+            let Some(other) = bucket.get_mut(&prompt_slot) else {
+                bucket.insert(prompt_slot, id);
+                if cache_on_first_seen
+                    && prompt.len() <= cache_bytes_left
+                    && text_by_slot.len() < entry_limit
+                {
+                    cache_bytes_left -= prompt.len();
+                    text_by_slot.insert(prompt_slot, Box::<[u8]>::from(prompt));
+                }
+                break;
+            };
+            let other_id: i64 = (*other).into();
+            let equal = if let Some(known) = text_by_slot.get(&prompt_slot) {
+                known.as_ref() == prompt
+            } else {
+                let equal = lookup.query_row([other_id], |r| Ok(r.get_ref(0)?.as_bytes()? == prompt))?;
+                if !cache_on_first_seen
+                    && equal
+                    && prompt.len() <= cache_bytes_left
+                    && text_by_slot.len() < entry_limit
+                {
+                    cache_bytes_left -= prompt.len();
+                    text_by_slot.insert(prompt_slot, Box::<[u8]>::from(prompt));
+                }
+                equal
+            };
+            if equal {
+                if Some(row_id) == pinned || (Some(other_id) != pinned && row_id < other_id) {
+                    *other = id;
+                }
+                break;
+            }
+            hash = hash.wrapping_add(1);
+        }
+    }
+    for bucket in representatives {
+        for id in bucket.into_values() {
+            let row_id: i64 = id.into();
+            count += insert.execute([row_id])?;
+        }
+    }
+    Ok(count)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn populate_filtered_rows(
     connection: &Connection,
     target_table: &str,
+    tags: &[String],
     mode: TagMatchMode,
     dedupe: DedupeMode,
     single_artist_only: bool,
@@ -801,88 +1238,199 @@ pub(super) fn populate_filtered_rows(
     group_view: bool,
     hide_grouped: bool,
     search: &str,
+    grams: Option<&mut SearchGrams>,
 ) -> Result<(), rusqlite::Error> {
-    let tag_predicate = filter_predicate(mode);
-    let mut predicate = tag_predicate.to_owned();
+    let mut conditions = Vec::new();
+    let mut filter_params = Vec::new();
     if single_artist_only {
-        predicate = format!(
-            "({predicate})
-             AND rows.artists IS NOT NULL
+        conditions.push(
+            "rows.artists IS NOT NULL
              AND TRIM(rows.artists) != ''
              AND INSTR(rows.artists, CHAR(10)) = 0
-             AND INSTR(rows.artists, ',') = 0"
+             AND INSTR(rows.artists, ',') = 0".to_owned(),
         );
     }
-    let artist_filter = artist_filter.trim().to_owned();
-    let mut filter_params: Vec<Value> = Vec::new();
+    let artist_filter = artist_filter.trim();
     if !artist_filter.is_empty() {
-        let parameter = filter_params.len() + 1;
-        predicate = format!(
-            "({predicate}) AND rows.artist_match_key = style_match_key(?{parameter}, (SELECT value FROM settings WHERE key='local_llm_settings_v1'))"
+        filter_params.push(Value::Text(artist_filter.to_owned()));
+        conditions.push(
+            "rows.artist_match_key = style_match_key(?1, (SELECT value FROM settings WHERE key='local_llm_settings_v1'))".to_owned(),
         );
-        filter_params.push(Value::Text(artist_filter));
     }
     if has_vibe {
-        predicate = format!("({predicate}) AND rows.vibe_reference_count > 0");
+        conditions.push("rows.vibe_reference_count > 0".to_owned());
     }
     if untagged_only {
-        // row_tags 主键以 row_id 前导，NOT EXISTS 走主键索引
-        predicate = format!(
-            "({predicate}) AND NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)"
-        );
+        conditions.push("NOT EXISTS (SELECT 1 FROM row_tags WHERE row_tags.row_id = rows.id)".to_owned());
     }
-    if !group_view && hide_grouped {
-        predicate = format!("({predicate}) AND rows.group_id IS NULL");
-    }
-    predicate = append_library_filters(predicate, filters, &mut filter_params);
-
+    let direct = !group_view && dedupe == DedupeMode::None;
     let search_lower = search.trim().to_lowercase();
+    let ids_only = direct && conditions.is_empty() && filters.is_empty() && search_lower.is_empty();
+    if !group_view && hide_grouped {
+        let ungrouped = if ids_only { UNGROUPED_ROWS } else { "rows.group_id IS NULL" };
+        conditions.push(ungrouped.to_owned());
+    }
+    let needs_rows = !conditions.is_empty() || !filters.is_empty();
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
+    let mut compact_prompts = !group_view && dedupe == DedupeMode::PositivePrompt && !exact_only;
+    #[cfg(windows)]
+    const PROMPT_READ_BYTES_PER_MATCH: u64 = 20 * 1024;
+    #[cfg(windows)]
+    let mut _prompt_read_ahead = None;
+    let mut narrow_tags = false;
+    if !tags.is_empty() {
+        let ids = tagged_row_ids(tags, mode, &mut filter_params);
+        if ids_only {
+            let ids = if hide_grouped {
+                format!("WITH tagged(id) AS ({ids}) SELECT rows.id FROM tagged AS rows WHERE {UNGROUPED_ROWS}")
+            } else {
+                ids
+            };
+            connection.execute(
+                &format!("INSERT INTO {target_table}(id) {ids}"),
+                params_from_iter(filter_params.iter()),
+            )?;
+            return Ok(());
+        }
+        if text_search || compact_prompts {
+            narrow_tags = connection.query_row(
+                &format!("SELECT NOT EXISTS(SELECT 1 FROM ({ids}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),
+                params_from_iter(filter_params.iter()),
+                |row| row.get(0),
+            )?;
+            if !text_search {
+                compact_prompts = !narrow_tags;
+                #[cfg(windows)]
+                if compact_prompts && !needs_rows && tags.len() == 1
+                    && crate::memory::pressure() == crate::memory::Pressure::Normal
+                {
+                    _prompt_read_ahead = super::read_ahead::ReadAhead::start_bounded_if(
+                        connection,
+                        u64::MAX,
+                        |len| {
+                            connection.query_row(
+                                "SELECT COUNT(*) FROM row_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?1)",
+                                params_from_iter(filter_params.iter()),
+                                |row| row.get::<_, i64>(0),
+                            ).is_ok_and(|count| len <= (count as u64).saturating_mul(PROMPT_READ_BYTES_PER_MATCH))
+                        },
+                    );
+                }
+            }
+        }
+        let source = if text_search && !needs_rows && !narrow_tags { "search_text" } else { "rows" };
+        conditions.push(format!("{source}.id IN ({ids})"));
+    }
+    let predicate = if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") };
+    let mut predicate = append_library_filters(predicate, filters, &mut filter_params);
+    if compact_prompts && tags.is_empty() && !text_search {
+        // 画师键、指定分组和显式行号可能让 SQLite 另建临时表排序长提示词。
+        let indexed = !artist_filter.is_empty() || filters.iter().any(|filter| matches!(
+            filter,
+            LibraryFilter::Group { operator: FilterGroupOperator::Is, group_id: Some(_) }
+        ));
+        compact_prompts = if indexed && conditions.len() + filters.len() == 1 {
+            connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM rows WHERE ({predicate}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),
+                params_from_iter(filter_params.iter()),
+                |row| row.get(0),
+            )?
+        } else {
+            indexed || filters.iter().any(|filter| matches!(
+                filter,
+                LibraryFilter::SelectedImages { row_ids } if row_ids.len() > SMALL_FILTER_LIMIT
+            ))
+        };
+    }
     if let Some(id) = search_id.filter(|_| exact_only) {
         predicate = format!("({predicate}) AND rows.id = {id}");
     } else if text_search {
-        prepare_search_text(connection)?;
-        create_filtered_rows_table(connection, "temp.query_search_matches")?;
-        let compact_parameter = filter_params.len() + 1;
-        let match_parameter = |parameter| SEARCH_COLUMNS.iter()
-            .map(|c| format!("INSTR(search_text.{c}, ?{parameter}) > 0"))
-            .collect::<Vec<_>>().join(" OR ");
-        let mut full = match_parameter(compact_parameter);
-        if let Some(id) = search_id {
-            full = format!("rows.id = {id} OR ({full})");
+        let mut grams = grams.filter(|_| direct && !needs_rows && tags.is_empty());
+        use search_blocks::Scope;
+        let packed = !narrow_tags && search_blocks::prepare(connection)?;
+        if !packed && !narrow_tags {
+            prepare_search_text(connection, grams.as_deref_mut())?;
         }
-        let mut tokens: Vec<&str> = search_lower
-            .split(is_search_separator)
-            .filter(|token| !token.is_empty())
-            .collect();
-        let can_fallback = tokens.len() > 1;
-        tokens.sort_unstable();
-        tokens.dedup();
-        filter_params.push(Value::Text(normalize_search(search)));
-        // Materialize full matches once, before pagination/grouping/dedupe. No
-        // EXISTS probe followed by a second full scan (especially costly on misses).
-        let insert_matches = |search_predicate: &str, values: &[Value]| connection.execute(
-            &format!("INSERT INTO temp.query_search_matches(id)
-                SELECT rows.id FROM main.row_search_v1 AS search_text
-                JOIN rows ON rows.id = search_text.id
-                WHERE ({predicate}) AND ({search_predicate})"),
-            params_from_iter(values.iter()),
-        );
-        let full_count = insert_matches(&full, &filter_params)?;
-        if full_count == 0 && can_fallback {
-            filter_params.pop();
-            let mut parts = Vec::new();
-            for token in &tokens {
-                let parameter = filter_params.len() + 1;
-                parts.push(format!("({})", match_parameter(parameter)));
-                filter_params.push(Value::Text((*token).to_owned()));
+        let matches = if direct {
+            target_table
+        } else {
+            create_filtered_rows_table(connection, "temp.query_search_matches")?;
+            "temp.query_search_matches"
+        };
+        let join = if needs_rows { "JOIN rows ON rows.id = search_text.id" } else { "" };
+        let mut insert_matches = |terms: &[&str]| {
+            if narrow_tags {
+                return search_blocks::find(
+                    connection, matches, terms, search_id, Scope::Filtered(&predicate, &filter_params),
+                );
             }
-            insert_matches(&parts.join(" AND "), &filter_params)?;
+            if packed {
+                if !needs_rows && tags.is_empty() {
+                    return search_blocks::find(connection, matches, terms, search_id, Scope::All);
+                }
+                let pending = "temp.query_text_candidates";
+                create_filtered_rows_table(connection, pending)?;
+                search_blocks::find(connection, pending, terms, search_id, Scope::All)?;
+                let count = connection.execute(
+                    &format!("INSERT INTO {matches}(id) SELECT search_text.id
+                        FROM {pending} AS search_text {join} WHERE ({predicate})"),
+                    params_from_iter(filter_params.iter()),
+                )?;
+                connection.execute_batch("DROP TABLE temp.query_text_candidates")?;
+                return Ok(count);
+            }
+
+            let text: Vec<Value> = terms
+                .iter()
+                .map(|word| Value::Text((*word).to_owned()))
+                .collect();
+            let candidates = match grams.as_deref_mut() {
+                Some(cache) => cache.candidate_clause(connection, &text, search_id)?,
+                None => String::new(),
+            };
+            let mut matched = (1..=terms.len())
+                .map(|i| format!("({})", match_parameter(filter_params.len() + i)))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            if let Some(id) = search_id {
+                matched = format!("search_text.id = {id} OR ({matched})");
+            }
+            connection.execute(
+                &format!("INSERT INTO {matches}(id)
+                    SELECT search_text.id FROM main.row_search_v1 AS search_text {join}
+                    WHERE ({predicate}){candidates} AND ({matched})"),
+                params_from_iter(filter_params.iter().chain(&text)),
+            )
+        };
+        let mut count = insert_matches(&[&normalize_search(search)])?;
+        if count == 0 {
+            let mut tokens: Vec<&str> = search_lower
+                .split(is_search_separator)
+                .filter(|token| !token.is_empty())
+                .collect();
+            if tokens.len() > 1 {
+                tokens.sort_unstable();
+                tokens.dedup();
+                count = insert_matches(&tokens)?;
+            }
         }
-        // All filters are already applied to the materialized IDs.
-        predicate = "rows.id IN (SELECT id FROM temp.query_search_matches)".to_owned();
+        if direct {
+            return Ok(());
+        }
+        let ids = "SELECT id FROM temp.query_search_matches";
+        compact_prompts = compact_prompts && count > SMALL_FILTER_LIMIT;
+        #[cfg(windows)]
+        if compact_prompts && tags.len() <= 1
+            && crate::memory::pressure() == crate::memory::Pressure::Normal
+        {
+            _prompt_read_ahead = super::read_ahead::ReadAhead::start_bounded(
+                connection,
+                (count as u64).saturating_mul(PROMPT_READ_BYTES_PER_MATCH),
+            );
+        }
+        predicate = format!("rows.id IN ({ids})");
         filter_params.clear();
     }
 
@@ -891,6 +1439,11 @@ pub(super) fn populate_filtered_rows(
         .map(|id| format!("MIN(CASE WHEN id = {id} THEN id END)"))
         .unwrap_or_else(|| "NULL".to_owned());
     if group_view {
+        let ungrouped = if !needs_rows && tags.is_empty() && search_lower.is_empty() {
+            UNGROUPED_ROWS
+        } else {
+            "rows.group_id IS NULL"
+        };
         connection.execute(
             &format!(
                 "INSERT INTO {target_table}(id)
@@ -899,7 +1452,7 @@ pub(super) fn populate_filtered_rows(
                  GROUP BY rows.group_id
                  UNION ALL
                  SELECT rows.id FROM rows
-                 WHERE ({predicate}) AND rows.group_id IS NULL"
+                 WHERE ({predicate}) AND {ungrouped}"
             ),
             params_from_iter(filter_params.iter()),
         )?;
@@ -912,7 +1465,20 @@ pub(super) fn populate_filtered_rows(
                 ),
                 params_from_iter(filter_params.iter()),
             )?,
+            DedupeMode::PositivePrompt if compact_prompts => group_filtered_prompts(
+                connection, target_table, &predicate, &filter_params, search_id,
+            )?,
             DedupeMode::PositivePrompt | DedupeMode::Artists | DedupeMode::Vibes => {
+                #[cfg(windows)]
+                let _read_ahead = if dedupe == DedupeMode::PositivePrompt
+                    && !needs_rows
+                    && tags.is_empty()
+                    && search_lower.is_empty()
+                {
+                    super::read_ahead::ReadAhead::start(connection)
+                } else {
+                    None
+                };
                 let (key_expression, _) = dedupe_identity(dedupe).expect("dedupe mode checked");
                 let representative = if dedupe == DedupeMode::Artists {
                     "CASE WHEN rows.id IN (SELECT row_id FROM artist_representatives) THEN rows.id END"
@@ -947,27 +1513,55 @@ pub(super) fn populate_filtered_rows(
     Ok(())
 }
 
-fn create_page_rows(
+fn read_page_rows(
     connection: &Connection,
     source_table: &str,
+    total_count: u64,
     limit: u32,
     offset: i64,
     sort: SortMode,
     query: Option<&RowQuery>,
-) -> Result<(), rusqlite::Error> {
-    let order_by = query_order_sql(sort, query);
+) -> Result<Vec<RowRecord>, DatabaseError> {
+    if offset as u64 >= total_count {
+        return Ok(Vec::new());
+    }
+    create_page_rows_table(connection)?;
+    let (source, order_by) = match sort {
+        SortMode::TimeAsc | SortMode::TimeDesc => (
+            format!("{source_table} AS rows"),
+            query_order_sql(sort, query),
+        ),
+        // Older libraries can have NULL times. The index order is safe when the
+        // earliest time is non-NULL; otherwise keep NULL and '' tied by ID.
+        SortMode::RecentlyUpdated
+            if total_count > u64::from(MAX_PAGE_SIZE)
+                && query.and_then(|q| search_row_id(&q.search)).is_none()
+                && connection.query_row(
+                    "SELECT (SELECT updated_at FROM rows ORDER BY updated_at LIMIT 1) IS NOT NULL",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )? => (
+            format!("rows JOIN {source_table} AS filtered ON filtered.id = rows.id"),
+            "rows.updated_at DESC, rows.id DESC".to_owned(),
+        ),
+        SortMode::RecentlyUpdated => (
+            format!("{source_table} AS filtered CROSS JOIN rows ON rows.id = filtered.id"),
+            query_order_sql(sort, query),
+        ),
+    };
     connection.execute(
         &format!(
-            "INSERT INTO {PAGE_ROWS_TABLE}(ordinal, id)
-             SELECT ROW_NUMBER() OVER (ORDER BY {order_by}), filtered.id
-             FROM {source_table} AS filtered
-             JOIN rows ON rows.id = filtered.id
+            "INSERT INTO {PAGE_ROWS_TABLE}(id)
+             SELECT rows.id FROM {source}
              ORDER BY {order_by}
              LIMIT ?1 OFFSET ?2"
         ),
         params![limit, offset],
     )?;
-    Ok(())
+    let mut rows = query_page_metadata(connection)?;
+    attach_page_tags(connection, &mut rows)?;
+    connection.execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
+    Ok(rows)
 }
 
 fn query_order_sql(sort: SortMode, query: Option<&RowQuery>) -> String {
@@ -1076,10 +1670,11 @@ pub(super) fn attach_page_tags(
         .enumerate()
         .map(|(index, row)| (row.id, index))
         .collect();
+    let join = if rows.len() <= MAX_PAGE_SIZE as usize { "CROSS JOIN" } else { "JOIN" };
     let mut statement = connection.prepare(&format!(
         "SELECT page.id, tags.name
          FROM {PAGE_ROWS_TABLE} AS page
-         JOIN row_tags ON row_tags.row_id = page.id
+         {join} row_tags ON row_tags.row_id = page.id
          JOIN tags ON tags.id = row_tags.tag_id
          ORDER BY page.ordinal, tags.name COLLATE BINARY"
     ))?;
@@ -1094,29 +1689,28 @@ pub(super) fn attach_page_tags(
     Ok(())
 }
 
-/// Tag 筛选谓词。子查询与外层行无关联，SQLite 只物化一次命中行集合，
-/// 避免旧实现对每一行执行相关子查询（万行库下的主要卡顿来源）。
-pub(super) fn filter_predicate(mode: TagMatchMode) -> &'static str {
-    match mode {
-        TagMatchMode::And => {
-            "(SELECT COUNT(*) FROM query_filter_tags) = 0
-             OR rows.id IN (
-                 SELECT row_tags.row_id
-                 FROM row_tags
-                 JOIN tags ON tags.id = row_tags.tag_id
-                 JOIN query_filter_tags ON query_filter_tags.name = tags.name COLLATE BINARY
-                 GROUP BY row_tags.row_id
-                 HAVING COUNT(*) = (SELECT COUNT(*) FROM query_filter_tags))"
-        }
-        TagMatchMode::Or => {
-            "(SELECT COUNT(*) FROM query_filter_tags) = 0
-             OR rows.id IN (
-                 SELECT row_tags.row_id
-                 FROM row_tags
-                 JOIN tags ON tags.id = row_tags.tag_id
-                 JOIN query_filter_tags ON query_filter_tags.name = tags.name COLLATE BINARY)"
-        }
+fn tagged_row_ids(tags: &[String], mode: TagMatchMode, params: &mut Vec<Value>) -> String {
+    // ORDER BY lets SQLite merge the (tag_id, row_id) index streams without sorting.
+    if tags.len() <= 16 {
+        let op = if mode == TagMatchMode::And { " INTERSECT " } else { " UNION " };
+        let selects = tags.iter().map(|tag| {
+            params.push(Value::Text(tag.clone()));
+            format!("SELECT row_id FROM row_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?{})", params.len())
+        }).collect::<Vec<_>>();
+        return format!("{} ORDER BY row_id", selects.join(op));
     }
+
+    params.push(Value::Text(serde_json::to_string(tags).expect("string array")));
+    let mut sql = format!(
+        "SELECT row_id FROM row_tags WHERE tag_id IN (
+             SELECT tags.id FROM json_each(?{}) AS wanted JOIN tags ON tags.name = wanted.value
+         ) GROUP BY row_id",
+        params.len(),
+    );
+    if mode == TagMatchMode::And {
+        sql.push_str(&format!(" HAVING COUNT(*) = {}", tags.len()));
+    }
+    sql
 }
 
 #[cfg(test)]

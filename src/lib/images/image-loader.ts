@@ -1,4 +1,7 @@
-import { usePressure, type Pressure } from "./memory-pressure";
+import { binaryBuffer } from "./binary";
+import { useDisplayPressure, usePressure, type Pressure } from "./memory-pressure";
+
+export { binaryBuffer };
 
 interface CachedImage {
   url: string;
@@ -15,13 +18,13 @@ interface QueuedRequest {
   persistent: boolean;
 }
 
-type ImageFetcher = (rowId: number) => Promise<ArrayBuffer>;
+type ImageFetcher = (rowId: number, ensureCurrent?: () => void) => Promise<ArrayBuffer | Blob>;
 type Budget = readonly [requests: number, entries: number, mebibytes: number];
 type Tier = "overview" | "compact" | "thumbnail" | "gallery" | "detail" | "original" | "material";
 const budgets: Record<Tier, Record<Pressure, Budget>> = {
   overview: { normal: [24, 2400, 24], saving: [8, 800, 10], critical: [2, 160, 3] },
   compact: { normal: [16, 800, 24], saving: [6, 300, 10], critical: [2, 80, 3] },
-  thumbnail: { normal: [6, 360, 64], saving: [2, 120, 24], critical: [1, 60, 10] },
+  thumbnail: { normal: [6, 360, 64], saving: [2, 120, 24], critical: [3, 60, 10] },
   gallery: { normal: [2, 96, 96], saving: [1, 24, 24], critical: [1, 8, 8] },
   detail: { normal: [2, 8, 48], saving: [1, 4, 20], critical: [1, 2, 8] },
   original: { normal: [1, 1, 64], saving: [1, 1, 32], critical: [1, 0, 0] },
@@ -48,6 +51,7 @@ export class ImageLoader {
   readonly #pending = new Map<number, QueuedRequest>();
   readonly #queue: QueuedRequest[] = [];
   readonly #fetch: ImageFetcher;
+  readonly #supportsChunks: boolean;
   readonly #pins = new Map<number, number>();
   readonly #idle = new Set<number>();
   readonly #stopMonitoring: () => void;
@@ -68,17 +72,27 @@ export class ImageLoader {
     tier: Tier = "material",
   ) {
     this.#fetch = fetch;
+    this.#supportsChunks = tier === "original" || tier === "detail" || tier === "gallery";
     this.#mimeType = mimeType;
-    const adapt = (level: Pressure) => {
-      const [requests, entries, mebibytes] = budgets[tier][level];
+    const visible = tier === "thumbnail" || tier === "gallery";
+    const adapt = () => {
+      const level = usePressure.getState();
+      const limits = budgets[tier];
+      const [requests] = limits[visible ? useDisplayPressure.getState() : level];
+      const [, entries, mebibytes] = limits[level];
       this.#maxConcurrentRequests = Math.min(maxConcurrentRequests, requests);
       this.#maxCachedUrls = Math.min(maxCachedUrls, entries);
       this.#maxBytes = mebibytes * 1024 * 1024;
       this.#evict();
       this.#drain();
     };
-    adapt(usePressure.getState());
-    this.#stopMonitoring = usePressure.subscribe(adapt);
+    adapt();
+    const stop = usePressure.subscribe(adapt);
+    const stopDisplay = visible ? useDisplayPressure.subscribe(adapt) : null;
+    this.#stopMonitoring = () => {
+      stop();
+      stopDisplay?.();
+    };
   }
 
   pin(rowId: number): () => void {
@@ -263,18 +277,24 @@ export class ImageLoader {
     }
   }
 
+  #ensureCurrent(request: QueuedRequest): void {
+    const current = this.#pending.get(request.rowId) === request;
+    if (!current || this.#disposed || request.generation !== this.#generation
+      || (!request.persistent && !request.consumers.size && !this.#pins.has(request.rowId))) {
+      if (current) this.#pending.delete(request.rowId);
+      throw new ImageLoadCancelled("图片请求已过期");
+    }
+  }
+
   async #run(request: QueuedRequest): Promise<void> {
     try {
-      const response = await this.#fetch(request.rowId);
-      const buffer = binaryBuffer(response);
-      if (this.#disposed || request.generation !== this.#generation || this.#pending.get(request.rowId) !== request
-        || (!request.persistent && !request.consumers.size && !this.#pins.has(request.rowId))) {
-        request.reject(new ImageLoadCancelled("图片请求已过期"));
-        return;
-      }
-      const blob = this.#mimeType
-        ? new Blob([buffer], { type: this.#mimeType })
-        : new Blob([buffer]);
+      const response = await (this.#supportsChunks
+        ? this.#fetch(request.rowId, () => this.#ensureCurrent(request))
+        : this.#fetch(request.rowId));
+      this.#ensureCurrent(request);
+      const blob = response instanceof Blob
+        ? response
+        : new Blob([binaryBuffer(response)], { type: this.#mimeType });
       const url = URL.createObjectURL(blob);
       this.#cache.set(request.rowId, { url, bytes: blob.size });
       if (!this.#pins.has(request.rowId)) this.#idle.add(request.rowId);
@@ -301,11 +321,4 @@ export class ImageLoader {
       if (image) this.invalidate(oldestRowId, image.url);
     }
   }
-}
-
-export function binaryBuffer(value: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
-  if (value instanceof ArrayBuffer) {
-    return value;
-  }
-  return Uint8Array.from(value).buffer;
 }

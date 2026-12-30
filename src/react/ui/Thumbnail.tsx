@@ -2,35 +2,69 @@ import { memo, useEffect, useRef, useState } from "react";
 import { ImageOff } from "lucide-react";
 import { useProgressiveImage } from "./use-image";
 import { galleryPreviews } from "../../lib/images/progressive-images";
-import { usePressure } from "../../lib/images/memory-pressure";
+import { useDisplayPressure } from "../../lib/images/memory-pressure";
+
+type PreviewViewport = {
+  targets: Map<Element, (visible: boolean) => void>;
+  observer: IntersectionObserver;
+  lastScroll: number;
+  onScroll: () => void;
+};
+const viewports = new WeakMap<Element | Document, PreviewViewport>();
+
+function previewViewport(root: Element | Document): PreviewViewport {
+  const existing = viewports.get(root);
+  if (existing) return existing;
+  const targets = new Map<Element, (visible: boolean) => void>();
+  const viewport: PreviewViewport = {
+    targets,
+    observer: new IntersectionObserver(entries => {
+      for (const entry of entries) targets.get(entry.target)?.(entry.isIntersecting);
+    }, { root }),
+    lastScroll: 0,
+    onScroll: () => { viewport.lastScroll = performance.now(); },
+  };
+  root.addEventListener("scroll", viewport.onScroll, { passive: true });
+  viewports.set(root, viewport);
+  return viewport;
+}
 
 export const Thumbnail = memo(function Thumbnail({ rowId, detail = false, enhanced = false, hasImage = true, alt, className }: { rowId?: number; detail?: boolean; enhanced?: boolean; hasImage?: boolean; alt: string; className?: string }) {
   const root = useRef<HTMLDivElement>(null);
-  const level = usePressure();
+  const level = useDisplayPressure();
   const autoPreview = enhanced && level !== "critical";
   const [readyId, setReadyId] = useState<number | undefined>(() => enhanced && rowId !== undefined && galleryPreviews.cached(rowId) ? rowId : undefined);
   useEffect(() => {
     if (!autoPreview || rowId === undefined || !root.current) return;
-    const scrollRoot = root.current.closest(".r-gallery, .r-section-list");
-    let visible = false;
+    const node = root.current;
+    const scrollRoot = node.closest(".r-gallery, .r-section-list") ?? document;
+    const viewport = previewViewport(scrollRoot);
+    const delay = level === "saving" ? 600 : 200;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const settled = () => {
-      clearTimeout(timer);
-      if (!visible) return;
-      if (galleryPreviews.cached(rowId)) setReadyId(rowId);
-      else timer = setTimeout(() => setReadyId(rowId), level === "saving" ? 600 : 200);
+    const afterScroll = () => {
+      const remaining = viewport.lastScroll + delay - performance.now();
+      if (remaining > 0) timer = setTimeout(afterScroll, remaining);
+      else setReadyId(rowId);
     };
-    const observer = new IntersectionObserver(entries => {
-      visible = entries.some(entry => entry.isIntersecting);
-      if (visible) settled(); else {
-        clearTimeout(timer);
-        // Retain a loaded preview, but release queued work for offscreen cards.
-        if (level !== "normal" || !galleryPreviews.cached(rowId)) setReadyId(undefined);
+    viewport.targets.set(node, visible => {
+      clearTimeout(timer);
+      if (visible) {
+        if (galleryPreviews.cached(rowId)) setReadyId(rowId);
+        else timer = setTimeout(afterScroll, delay);
+      } else if (level !== "normal" || !galleryPreviews.cached(rowId)) {
+        setReadyId(undefined);
       }
-    }, { root: scrollRoot });
-    observer.observe(root.current);
-    scrollRoot?.addEventListener("scroll", settled, { passive: true });
-    return () => { observer.disconnect(); clearTimeout(timer); scrollRoot?.removeEventListener("scroll", settled); };
+    });
+    viewport.observer.observe(node);
+    return () => {
+      clearTimeout(timer);
+      viewport.observer.unobserve(node);
+      viewport.targets.delete(node);
+      if (!viewport.targets.size) {
+        scrollRoot.removeEventListener("scroll", viewport.onScroll);
+        viewports.delete(scrollRoot);
+      }
+    };
   }, [autoPreview, rowId, level]);
   const image = useProgressiveImage(hasImage ? rowId : undefined, detail ? "detail" : autoPreview && readyId === rowId ? "gallery" : "thumbnail");
   return <div ref={root} className={`r-image ${className ?? ""}`} data-image-row={rowId} data-loaded={Boolean(image.url)} onDoubleClick={event => { if (image.error) { event.stopPropagation(); image.retry(); } }}>

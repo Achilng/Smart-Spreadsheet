@@ -1,4 +1,6 @@
-use rusqlite::OptionalExtension;
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{Database, DatabaseError};
 
@@ -33,9 +35,38 @@ pub(crate) fn read_locator(row: &rusqlite::Row<'_>) -> rusqlite::Result<RowImage
     })
 }
 
-impl Database {
-    pub fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
-        self.connection
+#[derive(Debug)]
+pub(crate) struct ImageReader(Connection);
+
+impl ImageReader {
+    pub(crate) fn open(path: &str) -> Option<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = Connection::open_with_flags(path, flags).ok()?;
+        connection.busy_timeout(Duration::ZERO).ok()?;
+        let mode: String = connection.pragma_query_value(None, "journal_mode", |row| row.get(0)).ok()?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return None;
+        }
+        connection.pragma_update(None, "cache_size", -128).ok()?;
+        Some(Self(connection))
+    }
+}
+
+pub(crate) enum ImageQuery<'a> {
+    Main(&'a Database),
+    ReadOnly(&'a ImageReader),
+}
+
+impl ImageQuery<'_> {
+    fn connection(&self) -> &Connection {
+        match self {
+            Self::Main(database) => &database.connection,
+            Self::ReadOnly(reader) => &reader.0,
+        }
+    }
+
+    pub(crate) fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
+        self.connection()
             .query_row(
                 &format!("SELECT {LOCATOR_COLUMNS} FROM rows WHERE id = ?1"),
                 [row_id],
@@ -43,6 +74,45 @@ impl Database {
             )
             .optional()?
             .ok_or(DatabaseError::RowNotFound(row_id))
+    }
+
+    pub(crate) fn row_vibe_reference_count(
+        &self,
+        row_id: i64,
+    ) -> Result<Option<u32>, DatabaseError> {
+        self.connection()
+            .query_row(
+                "SELECT vibe_reference_count FROM rows WHERE id = ?1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(DatabaseError::RowNotFound(row_id))
+    }
+
+    pub(crate) fn row_image_locators(
+        &self,
+        ids: &[i64],
+    ) -> Result<Vec<Option<RowImageLocator>>, DatabaseError> {
+        ids.iter()
+            .map(|&id| match self.row_image_locator(id) {
+                Err(error @ DatabaseError::Sqlite(_)) if matches!(self, Self::ReadOnly(_)) => {
+                    Err(error)
+                }
+                Ok(locator) => Ok(Some(locator)),
+                Err(_) => Ok(None),
+            })
+            .collect()
+    }
+}
+
+impl Database {
+    pub fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
+        ImageQuery::Main(self).row_image_locator(row_id)
+    }
+
+    pub fn row_vibe_reference_count(&self, row_id: i64) -> Result<Option<u32>, DatabaseError> {
+        ImageQuery::Main(self).row_vibe_reference_count(row_id)
     }
 
     pub fn missing_vibe_statuses(&self) -> Result<Vec<RowImageLocator>, DatabaseError> {
@@ -91,27 +161,32 @@ impl Database {
         Ok(())
     }
 
-    pub fn row_vibe_reference_count(
-        &self,
-        row_id: i64,
-    ) -> Result<Option<u32>, DatabaseError> {
-        self.connection
-            .query_row(
-                "SELECT vibe_reference_count FROM rows WHERE id = ?1",
-                [row_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(DatabaseError::RowNotFound(row_id))
-    }
-
     /// 画风签名回填候选：全库行的 id 与正向提示词（无提示词行为 None）。
     pub fn all_row_positive_prompts(&self) -> Result<Vec<(i64, Option<String>)>, DatabaseError> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, positive_prompt FROM rows ORDER BY id")?;
+        self.positive_prompt_batch(i64::MIN, i64::MAX, -1)
+    }
+
+    pub(crate) fn style_signature_scope(&self) -> Result<(usize, i64), DatabaseError> {
+        let (count, last): (i64, i64) = self.connection.query_row(
+            "SELECT (SELECT COUNT(*) FROM rows), COALESCE((SELECT MAX(id) FROM rows), 0)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let total = usize::try_from(count).map_err(|_| DatabaseError::CountOverflow)?;
+        Ok((total, last))
+    }
+
+    pub(crate) fn positive_prompt_batch(
+        &self,
+        first: i64,
+        last: i64,
+        limit: i64,
+    ) -> Result<Vec<(i64, Option<String>)>, DatabaseError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, positive_prompt FROM rows WHERE id BETWEEN ?1 AND ?2 ORDER BY id LIMIT ?3",
+        )?;
         Ok(statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([first, last, limit], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -126,17 +201,38 @@ impl Database {
             .ok_or(DatabaseError::RowNotFound(row_id))
     }
 
-    /// 批量写入画风签名（回填/全量重算使用）。
+    /// 批量写入画风签名。
     pub fn update_style_signatures(
         &mut self,
         signatures: &[(i64, Option<String>)],
     ) -> Result<(), DatabaseError> {
+        self.write_style_signatures(
+            "UPDATE rows SET style_signature = ?2 WHERE id = ?1",
+            signatures.iter().map(|(id, signature)| (id, signature)),
+        )
+    }
+
+    pub(crate) fn update_matching_style_signatures(
+        &mut self,
+        rows: &[(i64, Option<String>, Option<String>)],
+    ) -> Result<(), DatabaseError> {
+        self.write_style_signatures(
+            "UPDATE rows SET style_signature = ?2 WHERE id = ?1 AND positive_prompt IS ?3",
+            rows.iter()
+                .map(|(id, signature, prompt)| (id, signature, prompt)),
+        )
+    }
+
+    fn write_style_signatures<P: rusqlite::Params>(
+        &mut self,
+        sql: &str,
+        rows: impl Iterator<Item = P>,
+    ) -> Result<(), DatabaseError> {
         let transaction = self.connection.transaction()?;
         {
-            let mut update = transaction
-                .prepare("UPDATE rows SET style_signature = ?2 WHERE id = ?1")?;
-            for (row_id, signature) in signatures {
-                update.execute(rusqlite::params![row_id, signature])?;
+            let mut update = transaction.prepare(sql)?;
+            for row in rows {
+                update.execute(row)?;
             }
         }
         transaction.commit()?;

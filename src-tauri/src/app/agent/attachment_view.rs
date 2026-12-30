@@ -3,19 +3,18 @@ use std::io::Cursor;
 use std::sync::Mutex;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage,
-    codecs::jpeg::JpegEncoder,
-};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, codecs::jpeg::JpegEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::AppRuntime;
+use crate::pipeline::png_rows;
 
-const MAX_SOURCE: usize = 32 << 20;
+pub(super) const MAX_SOURCE: usize = 32 << 20;
 const MAX_SIDE: u32 = 16384;
 const MAX_PIXELS: u64 = 32_000_000;
 const MAX_DECODE: u64 = 128 << 20;
+const STREAM_PNG_MIN_BYTES: u64 = 4 << 20;
 const MAX_BASE64: usize = 2 << 20;
 // Concurrent conversations must not each reserve a full decoder working set.
 static RENDER_SLOT: Mutex<()> = Mutex::new(());
@@ -71,7 +70,7 @@ pub fn render_attachment(
         return Err("附件超过大小限制".into());
     }
     let bytes = STANDARD.decode(encoded).map_err(|_| "附件编码无效")?;
-    let (url, mut info) = render_bytes(&bytes, view.detail, view.crop)?;
+    let (url, mut info) = render_bytes(Some(&bytes), view.detail, view.crop)?;
     info["view"] = json!(view);
     Ok((url, info))
 }
@@ -91,23 +90,29 @@ pub fn attachment_preview(
         return Err("附件超过大小限制".into());
     }
     let bytes = STANDARD.decode(encoded).map_err(|_| "附件编码无效")?;
-    render_side(&bytes, side, None).map(|(url, _)| url)
+    render_side(Some(&bytes), side, None).map(|(url, _)| url)
 }
 
 /// One metadata-free JPEG view of an encoded image: whole or cropped, standard or high detail.
-pub(crate) fn render_bytes(bytes: &[u8], detail: Detail, crop_box: Option<Crop>) -> Result<(String, Value), String> {
+pub(super) fn render_bytes(
+    bytes_within_limit: Option<&[u8]>,
+    detail: Detail,
+    crop_box: Option<Crop>,
+) -> Result<(String, Value), String> {
     let side = match detail {
         Detail::Standard => 2000,
         Detail::High => 3072,
     };
-    render_side(bytes, side, crop_box)
+    render_side(bytes_within_limit, side, crop_box)
 }
 
-fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(String, Value), String> {
+fn render_side(
+    bytes_within_limit: Option<&[u8]>,
+    side: u32,
+    crop_box: Option<Crop>,
+) -> Result<(String, Value), String> {
     let _slot = RENDER_SLOT.lock().map_err(|_| "图片处理暂不可用")?;
-    if bytes.len() > MAX_SOURCE {
-        return Err("图片超过大小限制".into());
-    }
+    let bytes = bytes_within_limit.filter(|data| data.len() <= MAX_SOURCE).ok_or("图片超过大小限制")?;
     let format = image::guess_format(&bytes).map_err(|_| "无法识别图片格式")?;
     if !matches!(
         format,
@@ -120,7 +125,7 @@ fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(Strin
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_DECODE);
-    reader.limits(limits);
+    reader.limits(limits.clone());
     let decoder = reader
         .into_decoder()
         .map_err(|_| "图片损坏或超出解码限制")?;
@@ -148,24 +153,59 @@ fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(Strin
     {
         return Err(format!("裁切框必须完整落在原图 {w}×{h} 内（左上为 0,0）"));
     }
-    let image = DynamicImage::from_decoder(decoder).map_err(|_| "图片解码失败")?;
-    let pixels = if crop_box.is_some() {
-        image.crop_imm(crop.x, crop.y, crop.width, crop.height)
-    } else {
-        image
+    let mut thumbnail = None;
+    let mut white = vec![0; crop.width as usize * 3];
+    let mut push = |row: &[u8]| {
+        let thumbnail = thumbnail.get_or_insert_with(|| {
+            png_rows::Thumbnail::rgb(crop.width, crop.height, side)
+        });
+        if row.len() == white.len() {
+            thumbnail.push(row);
+            return;
+        }
+        // Flatten alpha before resizing: invisible source RGB must not appear in the JPEG.
+        let rgb = white.as_chunks_mut::<3>().0;
+        for (&[r, g, b, a], dst) in row.as_chunks::<4>().0.iter().zip(rgb) {
+            *dst = [r, g, b].map(|v| (255 - ((255 - u32::from(v)) * u32::from(a) + 127) / 255) as u8);
+        }
+        thumbnail.push(&white);
     };
-    // Flatten alpha before resizing: invisible source RGB must not appear in the JPEG.
-    let rgba = pixels.into_rgba8();
-    let mut rgb = RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-        let [r, g, b, a] = rgba.get_pixel(x, y).0;
-        Rgb([r, g, b].map(|v| (255 - ((255 - u32::from(v)) * u32::from(a) + 127) / 255) as u8))
-    });
-    drop(rgba);
-    if rgb.width().max(rgb.height()) > side {
-        rgb = DynamicImage::ImageRgb8(rgb)
-            .thumbnail(side, side)
-            .into_rgb8();
+    let mut visit = |y: u32, row: &[u8]| {
+        if (crop.y..crop.y + crop.height).contains(&y) {
+            let channels = row.len() / w as usize;
+            let start = crop.x as usize * channels;
+            push(&row[start..start + crop.width as usize * channels]);
+        }
+    };
+    if format == ImageFormat::Png
+        && decoder.total_bytes() >= STREAM_PNG_MIN_BYTES
+        && let Some(rows) = png_rows::open_with_limits(Cursor::new(bytes), limits)
+            .map_err(|_| "图片解码失败")?
+    {
+        drop(decoder);
+        png_rows::visit_rows(rows, visit).map_err(|_| "图片解码失败")?;
+    } else {
+        let mut image = DynamicImage::from_decoder(decoder).map_err(|_| "图片解码失败")?;
+        if matches!(image, DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_)) {
+            let stride = image.as_bytes().len() / h as usize;
+            for (y, row) in image.as_bytes().chunks_exact(stride).enumerate() {
+                visit(y as u32, row);
+            }
+        } else {
+            if (crop.width, crop.height) != (w, h) {
+                image = image.crop_imm(crop.x, crop.y, crop.width, crop.height);
+            }
+            let rgba = image.into_rgba8();
+            for row in rgba.as_raw().chunks_exact(crop.width as usize * 4) {
+                push(row);
+            }
+        }
     }
+    let mut rgb = thumbnail
+        .ok_or("图片解码失败")?
+        .finish()
+        .map_err(|_| "图片解码失败")?
+        .into_rgb8();
     // A fixed-size writer enforces the wire budget during encoding, not after an unbounded Vec write.
     let mut buf = vec![0; MAX_BASE64 / 4 * 3];
     loop {

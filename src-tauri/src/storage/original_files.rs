@@ -211,7 +211,11 @@ impl DataDirectory {
             parallel::worker_count(total).min(8),
             |_, record| {
                 let check = check_original(&record, false);
-                (record, check)
+                needs_update(&record, &check).then_some((
+                    record.row_id,
+                    record.original_missing,
+                    check,
+                ))
             },
             |completed| {
                 if completed % step == 0 || completed == total {
@@ -225,16 +229,14 @@ impl DataDirectory {
         );
 
         let mut updates = Vec::new();
-        for (record, check) in checks {
+        for (row_id, was_missing, check) in checks.into_iter().flatten() {
             match &check {
                 OriginalCheck::Found { moved: true, .. } => outcome.relinked += 1,
-                OriginalCheck::Found { .. } if record.original_missing => outcome.recovered += 1,
-                OriginalCheck::Missing if !record.original_missing => outcome.newly_missing += 1,
+                OriginalCheck::Found { .. } if was_missing => outcome.recovered += 1,
+                OriginalCheck::Missing if !was_missing => outcome.newly_missing += 1,
                 _ => {}
             }
-            if needs_update(&record, &check) {
-                updates.extend(check.into_update(record.row_id));
-            }
+            updates.extend(check.into_update(row_id));
         }
         database.apply_original_file_updates(&updates)?;
         outcome.processed = total;

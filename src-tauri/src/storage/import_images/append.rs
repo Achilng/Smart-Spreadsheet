@@ -1,6 +1,7 @@
 use super::files::{move_rejected_image, validate_rejected_directory};
 use super::metadata::{
-    MetadataInspection, ParsedImage, ProcessImageContext, build_new_row, inspect_metadata,
+    MetadataInspection, ProcessImageContext, build_new_row, finish_perceptual_hashes,
+    inspect_metadata, stage_source,
 };
 use super::progress::ProgressReporter;
 use super::source::{prepare_source, source_identity_root};
@@ -13,7 +14,6 @@ use crate::db::{
 use crate::pipeline::scan::{SourceImage, collect_png_files};
 use crate::pipeline::{cancel, parallel};
 use crate::storage::content_hash::sha256_file;
-use crate::storage::perceptual_hash::compute_phash;
 use crate::storage::{
     DataDirectory, OriginalCheck, StagingDir, StorageError, canonical_display_path,
     check_original, read_file_id,
@@ -21,6 +21,7 @@ use crate::storage::{
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 impl DataDirectory {
     /// 从 PNG 文件夹、单个 PNG 或 zip/7z/rar 压缩包追加导入图片元数据。
@@ -125,7 +126,7 @@ impl DataDirectory {
                 _ => file_identity(&format!("{scan_root_display}\\{}", image.relative_path)),
             }
         };
-        let identities: Vec<String> = images.iter().map(identity_for).collect();
+        let mut identities: Vec<String> = images.iter().map(identity_for).collect();
 
         let mut database = self.open_database()?;
         let artist_prefix_enabled = database.auto_artist_prefix_on_import()?;
@@ -159,25 +160,23 @@ impl DataDirectory {
         }
 
         // 拆分已存在与新增：已存在的行只带身份键与变化检测字段，不读元数据。
-        let mut indexed_rows: Vec<(usize, NewRow)> = Vec::with_capacity(images.len());
-        let mut metadata_jobs: Vec<(usize, SourceImage)> = Vec::new();
-        for (index, (image, identity)) in images.iter().zip(&identities).enumerate() {
+        let mut skipped_rows = Vec::with_capacity(existing.len());
+        let mut metadata_jobs = Vec::with_capacity(images.len() - existing.len());
+        for (index, (image, identity)) in images.into_iter().zip(&mut identities).enumerate() {
             let ordinal = u32::try_from(index + 1).map_err(|_| DatabaseError::RowCountOverflow)?;
             if existing.contains(identity) {
-                indexed_rows.push((
-                    index,
-                    NewRow {
-                        source_ordinal: ordinal,
-                        identity: identity.clone(),
-                        source_size: i64::try_from(image.size).ok(),
-                        source_mtime: image.modified_nanos,
-                        ..NewRow::default()
-                    },
+                skipped_rows.push((
+                    ordinal,
+                    std::mem::take(identity),
+                    image.size,
+                    image.modified_nanos,
+                    None,
                 ));
             } else {
-                metadata_jobs.push((index, image.clone()));
+                metadata_jobs.push((index, image));
             }
         }
+        drop(existing);
 
         // 身份键全新的图片先读取 metadata；异常图片不进入数据库候选，也不参与内容去重。
         // 各并行阶段支持用户取消：取消只发生在写库之前，不会留下半截数据。
@@ -202,7 +201,7 @@ impl DataDirectory {
         let mut hash_jobs = Vec::new();
         for (index, inspection) in inspected {
             match inspection {
-                MetadataInspection::Valid(image) => hash_jobs.push((index, *image)),
+                MetadataInspection::Valid(image) => hash_jobs.push((index, image)),
                 MetadataInspection::Rejected(image) => rejected.push(image),
             }
         }
@@ -229,71 +228,68 @@ impl DataDirectory {
             },
         )
         .ok_or(ImageImportError::Cancelled)?;
-        let candidate_hashes = hashed
-            .iter()
-            .filter_map(|(_, _, hash)| hash.clone())
-            .collect::<Vec<_>>();
-        let mut seen_content: HashSet<String> =
-            database.existing_content_hashes(&candidate_hashes)?;
-        let library_hashes = seen_content.clone();
+        let library_hashes = {
+            let candidate_hashes = hashed
+                .iter()
+                .filter_map(|(_, _, hash)| hash.clone())
+                .collect::<Vec<_>>();
+            database.existing_content_hashes(&candidate_hashes)?
+        };
+        let mut seen_in_batch = HashSet::new();
+
         // 和库里已有图片内容相同、但那张图的原图已经找不到时，这张就是它的原图：
         // 写库前把原图位置更新到这里（只改位置，不动提示词、TAG、备注）。
         let mut relink_candidates: Vec<(PathBuf, String, i64, Option<i64>, String)> = Vec::new();
-        let mut new_jobs: Vec<(usize, ParsedImage, Option<String>)> = Vec::new();
+        let mut new_jobs = Vec::new();
         for (index, image, content_hash) in hashed {
-            let duplicate = content_hash
+            let library_hash = content_hash
                 .as_ref()
-                .is_some_and(|hash| !seen_content.insert(hash.clone()));
+                .filter(|hash| library_hashes.contains(*hash));
+            let duplicate = library_hash.is_some()
+                || content_hash
+                    .as_ref()
+                    .is_some_and(|hash| !seen_in_batch.insert(hash.clone()));
             if duplicate {
                 if source_type == SourceType::Folder
-                    && let Some(hash) = content_hash.as_ref()
-                    && library_hashes.contains(hash)
+                    && let Some(hash) = library_hash
                 {
                     relink_candidates.push((
-                        image.source.absolute_path.clone(),
+                        image.source.absolute_path,
                         format!("{scan_root_display}\\{}", image.source.relative_path),
                         i64::try_from(image.source.size).unwrap_or(i64::MAX),
                         image.source.modified_nanos,
                         hash.clone(),
                     ));
                 }
-                indexed_rows.push((
-                    index,
-                    NewRow {
-                        source_ordinal: u32::try_from(index + 1)
-                            .map_err(|_| DatabaseError::RowCountOverflow)?,
-                        identity: identities[index].clone(),
-                        source_size: i64::try_from(image.source.size).ok(),
-                        source_mtime: image.source.modified_nanos,
-                        content_hash,
-                        ..NewRow::default()
-                    },
+                skipped_rows.push((
+                    u32::try_from(index + 1).map_err(|_| DatabaseError::RowCountOverflow)?,
+                    std::mem::take(&mut identities[index]),
+                    image.source.size,
+                    image.source.modified_nanos,
+                    content_hash,
                 ));
             } else {
                 new_jobs.push((index, image, content_hash));
             }
         }
+        drop(seen_in_batch);
+        drop(library_hashes);
 
-        // 并行计算感知哈希，再串行构建行（Archive 需要文件操作）。
-        let phash_total = new_jobs.len();
-        reporter.emit(ImageImportStage::PerceptualHashing, 0, phash_total, true);
-        let phash_jobs: Vec<PathBuf> = new_jobs
-            .iter()
-            .map(|(_, img, _)| img.source.absolute_path.clone())
-            .collect();
-        let phashes = parallel::parallel_map_cancellable(
-            phash_jobs,
-            parallel::worker_count(phash_total),
-            cancel::flag(),
-            |_, path| compute_phash(&path).ok(),
-            |completed| {
-                reporter.emit(
-                    ImageImportStage::PerceptualHashing,
-                    completed,
-                    phash_total,
-                    completed == phash_total,
-                );
-            },
+        let mut rows = Vec::with_capacity(skipped_rows.len() + new_jobs.len());
+        for (source_ordinal, identity, size, source_mtime, content_hash) in skipped_rows {
+            rows.push(NewRow {
+                source_ordinal,
+                identity,
+                source_size: i64::try_from(size).ok(),
+                source_mtime,
+                content_hash,
+                ..NewRow::default()
+            });
+        }
+
+        finish_perceptual_hashes(
+            new_jobs.iter_mut().map(|(_, image, _)| image.as_mut()),
+            &reporter,
         )
         .ok_or(ImageImportError::Cancelled)?;
 
@@ -304,37 +300,46 @@ impl DataDirectory {
             scan_root_display: &scan_root_display,
             staging_root: staging.path(),
         };
-        // 落位副本是纯串行文件复制，大批量导入时耗时可观：
-        // 逐张响应取消（staging 由 Drop 清理），并让进度条走 Copying 阶段。
         let copy_total = new_jobs.len();
-        reporter.emit(ImageImportStage::Copying, 0, copy_total, true);
-        for (copied, ((index, image, content_hash), perceptual_hash)) in
-            new_jobs.into_iter().zip(phashes).enumerate()
-        {
+        let first_failure = AtomicUsize::new(copy_total);
+        let stage = ImageImportStage::Copying;
+        reporter.emit(stage, 0, copy_total, true);
+        let file_ids = parallel::parallel_map_cancellable(
+            new_jobs.iter().map(|(_, image, _)| &image.source).collect(),
+            parallel::worker_count(copy_total).min(4),
+            cancel::flag(),
+            |index, source| {
+                if index >= first_failure.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let result = stage_source(source, &process_context);
+                if result.is_err() {
+                    first_failure.fetch_min(index, Ordering::Relaxed);
+                }
+                result
+            },
+            |copied| {
+                if first_failure.load(Ordering::Relaxed) == copy_total {
+                    reporter.emit(stage, copied, copy_total, copied == copy_total);
+                }
+            },
+        )
+        .ok_or(ImageImportError::Cancelled)?;
+        for ((index, image, content_hash), file_id) in new_jobs.into_iter().zip(file_ids) {
             if cancel::is_requested() {
                 return Err(ImageImportError::Cancelled);
             }
-            let row = build_new_row(
-                image,
-                &identities[index],
+            rows.push(build_new_row(
+                *image,
+                std::mem::take(&mut identities[index]),
                 index,
                 &process_context,
                 content_hash,
-                perceptual_hash,
-            )?;
-            indexed_rows.push((index, row));
-            reporter.emit(
-                ImageImportStage::Copying,
-                copied + 1,
-                copy_total,
-                copied + 1 == copy_total,
-            );
+                file_id?,
+            ));
         }
-        indexed_rows.sort_by_key(|(index, _)| *index);
-        let rows = indexed_rows
-            .into_iter()
-            .map(|(_, row)| row)
-            .collect::<Vec<_>>();
+        drop(identities);
+        rows.sort_unstable_by_key(|row| row.source_ordinal);
 
         let files_root = self.files_path();
         let has_staged_files = fs::read_dir(staging.path())?.next().is_some();
@@ -378,6 +383,7 @@ impl DataDirectory {
             fs::rename(staging.path(), &target)
                 .map_err(|error| format!("无法落位批次文件目录 {}: {error}", target.display()))
         })?;
+        drop(rows);
         let rule_execution = database
             .execute_automation_rules(RuleExecutionTrigger::Import, &outcome.added_row_ids)
             .unwrap_or_else(|error| {

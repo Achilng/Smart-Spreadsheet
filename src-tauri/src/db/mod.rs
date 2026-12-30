@@ -35,7 +35,10 @@ mod original_files;
 mod prompt_edit;
 mod query;
 mod quick_edit;
+#[cfg(windows)]
+mod read_ahead;
 mod search;
+mod search_blocks;
 mod settings;
 mod tags;
 mod tag_history;
@@ -51,15 +54,17 @@ pub use compare::{
 };
 pub use delete::DeleteOutcome;
 pub use export::ExportRow;
-pub use groups::GroupSummary;
+pub use groups::{GroupChanges, GroupEdit, GroupSummary};
 pub use hashes::ContentHashCandidate;
 pub use history::MutableRowState;
 pub use image_updates::{ExistingImageTarget, ExistingImageUpdate};
 pub use images::RowImageLocator;
+pub(crate) use images::{ImageQuery, ImageReader};
 pub use original_files::{OriginalFileRecord, OriginalFileUpdate};
 pub use library_filters::*;
 pub use migrations::CURRENT_SCHEMA_VERSION;
 pub use prompt_edit::{PromptEditResult, SinglePromptEditResult};
+pub(crate) use prompt_edit::{PromptChanges, PromptEdit, PromptEditWithHistory};
 pub use query::{
     DedupeCluster, DedupeMode, MAX_PAGE_SIZE, RowPage, RowQuery, RowRecord, SortMode, TagMatchMode,
     TagSummary,
@@ -111,6 +116,8 @@ pub enum DatabaseError {
     CountOverflow,
     #[error("不存在的行 ID: {0}")]
     RowNotFound(i64),
+    #[error("图片 #{0} 的提示词或画师已更改，本次操作未修改任何行")]
+    PromptEditConflict(i64),
     #[error("图片的画师串已改变，请刷新后重新设置代表图")]
     ArtistStringChanged,
     #[error("没有画师串的图片不能设为代表图")]
@@ -127,6 +134,8 @@ pub enum DatabaseError {
     EmptyGroupName,
     #[error("不存在的分组 ID: {0}")]
     GroupNotFound(i64),
+    #[error("图片或分组已变更，无法完成分组操作，请刷新后重试。")]
+    GroupStateChanged,
 }
 
 #[derive(Debug)]

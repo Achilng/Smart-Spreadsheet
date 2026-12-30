@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, LayoutGrid, List } from "lucide-react";
 import type { GroupSummary } from "../../../lib/api";
 import { errorText } from "../../../lib/utils/format";
-import { orderedGroups, loadGroupMembers, loadGroups, renameExistingGroup, syncGroups, toggleGroup, useGroups } from "../../state/groups";
+import { orderedGroups, loadGroupMembers, loadGroups, renameExistingGroup, showGroupPages, syncGroups, toggleGroup, useGroups } from "../../state/groups";
 import { hasActiveFilters, useLibrary, useRows } from "../../state/library";
 import { runTask, useTasks } from "../../state/tasks";
 import { Button, Input, Menu, Modal, SearchField, Segmented, Select, type MenuItem } from "../../ui/controls";
@@ -70,10 +70,11 @@ export function GroupBrowseView({ filtersOpen, onFilters }: { filtersOpen: boole
     {groups.error && <div className="r-group-status" role="alert"><p className="r-group-error">加载失败：{groups.error}</p><Button onClick={() => void loadGroups()}>重试</Button></div>}
     {groups.loading && !groups.list.length && <p className="r-group-status" role="status">正在加载分组…</p>}
     {albumOpen ? <AlbumGallery albumKey={opened} key={JSON.stringify([directory, positionKey])} positionKey={positionKey}
-      data={groups.members[opened]} scope="groups" onLoad={page => void loadGroupMembers(opened, page)} /> :
+      data={groups.members[opened]} scope="groups" onLoad={page => void loadGroupMembers(opened, page)}
+      onVisiblePages={pages => showGroupPages(opened, pages)} /> :
     <SectionList key={`${directory}:${positionKey}`} positionKey={positionKey} loading={groups.loading || groups.expanded.some(key => !groups.members[key] || groups.members[key].loading)} version={groups.version}>
       {!albumOpen && !sorted.length && !showUngrouped && !groups.loading && !groups.error && <p className="r-group-status">{hasActiveFilters(query) || search.trim() ? "没有符合筛选条件的分组。" : "暂无图片分组。"}</p>}
-      {shelf ? <GroupAlbumShelf groups={sorted} ungroupedCount={showUngrouped ? groups.ungroupedCount : 0} version={groups.version} onOpen={openAlbum} menuFor={albumActions} /> : <SectionBrowseList sections={sections} scope="groups" />}
+      {shelf ? <GroupAlbumShelf groups={sorted} ungroupedCount={showUngrouped ? groups.ungroupedCount : 0} version={groups.version} onOpen={openAlbum} menuFor={albumActions} /> : <SectionBrowseList sections={sections} scope="groups" showPages={showGroupPages} />}
     </SectionList>}
     </FilterLayout>
     <GroupManageDialog open={managing} onOpenChange={setManaging} /><DeleteGroupDialog group={deleting} onClose={() => setDeleting(null)} /><MergeGroupDialog group={merging} onClose={() => setMerging(null)} />
