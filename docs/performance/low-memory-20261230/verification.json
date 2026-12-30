@@ -1,0 +1,574 @@
+{
+  "base": "731fa12a9380bd9ed344d974398c929571bab536",
+  "application_revision": "110c4228b2bb9231ad095a012e45ec87ceb83e07",
+  "application_validation_280e714": {
+    "production": {
+      "command": "cargo build --release --locked --offline --bin smart-spreadsheet --features tauri/custom-protocol -j 1",
+      "time_with_queue": "22m 39s",
+      "artifact": {
+        "name": "built-280e714.exe",
+        "sha256": "be9bb04b664848eca1d77fdca3dfa9261991d1048d9cd13109258ece840b345e",
+        "bytes": 37803520,
+        "qa_identifier": false,
+        "dev_url": false
+      },
+      "launched": false
+    },
+    "isolated_desktop": {
+      "command": "cargo build --release --locked --offline --bin smart-spreadsheet -j 1 --config profile.release.package.smart-spreadsheet.debug-assertions=true",
+      "time_with_queue": "9m 20s",
+      "artifact": {
+        "name": "private-app.exe",
+        "sha256": "684b0951e11d25a1305cdc8808c8d6f16a2708a74c68626e1b5531e1753eeb34",
+        "bytes": 38745600,
+        "qa_identifier": true,
+        "dev_url": true
+      },
+      "launched": true,
+      "profile": "isolated, hidden, locally served dist"
+    },
+    "rust": {
+      "library": {
+        "passed": 316,
+        "ignored": 3,
+        "filtered": 0,
+        "failed": 0
+      },
+      "ignored_run_separately": {
+        "passed": 3,
+        "ignored": 0,
+        "filtered": 316,
+        "failed": 0
+      }
+    },
+    "frontend": {
+      "build": {
+        "typecheck": "pass",
+        "bundle": "pass"
+      },
+      "unit": {
+        "passed": 51,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "earlier_checks": {
+      "webBefore2": {
+        "typecheck": "pass",
+        "bundle": "pass"
+      },
+      "unitFinal": {
+        "passed": 51,
+        "failed": 0,
+        "skipped": 0
+      },
+      "webFinal": {
+        "typecheck": "pass",
+        "bundle": "pass"
+      },
+      "rustTests": {
+        "passed": 316,
+        "ignored": 3,
+        "filtered": 0,
+        "failed": 0
+      },
+      "ignoredFirst": {
+        "passed": 3,
+        "ignored": 0,
+        "filtered": 316,
+        "failed": 0
+      }
+    }
+  },
+  "excluded_or_repeated": {
+    "media_port": "In readerPairs64, 8 complete windows were validated before the next WebView2 debugging port was released. readerSix64 keeps these eight captures and adds the remaining four in the originally scheduled order. The interrupted attempt did not launch a window.",
+    "deskMillionBase": "The first WebView2 connection succeeded before navigation to the test origin. No query was run. Waited for the specific loopback page and used a new profile for deskMillionReference.",
+    "gridProbe + appSmokeBase": "The first automation used an older count format or shortcut. The previous version did not reach the expected UI state (90 s wait in appSmokeBase). Updated automation used the reverted UI.",
+    "gridAB": "The script waited for the search input for 60 s. Isolated host could reuse stale HTML between builds. Forced fresh HTML and verified entry identity before collecting comparisons.",
+    "material_gallery": "Partial run triggered a host memory guard. Repeated all 72 runs for this workload.",
+    "vibePaired": "7 completed windows. Next startup timed out waiting for the first thumbnail before lookup timing. Cause undetermined. Replaced with 12 independent launches in vibeFresh.",
+    "massFiltered64": "First attempt stopped at the harness cap allowlist before the initial measurement. The running child had loaded the older allowlist while its source file was updated. Repeat in a new profile as massLimit64.",
+    "serial_waits": "The one-million-row fixture generation held the single benchmark slot for over 30 minutes including queue time. pageNearby, pageMixed and pageFinal had completed 0, 3 and 4 pairs. The next pair timed out in the queue before launching. Resumed with the remaining pair numbers in the original order.",
+    "pageSmoke": "Initial check included offscreen overscan. The actual viewport retained all 35 cards.",
+    "pageBack": "A fixed 12-page layout conflicted with baseline trimming on a new page. Used original source in pageMatch instead.",
+    "pageWarm": "One card differed by 1 CSS pixel at the initial ready frame. Record both the ready frame and the settled layout in the repeated trials.",
+    "layersNormal": "First attempt stopped at an empty Playwright style element before any styles were measured. Subsequent control and pressure samples used a nonempty placeholder."
+  },
+  "artifact": {
+    "evidence_zip_sha256": "b883590deade0ed4b6c475f91d8d83189d6484020736bff48dbb0048eee8eca3",
+    "entries": 2874,
+    "replay_sha256": "91f447c9f88748bde497841f178decf00d04fc9879512e4e743cf99332ab9add",
+    "results_sha256": "52e7358585c517f80991fa150c82ff408c49c78c9add2bd412b6524f85bcca32",
+    "decisions_sha256": "2aa011cb3ce46c0b0c234709bab8597a33cd7706c5adfcbb26575d0ec9a8f1c9",
+    "decision_rows": 268,
+    "extracted_scripts_verified": [
+      "proofDone",
+      "proofWin",
+      "coreRun",
+      "depthRun",
+      "depthNative",
+      "depthCheck",
+      "depthOSCheck",
+      "coreFinal",
+      "windowsRun",
+      "coreRelease",
+      "windowsCheck"
+    ],
+    "script_sha256": {
+      "replay/build.py": "1cf0217bc2eeb40d153e5967520570a3f98def8f61a317626887e6766b0420e0",
+      "records/proofDone/build.py": "19703ef057da5c14769da8e91dfa8857ebf29354fd1a08a4bcfaeaf227ee7ee8",
+      "replay/checks.rs": "b152ea6015a772e972138dec1d991572b2ae9c96a4bae4f04f7118343de8198a",
+      "replay/exercise.rs": "74f9099a2395011288040bb4e0258b94ecf364adf3c162a32df9a45a0c1ffd9a",
+      "replay/fixtures.py": "15b51842c4d7d27a8fd125064c977905c4d174803fcf33d7567650dc85fe962d",
+      "replay/fixtures16.py": "5acbb43547afcbab5a0db059156f025c49704697776c21826d20ee80a76f1def",
+      "replay/integrated.py": "4fa949ec23b9a8814271a832c65822354e76bc1cd36a5652cd9a61c817902dcc",
+      "records/proofDone/integrated.py": "bb0441231b736ae1c55226979e5aee0529c2406a244af74edbe97f14fd2fac75",
+      "replay/job.py": "d85e743597aa2435619ee63763b1f87d85c6f7209b8650140f13b6fbd382ae24",
+      "replay/measure.py": "29266c536f9e098a2d7c5c27b3bca396df387934939adcd4a417030685a0eefe",
+      "replay/prompt_driver.rs": "888bd11c48700c397fbfea8d0e84e78df725f6c82e54ba6022f9d0f511c0607a",
+      "replay/replay_prompts.py": "ddedd719b6102a279e411612a752e622eb971e3af15be552967053071e5402df",
+      "replay/stats.py": "a4fb0d009db3e850611d7c973ec39e46961ad65ba83e823a476ce2e799d6d9ee",
+      "replay/totals.py": "46c3de23cc9863c124a0c677295966911a5d7e8cd38c1777930fc80681a9e87b"
+    }
+  },
+  "application_validation_bb5d20e": {
+    "artifact": {
+      "name": "paged-app.exe",
+      "sha256": "b83dcf7706496aadcbc28da1bb9f1dad4d476affcbb06ec614fcac2c6e162ad8",
+      "bytes": 38697984,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "16m 38s",
+    "library": {
+      "passed": 316,
+      "ignored": 3,
+      "filtered": 0,
+      "failed": 0
+    },
+    "ignored_run_separately": {
+      "passed": 3,
+      "ignored": 0,
+      "filtered": 316,
+      "failed": 0
+    }
+  },
+  "isolated_desktop_deep": {
+    "artifact": {
+      "name": "deep-app.exe",
+      "sha256": "c34e8f848ee134fc34f5a0dc7392648df31bba3530305534b99373e3979a1ff7",
+      "bytes": 39529472,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "17m 50s"
+  },
+  "isolated_desktop_packaged": {
+    "artifact": {
+      "name": "packaged-app.exe",
+      "sha256": "12691d63a83af07d71ff0e7068fc398ca218e9528423f57ac4ca8ecb581cf455",
+      "bytes": 40498688,
+      "qa_identifier": true,
+      "origin": "http://tauri.localhost"
+    },
+    "time_with_queue": "9m 07s",
+    "revision": "3e1ac840000fec8a2af89306c10788282b47a2ef"
+  },
+  "isolated_desktop_compact": {
+    "artifact": {
+      "name": "compact-app.exe",
+      "sha256": "8185962f488fd08de6def46cbc9fcaa0c06c2ff05be97e5f81cfa399349e8d6d",
+      "bytes": 39786496,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 10s",
+    "revision": "4d3dc62b84b0a3bb8cf69a0cd79c4127fa9e0a20"
+  },
+  "isolated_desktop_stage": {
+    "artifact": {
+      "name": "stage-app.exe",
+      "sha256": "1cfd18fc2e79e637229ae6e489210115fbacd139c445cda84c9740cd9dc3e9d5",
+      "bytes": 39812096,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 06s",
+    "revision": "8dd22ec21d4db1842474e06fe6e814df8f10af43"
+  },
+  "isolated_desktop_inspect": {
+    "artifact": {
+      "name": "inspect-app.exe",
+      "sha256": "0d9aa541ebb6ef3528aaabf1b501fb98bebcbd295da5c3c3d441cae2e714f774",
+      "bytes": 40043008,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 06s",
+    "unit": {
+      "passed": 51,
+      "failed": 0,
+      "skipped": 0
+    },
+    "web": {
+      "typecheck": "pass",
+      "bundle": "pass"
+    }
+  },
+  "isolated_desktop_media": {
+    "artifact": {
+      "name": "media-app.exe",
+      "sha256": "cafa74289989bcdc0d8fe43c22ef9ab97b3c289cd0ab5504776a403506898fc5",
+      "bytes": 38968320,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "12m 21s",
+    "unit": {
+      "passed": 51,
+      "failed": 0,
+      "skipped": 0
+    },
+    "web": {
+      "typecheck": "pass",
+      "bundle": "pass"
+    }
+  },
+  "isolated_desktop_b11d422": {
+    "artifact": {
+      "name": "reader-app.exe",
+      "sha256": "4f230616b30891f8a759b67637ee9921900c58f49e2f36b7196821f774c24b70",
+      "bytes": 38797824,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "8m 57s"
+  },
+  "isolated_desktop_characters": {
+    "artifact": {
+      "name": "char-app.exe",
+      "sha256": "086b1ff71ccfda92e471d518ef37654708deaaeabdf6f31c21996d67efd5906c",
+      "bytes": 38802432,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 51s"
+  },
+  "isolated_desktop_mapped": {
+    "artifact": {
+      "name": "mapped-app.exe",
+      "sha256": "c8c483cb632896128c2a788fc2c733a950f32ff268569f8176fd616b1e7df112",
+      "bytes": 38968320,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "12m 31s"
+  },
+  "isolated_desktop_handoff": {
+    "artifact": {
+      "name": "handoff-app.exe",
+      "sha256": "d4f1d96259c17e4d2bfc623422dab38191745a68ea33e3df9400db91bb4c2a6f",
+      "bytes": 39186944,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 56s"
+  },
+  "isolated_desktop_spool": {
+    "artifact": {
+      "name": "spool-app.exe",
+      "sha256": "919bbade3adae457382c9fef1ed1e6d3e71a6399458cd5dc3f86f6f1937c8d35",
+      "bytes": 39185920,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 47s"
+  },
+  "isolated_desktop_sealed": {
+    "artifact": {
+      "name": "sealed-app.exe",
+      "sha256": "0056dbb90964294e52bfe0a3df1bd7c7c17df46b7c0323e6f980084ab5f6ebaf",
+      "bytes": 39182848,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "10m 49s"
+  },
+  "isolated_desktop_chunks": {
+    "artifact": {
+      "name": "chunks-app.exe",
+      "sha256": "9673697c46a3d08ffc56ed5b37f3f327a2a5f079e7cf7397ebb65d0c67777b95",
+      "bytes": 38519808,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 10s"
+  },
+  "isolated_desktop_rescue": {
+    "artifact": {
+      "name": "rescue-app.exe",
+      "sha256": "b6c24382f3de05078dcc10f390adc3a4a89fd64a5b371818244d907eac8a2aee",
+      "bytes": 38711296,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 08s"
+  },
+  "isolated_desktop_stride": {
+    "artifact": {
+      "name": "stride-app.exe",
+      "sha256": "84645400342aa5caab4b074e01e417a479991062499081fb7d32650473fd5d62",
+      "bytes": 38711296,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 29s"
+  },
+  "isolated_desktop_preview": {
+    "artifact": {
+      "name": "preview-app.exe",
+      "sha256": "9a0e4b69364737b4fb1838adca31dc8992e3ce27693f2599dfce34ad5a63a507",
+      "bytes": 38518272,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "8m 57s"
+  },
+  "isolated_desktop_shared": {
+    "artifact": {
+      "name": "shared-app.exe",
+      "sha256": "ee43d3d23545ae5577613c5ca2c7e158a76e3cfc501064fc023570ec018010af",
+      "bytes": 38783488,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "25m 16s"
+  },
+  "isolated_desktop_bridge": {
+    "artifact": {
+      "name": "bridge-app.exe",
+      "sha256": "388a2976ebb66c76de8eb4f420bffe3987c925eed4b4afe15a6cd2351844d5ce",
+      "bytes": 38899200,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 00s"
+  },
+  "isolated_desktop_display": {
+    "artifact": {
+      "name": "display-app.exe",
+      "sha256": "6b9cf2e886b12613ef96c00093c486d42326800b06530b8a45a994a52249577b",
+      "bytes": 39052800,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 03s"
+  },
+  "isolated_desktop_bands": {
+    "artifact": {
+      "name": "bands-app.exe",
+      "sha256": "584ca7920426ee6b501e8f2040c8ccf1ec77af9cb1b9299d03981c5256976743",
+      "bytes": 39172608,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "8m 59s"
+  },
+  "isolated_desktop_cached": {
+    "artifact": {
+      "name": "cached-app.exe",
+      "sha256": "78fba4221b8d2cab346c47bb60bd06f22f8a0c9940ca15286330599d228942ab",
+      "bytes": 39725056,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 45s"
+  },
+  "isolated_desktop_refined": {
+    "artifact": {
+      "name": "refined-app.exe",
+      "sha256": "c241b7caa164aba1ac53ec9cb88aa3fe17766ae9d452cb072b27464de45c6e1e",
+      "bytes": 39756288,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 53s"
+  },
+  "isolated_desktop_embedded": {
+    "artifact": {
+      "name": "embedded-app.exe",
+      "sha256": "17e8b79b1bc4561e8a8b98a7337bb734ff89dbc667edc52d9975ca95f62c0887",
+      "bytes": 40160768,
+      "qa_identifier": true,
+      "origin": "http://tauri.localhost"
+    },
+    "time_with_queue": "9m 03s"
+  },
+  "isolated_desktop_narrow": {
+    "artifact": {
+      "name": "narrow-app.exe",
+      "sha256": "748f12ef38b6e5bdafd8908e54fb54d129b9ff7b65bc8d80c7cf17479524a3f3",
+      "bytes": 39264256,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "9m 19s"
+  },
+  "isolated_desktop_bb5d20e": {
+    "artifact": {
+      "name": "paged-app.exe",
+      "sha256": "b83dcf7706496aadcbc28da1bb9f1dad4d476affcbb06ec614fcac2c6e162ad8",
+      "bytes": 38697984,
+      "qa_identifier": true,
+      "dev_url": true
+    },
+    "time_with_queue": "16m 38s"
+  },
+  "application_validation_final": {
+    "production": {
+      "command": "cargo build --release --locked --offline --bin smart-spreadsheet --features tauri/custom-protocol -j 1",
+      "time_with_queue": "8m 36s",
+      "artifact": {
+        "name": "smart-spreadsheet.exe",
+        "sha256": "b8c86b9d259504bb6f49bc3feb9f99ba6d140c36ba31a89a1be5a643f974846a",
+        "bytes": 38321152,
+        "qa_identifier": false,
+        "dev_url": false
+      },
+      "launched": false
+    },
+    "isolated_desktop": {
+      "command": "cargo build --release --locked --offline --bin smart-spreadsheet -j 1 --config profile.release.package.smart-spreadsheet.debug-assertions=true",
+      "time_with_queue": "9m 10s",
+      "artifact": {
+        "name": "compact-app.exe",
+        "sha256": "8185962f488fd08de6def46cbc9fcaa0c06c2ff05be97e5f81cfa399349e8d6d",
+        "bytes": 39786496,
+        "qa_identifier": true,
+        "dev_url": true
+      },
+      "launched": true,
+      "profile": "isolated, hidden, locally served dist"
+    },
+    "rust": {
+      "library": {
+        "passed": 316,
+        "ignored": 3,
+        "filtered": 0,
+        "failed": 0
+      },
+      "ignored_run_separately": {
+        "passed": 3,
+        "ignored": 0,
+        "filtered": 316,
+        "failed": 0
+      }
+    },
+    "frontend": {
+      "build": {
+        "typecheck": "pass",
+        "bundle": "pass"
+      },
+      "unit": {
+        "passed": 51,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "earlier_checks": {
+      "webBefore2": {
+        "typecheck": "pass",
+        "bundle": "pass"
+      },
+      "unitFinal": {
+        "passed": 51,
+        "failed": 0,
+        "skipped": 0
+      },
+      "webFinal": {
+        "typecheck": "pass",
+        "bundle": "pass"
+      },
+      "rustTests": {
+        "passed": 316,
+        "ignored": 3,
+        "filtered": 0,
+        "failed": 0
+      },
+      "ignoredFirst": {
+        "passed": 3,
+        "ignored": 0,
+        "filtered": 316,
+        "failed": 0
+      }
+    }
+  },
+  "bundle_presence": {
+    "entry": "/assets/index-Ck78Iryj.js",
+    "filenames_in_both_executables": 61,
+    "dist_sha256": {
+      "/assets/agent-DF0_JucJ.js": "af86420a7d9840eaa373210875602ece1cb8f5d9331d54db85c07129b486988f",
+      "/assets/AgentWindow-CMaFAFLV.js": "66382227e1ba79313dd11d5e02aa2788df1bb882d214c697587875c32ade45cf",
+      "/assets/AgentWindow-DKSZ7dfO.css": "030ae742830314d4c69d6c196a9f0a5a08165cd5f7b11b145d065329faded0f7",
+      "/assets/App-cksIqKZI.js": "d2ff1770e1c0fcddfa2e7f188335171584817b6bae56f13fb8e9d39451c97bcc",
+      "/assets/App-DBZTHlo5.css": "362978e0b7a84b8ce36bda26f1d0aaa8cf799fc21ed944be7ccb1aa49ce56a48",
+      "/assets/arrow-up-zkuH4lwS.js": "ccd4183c4cd0422f472a5733f25ba64af8afab576658404754bcc24001e9de9d",
+      "/assets/ArtistText-BmtX4BQJ.css": "83e0ced703bc3d2f443d0a685a24faf862be6c0f7385e40c8f37d0a3001da02d",
+      "/assets/ArtistText-Bzm6HJxk.js": "efd0911098419a68a6ae1085e644c57de7c7f53707690d1861bf72fea776331b",
+      "/assets/AutomationRulesTool-3sC5PzhE.js": "3ae07b652729f14832c13ae4386ef6a306bfa05bf184764feed9fa65916de657",
+      "/assets/AutomationRulesTool-CmCfrsZs.css": "4e7129cbd1fc0a9192a3b0b62cb0c234c65e7a7bd2dd2ae00cfbf689bf7dc6d4",
+      "/assets/chevron-left-x_JABuS2.js": "2cb83a4ab4a4aa99fc7d56ee566b065fa18fc831165598468e90888099e26fe6",
+      "/assets/chunk-7TTQLYRW-DIouP3Ct.js": "5723da8326a821e6def51fc455e18da2d024a3f42b1114660991ba9e955e5736",
+      "/assets/ComboExportTool-0zvw0VSE.js": "eabd0c98108a95b084a26a286ee509ce47fb07fc5ce61586c160605fd07b4d29",
+      "/assets/ComboExportTool-PagrKeG7.css": "9ea2ab47f6b7e2c9b027a63007bc72f028dba820e2c66e163093f19fba6ecded",
+      "/assets/CompareWindow-BrdzVfjS.css": "3b1ede57fca59eb68f3b9c096c776df5dfe5b99b1d99eeb352ebc4cc28d85cd9",
+      "/assets/CompareWindow-CDeIL7ck.js": "e50d73b6d76c056125f97e876a04e22f4339f4008171126fb9ed391a3f00e7a4",
+      "/assets/ConfirmationDialog-CBKShrAA.js": "fb12acc1d44068602603f3d2c77439bd327ec58f9adf95e33e68a47909bb0829",
+      "/assets/controls-BPz2bI3T.js": "0a3c4773250ddf7c020c7f78ad51ae36d961aad65962eb2af87f322d818081d6",
+      "/assets/DeleteRowsDialog-B4_erzW3.js": "462a6b790af2353590ff9bb833797bcc04929f95f231a1cb5b03509bac451a84",
+      "/assets/DeleteRowsDialog-CM5AmCvA.css": "c009eabbae74d3b80686014bd49c705fdf5ccbb326099eb6f455a4a0e5d394af",
+      "/assets/dist-js-Bl_PBAzJ.js": "51abb4eced3a1d24eaf0011b1a2190ad638bd33d90ca6363f278fec8e9908151",
+      "/assets/esm-C_nCJP4g.js": "b18cc662e06ae18d2184b21368e294be1be053b29f4058cd82c7a63f8014c123",
+      "/assets/file-output-rwCF7Job.js": "14c3f56b7f2305e84410d8bc8d8484e6b63c9fec250e2e6e47827efd01afe227",
+      "/assets/file-text-CpAy8ab5.js": "d8247f8396c51f513567419a9e525cb44ded78b8c921138077f2201c6c4c8b83",
+      "/assets/highlighted-body-JLMTFACH-CdBzGeva.js": "da8da8b0ffcd37a2c0b1adea34478ad660a139031df0596e6dc36bec95caff63",
+      "/assets/ImageLightbox-CbMDmEZg.css": "4d94d2d49a6d3d6af545e57b23fcf8c2976ef63a1a9840fba622388b84dfebfe",
+      "/assets/ImageLightbox-DOteaMKJ.js": "120c4036fea3d45ef8b2b69db653c34909ece3cd49dd869fc5512a8d650ba04e",
+      "/assets/index-Ck78Iryj.js": "96a162bc232914ab2983d7e49277efe54425ef6c431ec5cc5cd3f8fc2c949981",
+      "/assets/index-CxYZrDXq.css": "2867bcdd3dfcceb4d600308db6d08fd6d155c2cd03b53cc624675edc4c09bf4e",
+      "/assets/layers-DqlOVQs4.js": "8c3a65293dcc543fc64ad950ea53112a2a16df666185365575f348333def4ebd",
+      "/assets/list-checks-BXusV5_c.js": "e99eeed76df0cb4c52eea55146b80967d26d3886edeae049ecdd58c783cd0aa7",
+      "/assets/list-filter-Bti9tXOu.js": "b663da61ef6d0082bb3833a484f05ffcab087bb6143514b206970b9ae856ad52",
+      "/assets/list-text-BnoS0Bws.js": "daec6dda9d9c44e5fd8ec36e862019797b1de93e1349867e9f9317711bc66021",
+      "/assets/matrix.worker-CZIplRmt.js": "9e66ca448e392c9dc60fadc8935c0291ebf32b45ce3cfb110f1f231bfe812a51",
+      "/assets/maximize-2-DphF-p5W.js": "a0a89b666e7dc64e5e0dcd55db698c9993b6e1b04b0166d486d4a04a0cc1a9f2",
+      "/assets/memory-pressure-offzbvxl.js": "77369b255b0fd844fcebc8deedcd753b9b47fff17cee84b950a49d2de3200d8a",
+      "/assets/mermaid-WFAXDIZX-ip1UuweL.js": "db1d1993b461e64f056cc9a204ba836c13abe0b385a21177f68592380036d1c8",
+      "/assets/multi-DIXNZsdP.js": "5ebcb20dd5d6b0e7dd6026d23b0b37b9f56e7660848c86e4efaf2faaadae66c6",
+      "/assets/MultiWindow-BZlnJa7n.css": "de4db1f73f93dfa559aeacb1136e4ceee2fe7edd06d92394fcbfb0ce8ff630d9",
+      "/assets/MultiWindow-e9QTErSg.js": "01f7b87993f7cf2350c2932afcc0f30148a262104a8444df9bf7523e4261f6e7",
+      "/assets/NegativePresetsDialog-DQ15yywm.js": "8cf9b03c07fe2cd6587ddc820d7924e49b92c0c840f0ad9da7e3c084a2b3f3e9",
+      "/assets/NegativePresetsDialog-KG81EwjL.css": "e202df42299e1adc2e48bab8b42187807b6c9154f308e017e6ea044049fcaac5",
+      "/assets/Notices-Cg-tMECs.js": "d48e531cf85cef3ab99d131279df79651595a9f70fe92a783687985ace985436",
+      "/assets/panel-left-DwQHfXe0.js": "7dbdf7dc27eebb275b07ca0dd95b44e6fe7e41156d7e53215257f2e8e432f9d5",
+      "/assets/prompt-docs-C3f-ogwc.js": "c4986325152e7dc412e7f6ab6e5709d14f172684b061a0628479516d92fefa90",
+      "/assets/PromptDocsView-Dai0SQ-4.css": "6c87a8484b4bbc445aa1fc05442bf5ed8bf875e4ac3186cad9522d81c9c239e6",
+      "/assets/PromptDocsView-DXe6IRsB.js": "db666da5bc513e73bc44499603e8fd40a4aba57f7e0370859f78e9bdca2a19a6",
+      "/assets/QuickEditTool-BdMVp8rp.css": "771467de1f7a43f2a6fd6c23a6c92d5caf01e71639dd4f00e2f52b64e81c5ad7",
+      "/assets/QuickEditTool-DJMpHEn6.js": "f7fc1f55f669755231d6e9cf93bf558dcf95152077722ff0e845e961138d7bc8",
+      "/assets/redo-2-CmthLNHx.js": "3ebf693ee342af5ae024929595692b37144416c1eaa3f5be1f59afc41f7c4e40",
+      "/assets/refresh-cw-CZpOCFmz.js": "a54fd4d5f6313d6db02e4e91810e058b62172fc3929b59cc033415c336d88a23",
+      "/assets/reveal-window-FB6eLZPf.js": "f444ad3e605dae7a03de8b4175056a43eb14dd4e525aa64e70da5ff9de214489",
+      "/assets/settings-2-CZHwlnsj.js": "bdf10af0de5d1683a6c5e8b64b513a05550712f60aae7bac766689d4330de430",
+      "/assets/shared-BIfMunlT.js": "b98978748508aab5365f44e41730d7bb5bb77791446cbce73c3841f2f241048b",
+      "/assets/ToolboxWindow-B-2UMAlj.css": "6b875239415efdd2bcaa0230fa072a642b82f688eea7194826684a87213d7e62",
+      "/assets/ToolboxWindow-lKyMlItI.js": "61fb585d7d72e04417bd4fea1c03e034ab6e3fadaf70a89bc52b1fb037b70a40",
+      "/assets/trash-BiWW-RLq.js": "556b297f4c0e34debe17c47dd5453b8caec2b5b741279c84ba45745bb9d2df89",
+      "/assets/undo-2-BHUZ74Q0.js": "3ec7e580ad76b62eaa5f831b6bb79934c7a7dcd20074ad5970a3c3c735366ccd",
+      "/assets/use-image-BGJ9LpYZ.js": "a2802a8d6e5ffa2a02802899f399a716372e4397fedf860e1eb27a7b39916f1f",
+      "/index.html": "34363212225ea6d3338f211dcf583e133a6d3ffc3fafd964d923be63fd0975cc",
+      "/THIRD-PARTY-NOTICES.txt": "d432f9cce7e582f0a058848bd904cc67b784901a86be1ebe8c315d94c1a8544b"
+    },
+    "production_dev_data_override": false
+  }
+}
