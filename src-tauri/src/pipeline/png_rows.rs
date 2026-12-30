@@ -12,7 +12,7 @@ pub(crate) fn eligible(width: u32, height: u32) -> bool {
     // 限定行宽和权重表长度。3 行 RGBA 浮点中间结果最多占 1.5 MiB。
     (32..=32768).contains(&width)
         && (256..=32768).contains(&height)
-        && u64::from(width) * u64::from(height) >= 512 * 512
+        && u64::from(width) * u64::from(height) >= 256 * 256
 }
 
 fn decode_error(error: png::DecodingError) -> ImageError {
