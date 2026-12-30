@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::{Mutex, TryLockError};
 
 use super::{AppRuntime, AppRuntimeError, ensure_startup_valid};
-use crate::db::{Database, DatabaseError, ImageQuery, ImageReader};
-use crate::images::ImageVariant;
+use crate::db::{Database, DatabaseError, ImageQuery, ImageReader, RowImageLocator};
+use crate::images::{ImageData, ImageVariant};
 use crate::storage::{DataDirectory, SimilarImageMatch};
 
 #[derive(Debug)]
@@ -126,11 +126,20 @@ impl AppRuntime {
         self.row_image(row_id, ImageVariant::Original)
     }
 
-    fn row_image(&self, row_id: i64, variant: ImageVariant) -> Result<Vec<u8>, AppRuntimeError> {
+    pub(crate) fn original_data(&self, row_id: i64) -> Result<ImageData, AppRuntimeError> {
+        let (directory, locator) = self.image_source(row_id)?;
+        Ok(crate::images::original_data(&directory, &locator)?)
+    }
+
+    fn image_source(&self, row_id: i64) -> Result<(DataDirectory, RowImageLocator), AppRuntimeError> {
         if row_id <= 0 {
             return Err(crate::images::RowImageError::InvalidRowId(row_id).into());
         }
-        let (directory, locator) = self.with_image_query(|query| query.row_image_locator(row_id))?;
+        self.with_image_query(|query| query.row_image_locator(row_id))
+    }
+
+    fn row_image(&self, row_id: i64, variant: ImageVariant) -> Result<Vec<u8>, AppRuntimeError> {
+        let (directory, locator) = self.image_source(row_id)?;
         Ok(crate::images::load_row_image(&directory, &locator, variant)?.png_bytes)
     }
 

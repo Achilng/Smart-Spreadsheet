@@ -1,7 +1,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, OpenOptions};
 use std::hash::{Hash, Hasher};
-use std::io::{Cursor, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
@@ -114,26 +114,44 @@ pub(crate) fn load_row_image(
     locator: &RowImageLocator,
     variant: ImageVariant,
 ) -> Result<ImagePayload, RowImageError> {
-    // 原位置的文件必须和记录对得上才用，否则可能是被同名新图顶替的别的图片。
+    with_image_source(directory, locator, |path, origin, source, metadata, _| {
+        if let Some(label) = variant.cache_label() {
+            return derived_image(directory, locator.row_id, path, source, metadata, label, variant, origin);
+        }
+        load_original(path, origin)
+    })
+}
+
+// 所有图片层共用来源优先级及失败回退。原位置的文件必须和记录对得上才用。
+fn with_image_source<T>(
+    directory: &DataDirectory,
+    locator: &RowImageLocator,
+    read: impl Fn(&Path, ImageOrigin, (&str, &str), &fs::Metadata, Result<&ImageSource<'_>, &str>)
+        -> Result<T, RowImageError>,
+) -> Result<T, RowImageError> {
     let mut external_error = "未配置路径或原图已变化".to_owned();
     let mut stored_error = "无受管副本".to_owned();
-    for source in image_sources(locator, false) {
-        match source {
-            ImageSource::External(path) => {
-                match load_external(directory, locator.row_id, &path, variant) {
-                    Ok(payload) => return Ok(payload),
-                    Err(error) => external_error = error.to_string(),
-                }
-            }
-            ImageSource::Stored(relative) => {
-                match load_stored(directory, locator.row_id, relative, variant) {
-                    Ok(payload) => return Ok(payload),
-                    Err(error) => stored_error = error.to_string(),
-                }
-            }
+    let mut sources = image_sources(locator, false).into_iter();
+    while let Some(source) = sources.next() {
+        // 除当前来源外至多还有一个候选，已尝试过的来源只保留失败原因。
+        let load = |path: &Path, origin, key: (&str, &str), other: &str| {
+            read(path, origin, key, &fs::metadata(path)?, sources.as_slice().first().ok_or(other))
+        };
+        let (result, error) = match source {
+            ImageSource::External(path) => (
+                load(&path, ImageOrigin::ExternalPath, ("external", &path.to_string_lossy()), &stored_error),
+                &mut external_error,
+            ),
+            ImageSource::Stored(relative) => (
+                load(&directory.root().join(relative), ImageOrigin::StoredCopy, ("stored", relative), &external_error),
+                &mut stored_error,
+            ),
+        };
+        match result {
+            Ok(payload) => return Ok(payload),
+            Err(reason) => *error = reason.to_string(),
         }
     }
-
     Err(RowImageError::Unavailable {
         row_id: locator.row_id,
         external: external_error,
@@ -141,35 +159,158 @@ pub(crate) fn load_row_image(
     })
 }
 
-fn load_external(
-    directory: &DataDirectory,
-    row_id: i64,
-    path: &Path,
-    variant: ImageVariant,
-) -> Result<ImagePayload, RowImageError> {
-    let metadata = fs::metadata(path)?;
-    if let Some(cache_label) = variant.cache_label() {
-        return derived_image(directory, row_id, path, ("external", &path.to_string_lossy()), &metadata,
-            cache_label, variant, ImageOrigin::ExternalPath);
-    }
-
-    load_original(path, ImageOrigin::ExternalPath)
+pub(crate) enum ImageData {
+    Bytes(Vec<u8>),
+    Chunks(ImageChunks),
 }
 
-fn load_stored(
-    directory: &DataDirectory,
-    row_id: i64,
-    relative: &str,
-    variant: ImageVariant,
-) -> Result<ImagePayload, RowImageError> {
-    let path = directory.root().join(relative);
-    let metadata = fs::metadata(&path)?;
-    if let Some(cache_label) = variant.cache_label() {
-        return derived_image(directory, row_id, &path, ("stored", relative), &metadata,
-            cache_label, variant, ImageOrigin::StoredCopy);
+fn should_chunk(size: u64) -> bool {
+    const CHUNK_THRESHOLD: u64 = 4 * 1024 * 1024;
+    size >= CHUNK_THRESHOLD && crate::memory::pressure() != crate::memory::Pressure::Normal
+}
+
+impl ImageData {
+    pub(crate) fn preview(bytes: Vec<u8>, supports_chunks: bool) -> Self {
+        if supports_chunks && should_chunk(bytes.len() as u64) {
+            Self::Chunks(ImageChunks { source: ChunkSource::Preview(bytes), offset: 0 })
+        } else {
+            Self::Bytes(bytes)
+        }
+    }
+}
+
+pub(crate) enum ImageChunk {
+    Bytes(Vec<u8>),
+    Restart(u64),
+}
+
+enum ChunkSource {
+    Original(OriginalFile),
+    Preview(Vec<u8>),
+}
+
+pub(crate) struct ImageChunks {
+    source: ChunkSource,
+    offset: u64,
+}
+
+impl ImageChunks {
+    pub(crate) fn size(&self) -> u64 {
+        match &self.source {
+            ChunkSource::Original(original) => original.signature.0,
+            ChunkSource::Preview(bytes) => bytes.len() as u64,
+        }
     }
 
-    load_original(&path, ImageOrigin::StoredCopy)
+    pub(crate) fn finished(&self) -> bool {
+        self.offset == self.size()
+    }
+
+    pub(crate) fn read_chunk(&mut self, offset: u64) -> Result<ImageChunk, RowImageError> {
+        const CHUNK_BYTES: u64 = 1024 * 1024;
+        let size = self.size();
+        if offset != self.offset || offset >= size {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        }
+        let len = (size - offset).min(CHUNK_BYTES) as usize;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(len).map_err(io::Error::other)?;
+        match &mut self.source {
+            ChunkSource::Preview(preview) => {
+                // 最后一块也单独分配，避免把整张图的容量交给 IPC。
+                let start = offset as usize;
+                bytes.extend_from_slice(&preview[start..start + len]);
+            }
+            ChunkSource::Original(original) => {
+                bytes.resize(len, 0);
+                let result = original.file.read_exact(&mut bytes)
+                    .and_then(|_| OriginalFile::check_unchanged(&original.file, original.signature));
+                if let Err(error) = result {
+                    self.offset = 0;
+                    return original.restart(RowImageError::Io(error).to_string());
+                }
+            }
+        }
+        self.offset += len as u64;
+        Ok(ImageChunk::Bytes(bytes))
+    }
+}
+
+type FileSignature = (u64, u128);
+
+/// 每个来源的分块共用同一文件句柄。回退只允许在首次选源时确定的另一个文件。
+struct OriginalFile {
+    file: fs::File,
+    signature: FileSignature,
+    row_id: i64,
+    origin: ImageOrigin,
+    fallback: Result<(PathBuf, FileSignature), String>,
+}
+
+impl OriginalFile {
+    fn open(path: &Path, signature: FileSignature) -> Result<fs::File, RowImageError> {
+        image::image_dimensions(path)?;
+        let file = fs::File::open(path)?;
+        Self::check_unchanged(&file, signature)?;
+        Ok(file)
+    }
+
+    fn check_unchanged(file: &fs::File, signature: FileSignature) -> io::Result<()> {
+        if metadata_signature(&file.metadata()?) != signature {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "原图已变化"));
+        }
+        Ok(())
+    }
+
+    fn restart(&mut self, reason: String) -> Result<ImageChunk, RowImageError> {
+        let fallback = std::mem::replace(&mut self.fallback, Err(reason.clone()));
+        let opened = fallback.and_then(|(path, signature)| {
+            Self::open(&path, signature).map(|file| (file, signature)).map_err(|e| e.to_string())
+        });
+        match opened {
+            Ok((file, signature)) => {
+                self.file = file;
+                self.signature = signature;
+                self.origin = match self.origin {
+                    ImageOrigin::ExternalPath => ImageOrigin::StoredCopy,
+                    ImageOrigin::StoredCopy => ImageOrigin::ExternalPath,
+                };
+                Ok(ImageChunk::Restart(self.signature.0))
+            }
+            Err(other) => {
+                let (external, stored) = match self.origin {
+                    ImageOrigin::ExternalPath => (reason, other),
+                    ImageOrigin::StoredCopy => (other, reason),
+                };
+                Err(RowImageError::Unavailable { row_id: self.row_id, external, stored })
+            }
+        }
+    }
+}
+
+pub(crate) fn original_data(
+    directory: &DataDirectory,
+    locator: &RowImageLocator,
+) -> Result<ImageData, RowImageError> {
+    with_image_source(directory, locator, |path, origin, _, metadata, other| {
+        if !should_chunk(metadata.len()) {
+            return Ok(ImageData::Bytes(load_original(path, origin)?.png_bytes));
+        }
+        let signature = metadata_signature(metadata);
+        let file = OriginalFile::open(path, signature)?;
+        // 只记住备选的绝对路径和签名，不预读。切库后也不重新按行号查找。
+        let fallback = other.map_err(str::to_owned).and_then(|source| {
+            let path = match source {
+                ImageSource::External(path) => path.clone(),
+                ImageSource::Stored(relative) => directory.root().join(relative),
+            };
+            let path = std::path::absolute(path).map_err(|e| RowImageError::Io(e).to_string())?;
+            let metadata = fs::metadata(&path).map_err(|e| RowImageError::Io(e).to_string())?;
+            Ok((path, metadata_signature(&metadata)))
+        });
+        let original = OriginalFile { file, signature, row_id: locator.row_id, origin, fallback };
+        Ok(ImageData::Chunks(ImageChunks { source: ChunkSource::Original(original), offset: 0 }))
+    })
 }
 
 fn load_original(path: &Path, origin: ImageOrigin) -> Result<ImagePayload, RowImageError> {
