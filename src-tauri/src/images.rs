@@ -437,14 +437,16 @@ impl DerivedImage<'_> {
         if cached.is_some() && let Some(payload) = read_cached_image(&cache_path, origin)? {
             return Ok((payload, None));
         }
-        let payload = if max_edge < THUMBNAIL_MAX_EDGE {
+        let (mut payload, permit) = if max_edge < THUMBNAIL_MAX_EDGE {
             let thumb = image_cache_path(directory, row_id, "thumb",
                 &(source.0, source.1, signature, Some(THUMBNAIL_MAX_EDGE)));
             decode_resized(&thumb, max_edge, origin).or_else(|_| decode_resized(path, max_edge, origin))?
         } else {
             decode_resized(path, max_edge, origin)?
         };
-        let reader = write_cache_atomically(directory, &cache_path, &payload.png_bytes, stream_large)?;
+        let reader = write_cache_atomically(
+            directory, &cache_path, &mut payload.png_bytes, stream_large, permit,
+        )?;
         Ok((payload, reader))
     }
 }
@@ -453,7 +455,7 @@ fn decode_resized(
     path: &Path,
     max_edge: u32,
     origin: ImageOrigin,
-) -> Result<ImagePayload, RowImageError> {
+) -> Result<(ImagePayload, Option<DecodePermit>), RowImageError> {
     let mut source = std::io::BufReader::new(fs::File::open(path)?);
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
@@ -480,7 +482,7 @@ fn decode_resized(
                     let row_bytes = u64::from(original.0) * channels * 2;
                     budget += DECODE_AND_RESIZE_ROWS * row_bytes;
                 }
-                let _permit = DecodePermit::acquire_preview(budget);
+                let permit = DecodePermit::acquire_preview(budget);
                 let color = rows.output_color_type();
                 let png_bytes = match png_rows::write_preview(rows, size, capacity, None)? {
                     png_rows::Preview::Encoded(bytes) => bytes,
@@ -498,7 +500,8 @@ fn decode_resized(
                         }
                     }
                 };
-                return Ok(ImagePayload { png_bytes, width, height, origin, cache_hit: false });
+                let payload = ImagePayload { png_bytes, width, height, origin, cache_hit: false };
+                return Ok((payload, Some(permit)));
             }
             let resize = rows.info().width.max(rows.info().height) > max_edge;
             let bytes = if resize {
@@ -512,7 +515,7 @@ fn decode_resized(
             } else {
                 png_rows::decode_frame(rows)?
             };
-            return encode_resized(image, max_edge, origin, false);
+            return Ok((encode_resized(image, max_edge, origin, false)?, None));
         }
         png_rows::fallback(source)?
     } else {
@@ -521,7 +524,7 @@ fn decode_resized(
     let mut decoder = reader.into_decoder()?;
     let _permit = DecodePermit::for_preview(&mut decoder)?;
     let image = DynamicImage::from_decoder(decoder)?;
-    encode_resized(image, max_edge, origin, false)
+    Ok((encode_resized(image, max_edge, origin, false)?, None))
 }
 
 fn encode_resized(
@@ -595,9 +598,13 @@ fn metadata_signature(metadata: &fs::Metadata) -> (u64, u128) {
 fn write_cache_atomically(
     directory: &DataDirectory,
     path: &Path,
-    bytes: &[u8],
+    bytes: &mut Vec<u8>,
     stream_large: bool,
+    permit: Option<DecodePermit>,
 ) -> Result<Option<CacheReader>, RowImageError> {
+    let written_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let stream_large = stream_large && written_bytes > LARGE_PREVIEW_BYTES;
+    let permit = permit.filter(|_| stream_large);
     if path.is_file() {
         return Ok(None);
     }
@@ -610,8 +617,7 @@ fn write_cache_atomically(
     let written = file.write_all(bytes);
     drop(file);
     written?;
-    let written_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let mut reader = if stream_large && written_bytes > LARGE_PREVIEW_BYTES
+    let mut reader = if stream_large
         && let Ok(file) = fs::File::open(&temporary)
         && let Ok(meta) = file.metadata()
         && meta.len() == written_bytes
@@ -629,6 +635,10 @@ fn write_cache_atomically(
         }
     }
     guard.commit();
+    if permit.is_some() && reader.is_some() {
+        *bytes = Vec::new();
+    }
+    drop(permit);
     prune_derived_cache_if_needed(directory, path, written_bytes);
     Ok(reader)
 }
