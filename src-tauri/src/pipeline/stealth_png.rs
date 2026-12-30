@@ -4,16 +4,21 @@
 //! 32 位大端数据位数和 gzip JSON 依次写入每个像素 Alpha 值的最低位。
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{BufRead, Read, Seek};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
-use image::RgbaImage;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use serde_json::Value;
 use thiserror::Error;
 
+use super::png_rows;
+use crate::memory::DecodePermit;
+
 const MAGIC: &[u8] = b"stealth_pngcomp";
 const HEADER_BYTES: usize = MAGIC.len() + 4;
+const HEADER_BITS: usize = HEADER_BYTES * 8;
+const _: () = assert!(HEADER_BITS <= png_rows::MIN_HEIGHT as usize);
 const MAX_METADATA_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -37,8 +42,29 @@ pub enum StealthPngError {
 pub fn read_stealth_png_metadata(
     path: impl AsRef<Path>,
 ) -> Result<Option<BTreeMap<String, String>>, StealthPngError> {
-    let image = image::open(path)?.to_rgba8();
-    read_stealth_png_metadata_from_rgba(&image)
+    let mut source = ImageReader::open(path).map_err(image::ImageError::from)?;
+    if source.format() == Some(ImageFormat::Png) {
+        let mut input = source.into_inner();
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)? {
+            let _permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
+            if rows.output_color_type().0 == png::ColorType::Rgb {
+                png_rows::visit_rows(rows, |_, _| {})?;
+                return Ok(None);
+            }
+            let mut hidden = StealthRows::new(&rows);
+            png_rows::visit_rows(rows, |y, row| hidden.push(y, row))?;
+            return hidden.finish();
+        }
+        source = png_rows::fallback(input).map_err(image::ImageError::from)?;
+    }
+    let mut decoder = source.into_decoder()?;
+    let has_alpha = decoder.color_type().has_alpha();
+    let _permit = DecodePermit::for_decoder(&mut decoder, has_alpha)?;
+    let image = DynamicImage::from_decoder(decoder)?;
+    if !has_alpha {
+        return Ok(None);
+    }
+    read_stealth_png_metadata_from_rgba(&image.into_rgba8())
 }
 
 pub fn read_stealth_png_metadata_from_rgba(
@@ -59,6 +85,18 @@ pub(super) fn read_stealth_limited(
     }
 
     let header = extract_bytes(image, 0, HEADER_BYTES)?;
+    let Some(compressed_length) = payload_length(&header, capacity_bytes, limit)? else {
+        return Ok(None);
+    };
+    let compressed = extract_bytes(image, HEADER_BYTES, compressed_length)?;
+    decode_payload(&compressed, limit, keep)
+}
+
+fn payload_length(
+    header: &[u8],
+    capacity_bytes: usize,
+    limit: usize,
+) -> Result<Option<usize>, StealthPngError> {
     if &header[..MAGIC.len()] != MAGIC {
         return Ok(None);
     }
@@ -79,9 +117,15 @@ pub(super) fn read_stealth_limited(
     {
         return Err(StealthPngError::Truncated);
     }
+    Ok(Some(compressed_length))
+}
 
-    let compressed = extract_bytes(image, HEADER_BYTES, compressed_length)?;
-    let mut decoder = GzDecoder::new(compressed.as_slice());
+fn decode_payload(
+    compressed: &[u8],
+    limit: usize,
+    keep: impl Fn(&str, &Value) -> bool,
+) -> Result<Option<BTreeMap<String, String>>, StealthPngError> {
+    let mut decoder = GzDecoder::new(compressed);
     let mut json_bytes = Vec::new();
     decoder
         .by_ref()
@@ -90,18 +134,128 @@ pub(super) fn read_stealth_limited(
     if json_bytes.len() > limit {
         return Err(StealthPngError::InvalidLength);
     }
-    let value: Value = serde_json::from_slice(&json_bytes)?;
-    let object = value.as_object().ok_or(StealthPngError::NotAnObject)?;
+    let Value::Object(object) = serde_json::from_slice(&json_bytes)? else {
+        return Err(StealthPngError::NotAnObject);
+    };
+    drop(json_bytes);
     let mut metadata = BTreeMap::new();
     for (key, value) in object {
-        if !keep(key, value) { continue; }
-        let text = match value {
-            Value::String(text) => text.clone(),
-            value => serde_json::to_string(value)?,
+        if !keep(&key, &value) {
+            continue;
+        }
+        let mut text = match value {
+            Value::String(text) => text,
+            value => serde_json::to_string(&value)?,
         };
-        metadata.insert(key.clone(), text);
+        text.shrink_to_fit();
+        metadata.insert(key, text);
     }
     Ok(Some(metadata))
+}
+
+pub(crate) struct StealthRows {
+    height: usize,
+    depth: png::BitDepth,
+    state: RowState,
+}
+
+enum RowState {
+    Header(Vec<[u8; HEADER_BYTES]>),
+    Payload(Vec<u8>),
+    Absent,
+    Invalid(StealthPngError),
+}
+
+fn bit_at(bytes: &[u8], bit: usize) -> u8 {
+    (bytes[bit / 8] >> (7 - bit % 8)) & 1
+}
+
+fn store_bit(bytes: &mut [u8], bit: usize, alpha: u8) {
+    bytes[bit / 8] |= (alpha & 1) << (7 - bit % 8);
+}
+
+impl StealthRows {
+    pub(crate) fn new(rows: &png::Reader<impl BufRead + Seek>) -> Self {
+        let (width, height) = rows.info().size();
+        Self {
+            height: height as usize,
+            depth: rows.output_color_type().1,
+            state: RowState::Header(vec![[0; HEADER_BYTES]; width as usize]),
+        }
+    }
+
+    pub(crate) fn push(&mut self, y: u32, row: &[u8]) {
+        if self.depth == png::BitDepth::Sixteen {
+            self.push_alpha(y, row.as_chunks::<8>().0, |pixel| {
+                // 隐写位取自 DynamicImage::into_rgba8 舍入后的透明度。
+                png_rows::sample_16_to_8([pixel[6], pixel[7]])
+            });
+        } else {
+            self.push_alpha(y, row.as_chunks::<4>().0, |pixel| pixel[3]);
+        }
+    }
+
+    fn push_alpha<const N: usize>(
+        &mut self,
+        y: u32,
+        row: &[[u8; N]],
+        alpha: impl Fn(&[u8; N]) -> u8,
+    ) {
+        let y = y as usize;
+        match &mut self.state {
+            RowState::Header(columns) => {
+                if y < MAGIC.len() * 8 && alpha(&row[0]) & 1 != bit_at(MAGIC, y) {
+                    self.state = RowState::Absent;
+                    return;
+                }
+                for (column, pixel) in columns.iter_mut().zip(row) {
+                    store_bit(column, y, alpha(pixel));
+                }
+                if y + 1 == HEADER_BITS {
+                    self.state = RowState::from_header(columns, self.height);
+                }
+            }
+            RowState::Payload(bytes) => {
+                let positions = (y - HEADER_BITS..bytes.len() * 8).step_by(self.height);
+                for (bit, pixel) in positions.zip(row) {
+                    store_bit(bytes, bit, alpha(pixel));
+                }
+            }
+            RowState::Absent | RowState::Invalid(_) => {}
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<Option<BTreeMap<String, String>>, StealthPngError> {
+        match self.state {
+            RowState::Absent => Ok(None),
+            RowState::Invalid(error) => Err(error),
+            RowState::Header(_) => Err(StealthPngError::Truncated),
+            RowState::Payload(bytes) => decode_payload(&bytes, MAX_METADATA_BYTES, |_, _| true),
+        }
+    }
+}
+
+impl RowState {
+    fn from_header(columns: &[[u8; HEADER_BYTES]], height: usize) -> Self {
+        let capacity = columns.len() * height / 8;
+        let len = match payload_length(&columns[0], capacity, MAX_METADATA_BYTES) {
+            Ok(Some(len)) => len,
+            Ok(None) => return Self::Absent,
+            Err(error) => return Self::Invalid(error),
+        };
+        // 读完第一列的头时，后面各列顶部的载荷位已被暂存。列起点可能落在字节中间。
+        let mut bytes = vec![0; len];
+        for (x, column) in columns.iter().enumerate().skip(1) {
+            let start = x * height - HEADER_BITS;
+            if start >= len * 8 {
+                break;
+            }
+            for (y, bit) in (start..len * 8).take(HEADER_BITS).enumerate() {
+                store_bit(&mut bytes, bit, bit_at(column, y));
+            }
+        }
+        Self::Payload(bytes)
+    }
 }
 
 /// 清除所有 Alpha 样本的最低位。每个 Alpha 值最多增加 1，

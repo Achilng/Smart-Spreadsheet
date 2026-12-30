@@ -44,22 +44,13 @@ impl DataDirectory {
         reporter.emit(ImageImportStage::Scanning, total_found, total_found, true);
 
         let scan_root_display = source_identity_root(input, &input_display, source_type);
-        let identities = images
+        let mut identities = images
             .iter()
             .map(|image| match source_type {
                 SourceType::Archive => {
                     archive_member_identity(&input_display, &image.relative_path)
                 }
                 _ => file_identity(&format!("{scan_root_display}\\{}", image.relative_path)),
-            })
-            .collect::<Vec<_>>();
-        let image_paths = images
-            .iter()
-            .map(|image| match source_type {
-                SourceType::Archive => {
-                    format!("{input_display} > {}", image.relative_path)
-                }
-                _ => format!("{scan_root_display}\\{}", image.relative_path),
             })
             .collect::<Vec<_>>();
 
@@ -100,6 +91,7 @@ impl DataDirectory {
                 assignments.insert(index, (target, ExistingImageMatchKind::Identity));
             }
         }
+        drop(exact_targets);
         let matched_by_identity = u64::try_from(assignments.len()).unwrap_or(u64::MAX);
 
         // 路径匹配优先；为支持原图搬家，未命中路径的正常图片还会继续参与
@@ -107,10 +99,10 @@ impl DataDirectory {
         let processing_total = images.len();
         reporter.emit(ImageImportStage::Processing, 0, processing_total, true);
         let inspected = parallel::parallel_map_cancellable(
-            images.into_iter().enumerate().collect::<Vec<_>>(),
+            images,
             parallel::worker_count(processing_total),
             cancel::flag(),
-            |_, (index, image)| (index, inspect_metadata(image)),
+            |index, image| (index, inspect_metadata(image)),
             |completed| {
                 reporter.emit(
                     ImageImportStage::Processing,
@@ -125,7 +117,7 @@ impl DataDirectory {
         let valid = inspected
             .into_iter()
             .filter_map(|(index, inspection)| match inspection {
-                MetadataInspection::Valid(image) => Some((index, *image)),
+                MetadataInspection::Valid(image) => Some((index, image)),
                 MetadataInspection::Rejected(_) => {
                     if assignments.contains_key(&index) {
                         metadata_rejected += 1;
@@ -163,6 +155,7 @@ impl DataDirectory {
             .collect::<Vec<_>>();
         let targets_by_content =
             database.existing_image_targets_by_content_hash(&content_candidates)?;
+        drop(content_candidates);
         let mut ambiguous_indices = HashSet::new();
         for (index, _, content_hash) in &hashed {
             if assignments.contains_key(index) {
@@ -182,6 +175,7 @@ impl DataDirectory {
                 ambiguous_indices.insert(*index);
             }
         }
+        drop(targets_by_content);
 
         let metadata_candidates = hashed
             .iter()
@@ -192,6 +186,7 @@ impl DataDirectory {
             .collect::<Vec<_>>();
         let targets_by_metadata =
             database.existing_image_targets_by_metadata_fingerprint(&metadata_candidates)?;
+        drop(metadata_candidates);
         for (index, image, _) in &hashed {
             if assignments.contains_key(index) || ambiguous_indices.contains(index) {
                 continue;
@@ -210,7 +205,18 @@ impl DataDirectory {
                 ambiguous_indices.insert(*index);
             }
         }
+        drop(targets_by_metadata);
+        drop(assigned_rows);
 
+        let matched = u64::try_from(assignments.len()).unwrap_or(u64::MAX);
+        let ambiguous = u64::try_from(ambiguous_indices.len()).unwrap_or(u64::MAX);
+        let unmatched = u64::try_from(
+            total_found
+                .saturating_sub(assignments.len())
+                .saturating_sub(ambiguous_indices.len()),
+        )
+        .unwrap_or(u64::MAX);
+        drop(ambiguous_indices);
         let relinked_by_content = assignments
             .values()
             .filter(|(_, kind)| *kind == ExistingImageMatchKind::ContentHash)
@@ -222,23 +228,33 @@ impl DataDirectory {
         let mut prepared = hashed
             .into_iter()
             .filter_map(|(index, image, content_hash)| {
-                let (target, _) = assignments.get(&index)?.clone();
+                let (target, _) = assignments.remove(&index)?;
                 let stored = target
                     .stored_image_path
                     .unwrap_or_else(|| format!("files/relinked/row-{}.png", target.row_id));
+                let relative = &image.source.relative_path;
+                let image_path = match source_type {
+                    SourceType::Archive => format!("{input_display} > {relative}"),
+                    _ => format!("{scan_root_display}\\{relative}"),
+                };
                 Some((
                     image,
                     target.row_id,
                     stored,
                     content_hash,
-                    identities[index].clone(),
-                    image_paths[index].clone(),
+                    std::mem::take(&mut identities[index]),
+                    image_path,
                 ))
             })
             .collect::<Vec<_>>();
+        drop(assignments);
+        drop(identities);
 
-        finish_perceptual_hashes(prepared.iter_mut().map(|(image, ..)| image), &reporter)
-            .ok_or(ImageImportError::UpdateCancelled)?;
+        finish_perceptual_hashes(
+            prepared.iter_mut().map(|(image, ..)| image.as_mut()),
+            &reporter,
+        )
+        .ok_or(ImageImportError::UpdateCancelled)?;
 
         let mut copy_failures = 0_u64;
         let mut updates = Vec::with_capacity(prepared.len());
@@ -302,6 +318,7 @@ impl DataDirectory {
             .map(|update| update.row_id)
             .collect::<Vec<_>>();
         let updated = database.update_existing_images(&updates)?;
+        drop(updates);
         let rule_execution = database
             .execute_automation_rules(RuleExecutionTrigger::Update, &updated_row_ids)
             .unwrap_or_else(|error| {
@@ -311,15 +328,6 @@ impl DataDirectory {
                     error,
                 )
             });
-
-        let matched = u64::try_from(assignments.len()).unwrap_or(u64::MAX);
-        let ambiguous = u64::try_from(ambiguous_indices.len()).unwrap_or(u64::MAX);
-        let unmatched = u64::try_from(
-            total_found
-                .saturating_sub(assignments.len())
-                .saturating_sub(ambiguous_indices.len()),
-        )
-        .unwrap_or(u64::MAX);
 
         drop(run_temp);
         Ok(ExistingImageUpdateOutcome {

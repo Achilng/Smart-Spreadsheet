@@ -1,15 +1,15 @@
 use super::image_paths::resolve_hash_candidate_path;
-use std::io;
+use std::io::{self, BufRead, Seek};
 use std::path::Path;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::Serialize;
 
 use super::{DataDirectory, StorageError};
 use crate::db::{Database, DatabaseError};
 use crate::memory::DecodePermit;
-use crate::pipeline::parallel;
+use crate::pipeline::{parallel, png_rows};
 
 const HASH_SIZE: usize = 8;
 const DCT_SIZE: usize = 32;
@@ -116,36 +116,46 @@ impl DataDirectory {
     }
 }
 
-pub(super) fn reserve_decode(
-    decoder: &mut impl ImageDecoder,
-    extra_bytes: u64,
-) -> image::ImageResult<DecodePermit> {
-    let bytes = decoder.total_bytes();
-    // Match ImageReader::decode's allocation limit before reserving the shared import budget.
-    let mut limits = Limits::default();
-    limits.reserve(bytes)?;
-    decoder.set_limits(limits)?;
-    Ok(DecodePermit::acquire_import(bytes.saturating_add(extra_bytes)))
+fn read_phash<R: BufRead + Seek>(
+    mut source: ImageReader<R>,
+    cancelled: impl FnOnce() -> bool,
+) -> image::ImageResult<String> {
+    if source.format() == Some(ImageFormat::Png) {
+        let mut input = source.into_inner();
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)? {
+            let _permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
+            if cancelled() {
+                return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+            }
+            let sample = png_rows::hash_sample(rows, |_, _| {})?;
+            return Ok(phash_of(&sample));
+        }
+        source = png_rows::fallback(input)?;
+    }
+
+    let mut decoder = source.into_decoder()?;
+    let _permit = DecodePermit::for_decoder(&mut decoder, false)?;
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+    }
+    Ok(phash_of(&DynamicImage::from_decoder(decoder)?))
 }
 
 pub(super) fn batch_phash(path: &Path, cancelled: impl FnOnce() -> bool) -> Option<String> {
-    let mut decoder = ImageReader::open(path).ok()?.into_decoder().ok()?;
-    let _permit = reserve_decode(&mut decoder, 0).ok()?;
-    if cancelled() {
-        return None;
-    }
-    Some(phash_of(&DynamicImage::from_decoder(decoder).ok()?))
+    read_phash(ImageReader::open(path).ok()?, cancelled).ok()
 }
 
 pub(crate) fn compute_phash(path: &Path) -> Result<String, io::Error> {
-    let img = image::open(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(phash_of(&img))
+    ImageReader::open(path)
+        .map_err(image::ImageError::from)
+        .and_then(|source| read_phash(source, || false))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// pHash of an image already in memory (e.g. a chat attachment), same algorithm as for files.
 pub(crate) fn compute_phash_bytes(bytes: &[u8]) -> Result<String, io::Error> {
-    let img = image::load_from_memory(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(phash_of(&img))
+    let source = ImageReader::new(io::Cursor::new(bytes)).with_guessed_format()?;
+    read_phash(source, || false)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 pub(crate) fn visit_similar_images(

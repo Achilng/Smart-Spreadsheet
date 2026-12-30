@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use rusqlite::types::Value;
+use rusqlite::types::{ToSqlOutput, Value, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::library_filters::{LibraryFilter, append_library_filters};
+use super::library_filters::{FilterGroupOperator, LibraryFilter, append_library_filters};
 use super::tags::normalize_tags;
 use super::search::{
     SEARCH_COLUMNS, SearchGrams, is_search_separator, normalize_search, prepare_search_text,
@@ -21,6 +21,8 @@ pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
 const UNGROUPED_ROWS: &str = "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)";
+const PROMPT_KEY: &str = "NULLIF(TRIM(COALESCE(rows.positive_prompt, '')), '')";
+const SMALL_FILTER_LIMIT: usize = 2048;
 
 #[derive(Debug)]
 pub(super) struct QueryCache {
@@ -28,6 +30,7 @@ pub(super) struct QueryCache {
     grams: SearchGrams,
     changes: u64,
     pub(super) total_count: u64,
+    ungrouped_count: Option<u64>,
     pub(super) can_prune: bool,
     pub(super) data_version: i64,
 }
@@ -155,6 +158,13 @@ pub struct DedupeCluster {
 }
 
 impl Database {
+    pub(crate) fn release_query_memory(&mut self) {
+        if let Some(cache) = &mut self.query_cache {
+            cache.grams = SearchGrams::default();
+        }
+        let _ = self.connection.release_memory();
+    }
+
     pub fn query_rows(&mut self, query: &RowQuery) -> Result<RowPage, DatabaseError> {
         self.query_rows_sorted(query, SortMode::TimeAsc)
     }
@@ -171,8 +181,8 @@ impl Database {
             });
         }
         let offset = i64::try_from(query.offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        self.with_filtered_rows(query, |db, total_count| {
-            db.read_filtered_page(query, sort, offset, total_count)
+        self.with_filtered_rows(query, |db, cache| {
+            db.read_filtered_page(query, sort, offset, cache.total_count)
         })
     }
 
@@ -183,8 +193,7 @@ impl Database {
         offset: i64,
         total_count: u64,
     ) -> Result<RowPage, DatabaseError> {
-        create_page_rows_table(&self.connection)?;
-        create_page_rows(
+        let rows = read_page_rows(
             &self.connection,
             FILTERED_ROWS_TABLE,
             total_count,
@@ -193,10 +202,6 @@ impl Database {
             sort,
             Some(query),
         )?;
-        let mut rows = query_page_metadata(&self.connection)?;
-        attach_page_tags(&self.connection, &mut rows)?;
-        self.connection
-            .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
 
         Ok(RowPage {
             rows,
@@ -209,12 +214,15 @@ impl Database {
     fn with_filtered_rows<T>(
         &mut self,
         query: &RowQuery,
-        read: impl FnOnce(&Self, u64) -> Result<T, DatabaseError>,
+        read: impl FnOnce(&Self, &mut QueryCache) -> Result<T, DatabaseError>,
     ) -> Result<T, DatabaseError> {
         let transaction = self.connection.unchecked_transaction()?;
         let mut cache = Self::ensure_filtered_rows(&transaction, query, self.query_cache.take())?;
         let unchanged_before_read = cache.changes == transaction.total_changes();
-        let result = read(self, cache.total_count)?;
+        if !unchanged_before_read {
+            cache.ungrouped_count = None;
+        }
+        let result = read(self, &mut cache)?;
         // total_changes 也统计本次读取写入的临时表，不能掩盖之前同连接的数据改动。
         if unchanged_before_read {
             cache.acknowledge_temp_writes(&transaction);
@@ -290,6 +298,7 @@ impl Database {
             grams,
             changes: transaction.total_changes(),
             total_count,
+            ungrouped_count: None,
             can_prune: !query.group_view
                 && query.dedupe == DedupeMode::None
                 && query.filters.is_empty(),
@@ -312,8 +321,8 @@ impl Database {
                 maximum: MAX_PAGE_SIZE,
             });
         }
-        self.with_filtered_rows(query, |db, total| {
-            db.read_bookmark(query, sort, mode, album_key, ids, total)
+        self.with_filtered_rows(query, |db, cache| {
+            db.read_bookmark(query, sort, mode, album_key, ids, cache.total_count)
         })
     }
 
@@ -442,7 +451,11 @@ impl Database {
         self.with_filtered_rows(query, Self::read_group_counts)
     }
 
-    fn read_group_counts(&self, total: u64) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
+    fn read_group_counts(
+        &self,
+        cache: &mut QueryCache,
+    ) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
+        let total = cache.total_count;
         let derive_ungrouped_count = total > u64::from(MAX_PAGE_SIZE);
         let filter = if derive_ungrouped_count { "WHERE rows.group_id IS NOT NULL" } else { "" };
         let mut statement = self.connection.prepare(&format!(
@@ -453,6 +466,7 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?;
         if derive_ungrouped_count {
             let ungrouped = total - groups.iter().map(|(_, count)| count).sum::<u64>();
+            cache.ungrouped_count = Some(ungrouped);
             if ungrouped > 0 {
                 groups.insert(0, (None, ungrouped));
             }
@@ -568,8 +582,16 @@ impl Database {
         }
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
         if let Some(query) = query {
-            self.with_filtered_rows(query, |db, total| {
-                db.read_group_page(group_id, offset_i64, limit, sort, Some((query, total)))
+            self.with_filtered_rows(query, |db, cache| {
+                if group_id.is_none()
+                    && matches!(sort, SortMode::TimeAsc | SortMode::TimeDesc)
+                    && cache.total_count > u64::from(MAX_PAGE_SIZE)
+                {
+                    return db.read_ungrouped_page(cache, query, offset, limit, sort);
+                }
+                db.read_group_page(
+                    group_id, offset_i64, limit, sort, Some((query, cache.total_count)),
+                )
             })
         } else {
             let transaction = self.connection.unchecked_transaction()?;
@@ -577,6 +599,67 @@ impl Database {
             transaction.commit()?;
             Ok(page)
         }
+    }
+
+    fn read_ungrouped_page(
+        &self,
+        cache: &mut QueryCache,
+        query: &RowQuery,
+        offset: u64,
+        limit: u32,
+        sort: SortMode,
+    ) -> Result<RowPage, DatabaseError> {
+        let total_count = match cache.ungrouped_count {
+            Some(count) => count,
+            None => {
+                let grouped = query_total_count(
+                    &self.connection,
+                    &format!(
+                        "rows JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
+                         WHERE rows.group_id IS NOT NULL"
+                    ),
+                )?;
+                let count = cache.total_count - grouped;
+                cache.ungrouped_count = Some(count);
+                count
+            }
+        };
+        let source = if total_count == cache.total_count {
+            FILTERED_ROWS_TABLE.to_owned()
+        } else {
+            format!("(SELECT rows.id FROM {FILTERED_ROWS_TABLE} AS rows WHERE {UNGROUPED_ROWS})")
+        };
+        let end = (offset + u64::from(limit)).min(total_count);
+        let tail = total_count - end;
+        let reverse = offset < end && tail < offset && search_row_id(&query.search).is_none();
+        let (start, size, order) = if reverse {
+            let opposite = if sort == SortMode::TimeAsc {
+                SortMode::TimeDesc
+            } else {
+                SortMode::TimeAsc
+            };
+            (tail, (end - offset) as u32, opposite)
+        } else {
+            (offset, limit, sort)
+        };
+        let mut rows = read_page_rows(
+            &self.connection,
+            &source,
+            total_count,
+            size,
+            start as i64,
+            order,
+            Some(query),
+        )?;
+        if reverse {
+            rows.reverse();
+        }
+        Ok(RowPage {
+            rows,
+            total_count,
+            offset,
+            limit,
+        })
     }
 
     fn read_group_page(
@@ -620,8 +703,7 @@ impl Database {
     ) -> Result<RowPage, DatabaseError> {
         let connection = &self.connection;
         let total_count = query_total_count(connection, SCRATCH_ROWS_TABLE)?;
-        create_page_rows_table(connection)?;
-        create_page_rows(
+        let rows = read_page_rows(
             connection,
             SCRATCH_ROWS_TABLE,
             total_count,
@@ -630,14 +712,7 @@ impl Database {
             sort,
             query,
         )?;
-
-        let mut rows = query_page_metadata(connection)?;
-        attach_page_tags(connection, &mut rows)?;
-
-        connection.execute_batch(&format!(
-            "DROP TABLE {PAGE_ROWS_TABLE};
-             DROP TABLE {SCRATCH_ROWS_TABLE};"
-        ))?;
+        connection.execute_batch(&format!("DROP TABLE {SCRATCH_ROWS_TABLE};"))?;
 
         Ok(RowPage {
             rows,
@@ -675,16 +750,14 @@ impl Database {
     /// 仅构造随机画师池，不改写已保存的画师串和 LLM 来源。
     pub fn list_distinct_artists(&self) -> Result<Vec<String>, DatabaseError> {
         let mut statement = self.connection.prepare(
-            "SELECT artists, artist_llm IS NOT NULL FROM rows
-             WHERE artists IS NOT NULL AND TRIM(artists) != ''",
+            "SELECT artists, artist_llm IS NOT NULL FROM rows WHERE artists IS NOT NULL",
         )?;
-        let stored = statement
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut rows = statement.query([])?;
         let mut set = std::collections::BTreeSet::new();
-        for (value, is_llm) in stored {
-            if is_llm {
-                set.extend(crate::pipeline::llm_artist_pool_fragments(&value));
+        while let Some(row) = rows.next()? {
+            let value = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if row.get::<_, bool>(1)? {
+                set.extend(crate::pipeline::llm_artist_pool_fragments(value));
                 continue;
             }
             for fragment in value.split('\n') {
@@ -731,7 +804,8 @@ impl Database {
 
     pub fn filtered_clusters(&mut self, dedupe: DedupeMode, query: &RowQuery) -> Result<Vec<DedupeCluster>, DatabaseError> {
         let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else { return Ok(Vec::new()); };
-        self.with_filtered_rows(query, |db, total| {
+        self.with_filtered_rows(query, |db, cache| {
+            let total = cache.total_count;
             if total < 2 {
                 return Ok(Vec::new());
             }
@@ -880,9 +954,7 @@ impl Database {
 fn dedupe_identity(mode: DedupeMode) -> Option<(&'static str, &'static str)> {
     match mode {
         DedupeMode::Artists => Some(("rows.artist_match_key", "artists")),
-        DedupeMode::PositivePrompt => Some((
-            "NULLIF(TRIM(COALESCE(rows.positive_prompt, '')), '')", "positivePrompt",
-        )),
+        DedupeMode::PositivePrompt => Some((PROMPT_KEY, "positivePrompt")),
         DedupeMode::Vibes => Some((
             "NULLIF(TRIM(COALESCE(rows.vibe_signature, '')), '')", "vibes",
         )),
@@ -970,6 +1042,187 @@ fn create_filtered_rows_table(
     ))
 }
 
+struct PromptProbe<'db> {
+    statement: Option<rusqlite::Statement<'db>>,
+    row: u8,
+    checks: &'static [u8],
+    hits_left: u8,
+}
+
+impl<'db> PromptProbe<'db> {
+    fn new(connection: &'db Connection) -> Self {
+        let normal = crate::memory::pressure() == crate::memory::Pressure::Normal;
+        Self {
+            statement: Self::prepare(connection),
+            row: 0,
+            checks: if normal { &[1, 2, 9, 25] } else { &[1, 2, 3, 4] },
+            hits_left: if normal { 2 } else { 1 },
+        }
+    }
+
+    fn prepare(connection: &'db Connection) -> Option<rusqlite::Statement<'db>> {
+        // INDEXED BY 只能保证使用同名索引。定义不同可能变成全索引扫描。
+        const INDEX: &str = "rows_positive_dedupe_key";
+        let key = PROMPT_KEY.replace("rows.", "");
+        let ddl = format!("CREATE INDEX {INDEX} ON rows({key})");
+        let known = connection
+            .query_row(
+                "SELECT sql = ?2 FROM main.sqlite_schema
+                 WHERE type = 'index' AND name = ?1 AND tbl_name = 'rows'",
+                params![INDEX, ddl],
+                |row| row.get::<_, bool>(0),
+            )
+            .ok()?;
+        if !known {
+            return None;
+        }
+        connection
+            .prepare(&format!(
+                "SELECT 1 FROM main.rows INDEXED BY {INDEX}
+                 WHERE {PROMPT_KEY} = ?1 LIMIT 1 OFFSET 1"
+            ))
+            .ok()
+    }
+
+    fn found_duplicate(&mut self, key: ValueRef<'_>) -> bool {
+        let Some(check) = self.statement.as_mut() else {
+            return false;
+        };
+        self.row += 1;
+        let result = if self.row >= self.checks[0] && matches!(key, ValueRef::Text(_)) {
+            self.checks = &self.checks[1..];
+            // 保留 TEXT 类型，绑定字节切片会变成 BLOB。
+            check.exists([ToSqlOutput::Borrowed(key)])
+        } else {
+            Ok(false)
+        };
+        if matches!(result, Ok(true)) {
+            self.hits_left -= 1;
+        }
+        if result.is_err() || self.hits_left == 0 || self.row == 32 || self.checks.is_empty() {
+            self.statement = None;
+        }
+        result.unwrap_or(false)
+    }
+}
+
+fn group_filtered_prompts(
+    connection: &Connection,
+    target: &str,
+    predicate: &str,
+    values: &[Value],
+    pinned: Option<i64>,
+) -> rusqlite::Result<usize> {
+    let narrow = connection
+        .query_row(
+            "SELECT COALESCE((SELECT id FROM main.rows ORDER BY id LIMIT 1) >= 0
+                 AND (SELECT id FROM main.rows ORDER BY id DESC LIMIT 1) <= ?1, 0)",
+            [i64::from(u32::MAX)],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false);
+    if narrow {
+        group_prompt_ids::<u32, u32>(connection, target, predicate, values, pinned, |hash| hash as u32)
+    } else {
+        group_prompt_ids::<u64, i64>(connection, target, predicate, values, pinned, |hash| hash)
+    }
+}
+
+fn group_prompt_ids<K, V>(
+    connection: &Connection,
+    target: &str,
+    predicate: &str,
+    values: &[Value],
+    pinned: Option<i64>,
+    slot_key: impl Fn(u64) -> K,
+) -> rusqlite::Result<usize>
+where
+    K: Copy + Eq + std::hash::Hash + Into<u64>,
+    V: Copy + rusqlite::types::FromSql + Into<i64>,
+{
+    use std::hash::BuildHasher;
+
+    let mut scan = connection.prepare(&format!(
+        "SELECT rows.id, {PROMPT_KEY} FROM rows WHERE {predicate}"
+    ))?;
+    let mut lookup = connection.prepare(&format!("SELECT {PROMPT_KEY} FROM rows WHERE id = ?1"))?;
+    let mut insert = connection.prepare(&format!("INSERT INTO {target}(id) VALUES (?1)"))?;
+    let content_hash = std::collections::hash_map::RandomState::new();
+    const BUCKETS: usize = 10;
+    let mut representatives: [HashMap<K, V>; BUCKETS] = std::array::from_fn(|_| HashMap::new());
+    let mut text_by_slot = HashMap::<K, Box<[u8]>>::new();
+    const SMALL_CACHE_BYTES: usize = 6 * 1024 * 1024;
+    const LARGE_CACHE_BYTES: usize = 48 * 1024 * 1024;
+    let mut probe = PromptProbe::new(connection);
+    let mut cache_on_first_seen = false;
+    let mut cache_bytes_left = SMALL_CACHE_BYTES;
+    let mut entry_limit = 4_096;
+    let mut count = 0;
+    let mut rows = scan.query(params_from_iter(values))?;
+    while let Some(row) = rows.next()? {
+        let id = row.get::<_, V>(0)?;
+        let row_id: i64 = id.into();
+        let key = row.get_ref(1)?;
+        if probe.found_duplicate(key) {
+            if cache_on_first_seen && crate::memory::pressure() == crate::memory::Pressure::Normal {
+                cache_bytes_left += LARGE_CACHE_BYTES - SMALL_CACHE_BYTES;
+                entry_limit = 49_152;
+            }
+            cache_on_first_seen = true;
+        }
+        let Some(prompt) = key.as_bytes_or_null()? else {
+            count += insert.execute([row_id])?;
+            continue;
+        };
+        let mut hash = content_hash.hash_one(prompt);
+        loop {
+            let prompt_slot = slot_key(hash);
+            let number: u64 = prompt_slot.into();
+            let bucket = &mut representatives[(number % BUCKETS as u64) as usize];
+            let Some(other) = bucket.get_mut(&prompt_slot) else {
+                bucket.insert(prompt_slot, id);
+                if cache_on_first_seen
+                    && prompt.len() <= cache_bytes_left
+                    && text_by_slot.len() < entry_limit
+                {
+                    cache_bytes_left -= prompt.len();
+                    text_by_slot.insert(prompt_slot, Box::<[u8]>::from(prompt));
+                }
+                break;
+            };
+            let other_id: i64 = (*other).into();
+            let equal = if let Some(known) = text_by_slot.get(&prompt_slot) {
+                known.as_ref() == prompt
+            } else {
+                let equal = lookup.query_row([other_id], |r| Ok(r.get_ref(0)?.as_bytes()? == prompt))?;
+                if !cache_on_first_seen
+                    && equal
+                    && prompt.len() <= cache_bytes_left
+                    && text_by_slot.len() < entry_limit
+                {
+                    cache_bytes_left -= prompt.len();
+                    text_by_slot.insert(prompt_slot, Box::<[u8]>::from(prompt));
+                }
+                equal
+            };
+            if equal {
+                if Some(row_id) == pinned || (Some(other_id) != pinned && row_id < other_id) {
+                    *other = id;
+                }
+                break;
+            }
+            hash = hash.wrapping_add(1);
+        }
+    }
+    for bucket in representatives {
+        for id in bucket.into_values() {
+            let row_id: i64 = id.into();
+            count += insert.execute([row_id])?;
+        }
+    }
+    Ok(count)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn populate_filtered_rows(
     connection: &Connection,
@@ -1021,6 +1274,11 @@ pub(super) fn populate_filtered_rows(
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
+    let mut compact_prompts = !group_view && dedupe == DedupeMode::PositivePrompt && !exact_only;
+    #[cfg(windows)]
+    const PROMPT_READ_BYTES_PER_MATCH: u64 = 20 * 1024;
+    #[cfg(windows)]
+    let mut _prompt_read_ahead = None;
     let mut narrow_tags = false;
     if !tags.is_empty() {
         let ids = tagged_row_ids(tags, mode, &mut filter_params);
@@ -1036,18 +1294,56 @@ pub(super) fn populate_filtered_rows(
             )?;
             return Ok(());
         }
-        if text_search {
+        if text_search || compact_prompts {
             narrow_tags = connection.query_row(
-                &format!("SELECT NOT EXISTS(SELECT 1 FROM ({ids}) LIMIT 1 OFFSET 2048)"),
+                &format!("SELECT NOT EXISTS(SELECT 1 FROM ({ids}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),
                 params_from_iter(filter_params.iter()),
                 |row| row.get(0),
             )?;
+            if !text_search {
+                compact_prompts = !narrow_tags;
+                #[cfg(windows)]
+                if compact_prompts && !needs_rows && tags.len() == 1
+                    && crate::memory::pressure() == crate::memory::Pressure::Normal
+                {
+                    _prompt_read_ahead = super::read_ahead::ReadAhead::start_bounded_if(
+                        connection,
+                        u64::MAX,
+                        |len| {
+                            connection.query_row(
+                                "SELECT COUNT(*) FROM row_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?1)",
+                                params_from_iter(filter_params.iter()),
+                                |row| row.get::<_, i64>(0),
+                            ).is_ok_and(|count| len <= (count as u64).saturating_mul(PROMPT_READ_BYTES_PER_MATCH))
+                        },
+                    );
+                }
+            }
         }
         let source = if text_search && !needs_rows && !narrow_tags { "search_text" } else { "rows" };
         conditions.push(format!("{source}.id IN ({ids})"));
     }
     let predicate = if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") };
     let mut predicate = append_library_filters(predicate, filters, &mut filter_params);
+    if compact_prompts && tags.is_empty() && !text_search {
+        // 画师键、指定分组和显式行号可能让 SQLite 另建临时表排序长提示词。
+        let indexed = !artist_filter.is_empty() || filters.iter().any(|filter| matches!(
+            filter,
+            LibraryFilter::Group { operator: FilterGroupOperator::Is, group_id: Some(_) }
+        ));
+        compact_prompts = if indexed && conditions.len() + filters.len() == 1 {
+            connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM rows WHERE ({predicate}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),
+                params_from_iter(filter_params.iter()),
+                |row| row.get(0),
+            )?
+        } else {
+            indexed || filters.iter().any(|filter| matches!(
+                filter,
+                LibraryFilter::SelectedImages { row_ids } if row_ids.len() > SMALL_FILTER_LIMIT
+            ))
+        };
+    }
     if let Some(id) = search_id.filter(|_| exact_only) {
         predicate = format!("({predicate}) AND rows.id = {id}");
     } else if text_search {
@@ -1108,7 +1404,8 @@ pub(super) fn populate_filtered_rows(
                 params_from_iter(filter_params.iter().chain(&text)),
             )
         };
-        if insert_matches(&[&normalize_search(search)])? == 0 {
+        let mut count = insert_matches(&[&normalize_search(search)])?;
+        if count == 0 {
             let mut tokens: Vec<&str> = search_lower
                 .split(is_search_separator)
                 .filter(|token| !token.is_empty())
@@ -1116,13 +1413,24 @@ pub(super) fn populate_filtered_rows(
             if tokens.len() > 1 {
                 tokens.sort_unstable();
                 tokens.dedup();
-                insert_matches(&tokens)?;
+                count = insert_matches(&tokens)?;
             }
         }
         if direct {
             return Ok(());
         }
-        predicate = "rows.id IN (SELECT id FROM temp.query_search_matches)".to_owned();
+        let ids = "SELECT id FROM temp.query_search_matches";
+        compact_prompts = compact_prompts && count > SMALL_FILTER_LIMIT;
+        #[cfg(windows)]
+        if compact_prompts && tags.len() <= 1
+            && crate::memory::pressure() == crate::memory::Pressure::Normal
+        {
+            _prompt_read_ahead = super::read_ahead::ReadAhead::start_bounded(
+                connection,
+                (count as u64).saturating_mul(PROMPT_READ_BYTES_PER_MATCH),
+            );
+        }
+        predicate = format!("rows.id IN ({ids})");
         filter_params.clear();
     }
 
@@ -1156,6 +1464,9 @@ pub(super) fn populate_filtered_rows(
                      SELECT rows.id FROM rows WHERE {predicate}"
                 ),
                 params_from_iter(filter_params.iter()),
+            )?,
+            DedupeMode::PositivePrompt if compact_prompts => group_filtered_prompts(
+                connection, target_table, &predicate, &filter_params, search_id,
             )?,
             DedupeMode::PositivePrompt | DedupeMode::Artists | DedupeMode::Vibes => {
                 #[cfg(windows)]
@@ -1202,7 +1513,7 @@ pub(super) fn populate_filtered_rows(
     Ok(())
 }
 
-fn create_page_rows(
+fn read_page_rows(
     connection: &Connection,
     source_table: &str,
     total_count: u64,
@@ -1210,10 +1521,11 @@ fn create_page_rows(
     offset: i64,
     sort: SortMode,
     query: Option<&RowQuery>,
-) -> Result<(), rusqlite::Error> {
+) -> Result<Vec<RowRecord>, DatabaseError> {
     if offset as u64 >= total_count {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    create_page_rows_table(connection)?;
     let (source, order_by) = match sort {
         SortMode::TimeAsc | SortMode::TimeDesc => (
             format!("{source_table} AS rows"),
@@ -1246,7 +1558,10 @@ fn create_page_rows(
         ),
         params![limit, offset],
     )?;
-    Ok(())
+    let mut rows = query_page_metadata(connection)?;
+    attach_page_tags(connection, &mut rows)?;
+    connection.execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
+    Ok(rows)
 }
 
 fn query_order_sql(sort: SortMode, query: Option<&RowQuery>) -> String {
@@ -1355,10 +1670,11 @@ pub(super) fn attach_page_tags(
         .enumerate()
         .map(|(index, row)| (row.id, index))
         .collect();
+    let join = if rows.len() <= MAX_PAGE_SIZE as usize { "CROSS JOIN" } else { "JOIN" };
     let mut statement = connection.prepare(&format!(
         "SELECT page.id, tags.name
          FROM {PAGE_ROWS_TABLE} AS page
-         JOIN row_tags ON row_tags.row_id = page.id
+         {join} row_tags ON row_tags.row_id = page.id
          JOIN tags ON tags.id = row_tags.tag_id
          ORDER BY page.ordinal, tags.name COLLATE BINARY"
     ))?;

@@ -59,6 +59,7 @@ pub use hashes::ContentHashCandidate;
 pub use history::MutableRowState;
 pub use image_updates::{ExistingImageTarget, ExistingImageUpdate};
 pub use images::RowImageLocator;
+pub(crate) use images::{ImageQuery, ImageReader};
 pub use original_files::{OriginalFileRecord, OriginalFileUpdate};
 pub use library_filters::*;
 pub use migrations::CURRENT_SCHEMA_VERSION;

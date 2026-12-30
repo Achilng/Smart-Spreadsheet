@@ -215,6 +215,7 @@ pub fn run() {
             app::commands::images::get_row_gallery_preview,
             app::commands::images::get_row_preview,
             app::commands::images::get_row_original,
+            app::commands::images::read_image_chunk,
             app::commands::exports::export_row_image,
             app::commands::exports::export_xlsx,
             app::commands::exports::inspect_zhihuiji_export_notes,

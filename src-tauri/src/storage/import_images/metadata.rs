@@ -4,11 +4,12 @@ use crate::db::{NewRow, SourceType};
 use crate::memory::DecodePermit;
 use crate::pipeline::scan::SourceImage;
 use crate::pipeline::{
-    artist_string, cancel, metadata_fingerprint, parallel, parse_novelai_metadata, png_text,
-    read_metadata::read_novelai_metadata,
+    artist_string, cancel, metadata_fingerprint, parallel, parse_novelai_metadata, png_rows, png_text,
+    read_metadata::{MetadataRead, read_novelai_metadata, read_with_hidden},
+    stealth_png::StealthRows,
 };
 use crate::storage::content_hash::sha256_file;
-use crate::storage::perceptual_hash::{batch_phash, phash_of, reserve_decode};
+use crate::storage::perceptual_hash::{batch_phash, phash_of};
 use chrono::{DateTime, Local};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use sha2::{Digest, Sha256};
@@ -75,52 +76,77 @@ impl Seek for PngInput {
     }
 }
 
-fn decode_png(path: &Path) -> Option<(DynamicImage, Option<String>, DecodePermit)> {
+impl PngInput {
+    fn finish(mut self) -> Option<String> {
+        // 行解码在 IDAT 结束时返回。预读已计入摘要，还需覆盖文件末尾的字节。
+        self.sequential_digest.as_ref()?;
+        io::copy(&mut self, &mut io::sink()).ok()?;
+        self.sequential_digest.map(|hash| format!("{:x}", hash.finalize()))
+    }
+}
+
+struct DecodedPng {
+    pixels: DynamicImage,
+    digest: Option<String>,
+    _permit: DecodePermit,
+}
+
+fn decode_png(
+    path: &Path,
+    dimensions: &mut Option<(u32, u32)>,
+) -> Option<(MetadataRead, DecodedPng)> {
     let mut input = PngInput {
         file: fs::File::open(path).ok()?,
         sequential_digest: Some(Sha256::new()),
     };
     let reader = BufReader::with_capacity(64 * 1024, &mut input);
+    if let Ok(Some(rows)) = png_rows::open_for_analysis(reader) {
+        let (width, height) = rows.info().size();
+        *dimensions = Some((width, height));
+        if rows.output_color_type().0 != png::ColorType::Rgba || cancel::is_requested() {
+            return None;
+        }
+        let permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
+        if cancel::is_requested() {
+            return None;
+        }
+        let mut alpha = StealthRows::new(&rows);
+        let pixels = png_rows::hash_sample(rows, |y, row| alpha.push(y, row)).ok()?;
+        let digest = input.finish();
+        let read = read_with_hidden(path, alpha.finish());
+        return Some((read, DecodedPng { pixels, digest, _permit: permit }));
+    }
+
+    input.file.rewind().ok()?;
+    input.sequential_digest = Some(Sha256::new());
+    let reader = BufReader::with_capacity(64 * 1024, &mut input);
     let mut decoder = ImageReader::with_format(reader, ImageFormat::Png)
         .into_decoder()
         .ok()?;
-    let conversion = if decoder.color_type() == image::ColorType::Rgba8 {
-        0
-    } else {
-        let (width, height) = decoder.dimensions();
-        (u64::from(width) * u64::from(height)).saturating_mul(4)
-    };
-    let permit = reserve_decode(&mut decoder, conversion).ok()?;
+    *dimensions = Some(decoder.dimensions());
+    if !decoder.color_type().has_alpha() || cancel::is_requested() {
+        return None;
+    }
+    let permit = DecodePermit::for_decoder(&mut decoder, true).ok()?;
     if cancel::is_requested() {
         return None;
     }
     let pixels = DynamicImage::from_decoder(decoder).ok()?;
-    // 解码器可能在像素数据结束时提前返回。缓冲区预读的字节已计入摘要。
-    let digest = if input.sequential_digest.is_some() && io::copy(&mut input, &mut io::sink()).is_ok() {
-        input.sequential_digest.map(|hash| format!("{:x}", hash.finalize()))
-    } else {
-        None
+    let digest = input.finish();
+    let read = match &pixels {
+        DynamicImage::ImageRgba8(rgba) => read_novelai_metadata(path, Some(rgba)),
+        other => read_novelai_metadata(path, Some(&other.to_rgba8())),
     };
-    Some((pixels, digest, permit))
+    Some((read, DecodedPng { pixels, digest, _permit: permit }))
 }
 
 pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
     let path = &image.absolute_path;
-    let header = ImageReader::open(path)
-        .ok()
-        .and_then(|reader| reader.into_decoder().ok())
-        .map(|decoder| (decoder.dimensions(), decoder.color_type()));
-    let dimensions = header.map(|(size, _)| size);
-    let may_have_alpha = header.is_none_or(|(_, color)| color.has_alpha());
-    let decoded = if may_have_alpha && !cancel::is_requested() {
-        decode_png(path)
-    } else {
-        None
-    };
-    let chunks = match decoded.as_ref().map(|(pixels, ..)| pixels) {
-        Some(DynamicImage::ImageRgba8(rgba)) => read_novelai_metadata(path, Some(rgba)).chunks,
-        Some(other) => read_novelai_metadata(path, Some(&other.to_rgba8())).chunks,
-        None => png_text::read_png_text_chunks(path).unwrap_or_default(),
+    let mut dimensions = None;
+    let decoded = decode_png(path, &mut dimensions);
+    let (chunks, decoded) = match decoded {
+        Some((read, frame)) => (read.chunks, Some(frame)),
+        None => (png_text::read_png_text_chunks(path).unwrap_or_default(), None),
     };
     let metadata = parse_novelai_metadata(&chunks);
     let artists = artist_string(&metadata.positive_prompt, Some(&metadata.character_prompt));
@@ -131,7 +157,7 @@ pub(super) fn inspect_metadata(image: SourceImage) -> MetadataInspection {
         return MetadataInspection::Rejected(image);
     }
     let (perceptual_hash, decoded_hash) = match decoded {
-        Some((pixels, Some(hash), _permit)) => (Some(phash_of(&pixels)), Some(hash)),
+        Some(frame) if frame.digest.is_some() => (Some(phash_of(&frame.pixels)), frame.digest),
         _ => (None, None),
     };
     MetadataInspection::Valid(Box::new(ParsedImage {

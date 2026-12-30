@@ -26,8 +26,10 @@ pub struct OriginalView {
 
 /// Render one row's original image; returns the image URL and size information for the model.
 pub fn render_original(runtime: &AppRuntime, id: i64, view: &OriginalView) -> Result<(String, serde_json::Value), String> {
-    let bytes = runtime.row_original(id).map_err(|error| format!("读取 #{id} 的原图失败：{error}"))?;
-    render_bytes(&bytes, view.detail, view.crop)
+    let bytes_within_limit = runtime
+        .row_original_within_limit(id, attachment_view::MAX_SOURCE)
+        .map_err(|error| format!("读取 #{id} 的原图失败：{error}"))?;
+    render_bytes(bytes_within_limit.as_deref(), view.detail, view.crop)
 }
 
 /// The original-image view a stored `view_images` result asked for, if any.
@@ -91,68 +93,108 @@ impl Cache {
 }
 
 pub fn render(runtime: &AppRuntime, ids: &[i64]) -> Result<Rendered, String> {
+    let (columns, cell_width) = match ids.len() {
+        0..=4 => (2, 512),
+        5..=9 => (3, 400),
+        _ => (4, 320),
+    };
     let mut loaded = Vec::with_capacity(ids.len());
     let mut missing = Vec::new();
+    let mut aspects = Vec::new();
+    let height = |ratio: f32| (cell_width as f32 * ratio.clamp(0.6, 1.6)).round() as u32;
     for &id in ids {
         let image = runtime
             .row_gallery_preview(id)
             .ok()
             .and_then(|bytes| image::load_from_memory(&bytes).ok())
-            .map(|image| image.to_rgb8());
-        if image.is_none() {
+            .map(|image| image.into_rgb8());
+        if let Some(image) = &image {
+            aspects.push(image.height() as f32 / image.width().max(1) as f32);
+            aspects.sort_by(f32::total_cmp);
+        } else {
             missing.push(id);
         }
         loaded.push((id, image));
+        if ids.len() <= SEPARATE_LIMIT || aspects.is_empty() {
+            continue;
+        }
+
+        let unread = ids.len() - loaded.len();
+        let median_index = (aspects.len() + unread) / 2;
+        let min_cell_height = height(median_index.checked_sub(unread).map_or(0.6, |i| aspects[i]));
+        let max_cell_height = height(aspects.get(median_index).copied().unwrap_or(1.6));
+        for image in loaded.iter_mut().filter_map(|(_, image)| image.as_mut()) {
+            if image.width() > cell_width || image.height() > max_cell_height {
+                let (w, h) = fitted_size(image, cell_width, min_cell_height);
+                if (w, h) == fitted_size(image, cell_width, max_cell_height) {
+                    *image = image::imageops::resize(image, w, h, FilterType::Triangle);
+                }
+            }
+        }
     }
-    if loaded.iter().all(|(_, image)| image.is_none()) {
+    if aspects.is_empty() {
         return Err("这些图片都读取不到（原图和库内副本可能都不在了）".into());
     }
     let images = if ids.len() <= SEPARATE_LIMIT {
-        loaded.iter().filter_map(|(_, image)| image.as_ref()).map(jpeg_url).collect::<Result<Vec<_>, _>>()?
+        loaded
+            .iter()
+            .filter_map(|(_, image)| image.as_ref())
+            .map(jpeg_url)
+            .collect::<Result<Vec<_>, _>>()?
     } else {
-        vec![jpeg_url(&sheet(&loaded))?]
+        let cell_height = height(aspects[aspects.len() / 2]);
+        vec![jpeg_url(&sheet(loaded, columns, cell_width, cell_height))?]
     };
     Ok(Rendered { images, missing })
 }
 
-fn sheet(images: &[(i64, Option<RgbImage>)]) -> RgbImage {
-    let count = images.len() as u32;
-    let (columns, cell_width) = match count {
-        0..=4 => (2, 512),
-        5..=9 => (3, 400),
-        _ => (4, 320),
-    };
-    let rows = count.div_ceil(columns);
-    // Cells follow the typical shape of the images so portrait sets are not letterboxed into squares.
-    let mut aspects = images
-        .iter()
-        .filter_map(|(_, image)| image.as_ref())
-        .map(|image| image.height() as f32 / image.width().max(1) as f32)
-        .collect::<Vec<_>>();
-    aspects.sort_by(f32::total_cmp);
-    let aspect = aspects.get(aspects.len() / 2).copied().unwrap_or(1.0).clamp(0.6, 1.6);
-    let cell_height = (cell_width as f32 * aspect).round() as u32;
+fn fitted_size(image: &RgbImage, cell_width: u32, cell_height: u32) -> (u32, u32) {
+    let scale =
+        (cell_width as f32 / image.width() as f32).min(cell_height as f32 / image.height() as f32);
+    let w = ((image.width() as f32 * scale).round() as u32).clamp(1, cell_width);
+    let h = ((image.height() as f32 * scale).round() as u32).clamp(1, cell_height);
+    (w, h)
+}
+
+fn sheet(
+    images: Vec<(i64, Option<RgbImage>)>,
+    columns: u32,
+    cell_width: u32,
+    cell_height: u32,
+) -> RgbImage {
+    let rows = (images.len() as u32).div_ceil(columns);
     let width = columns * cell_width + (columns + 1) * GAP;
     let height = rows * (cell_height + LABEL_HEIGHT) + (rows + 1) * GAP;
     let mut canvas = RgbImage::from_pixel(width, height, BACKGROUND);
-    for (index, (id, image)) in images.iter().enumerate() {
+    for (index, (id, image)) in images.into_iter().enumerate() {
         let index = index as u32;
         let x = GAP + (index % columns) * (cell_width + GAP);
         let y = GAP + (index / columns) * (cell_height + LABEL_HEIGHT + GAP);
         match image {
-            Some(image) => {
-                let scale = (cell_width as f32 / image.width() as f32).min(cell_height as f32 / image.height() as f32);
-                let w = ((image.width() as f32 * scale).round() as u32).clamp(1, cell_width);
-                let h = ((image.height() as f32 * scale).round() as u32).clamp(1, cell_height);
-                let resized = image::imageops::resize(image, w, h, FilterType::Triangle);
-                image::imageops::replace(&mut canvas, &resized, (x + (cell_width - w) / 2) as i64, (y + (cell_height - h) / 2) as i64);
+            Some(mut image) => {
+                let (w, h) = fitted_size(&image, cell_width, cell_height);
+                if image.dimensions() != (w, h) {
+                    image = image::imageops::resize(&image, w, h, FilterType::Triangle);
+                }
+                image::imageops::replace(
+                    &mut canvas,
+                    &image,
+                    (x + (cell_width - w) / 2) as i64,
+                    (y + (cell_height - h) / 2) as i64,
+                );
             }
             None => fill(&mut canvas, x, y, cell_width, cell_height, MISSING),
         }
         let label = format!("#{id}");
         let scale = 3;
         let text_width = label.len() as u32 * 6 * scale;
-        draw_text(&mut canvas, &label, x + (cell_width.saturating_sub(text_width)) / 2, y + cell_height + (LABEL_HEIGHT - 7 * scale) / 2, scale);
+        draw_text(
+            &mut canvas,
+            &label,
+            x + (cell_width.saturating_sub(text_width)) / 2,
+            y + cell_height + (LABEL_HEIGHT - 7 * scale) / 2,
+            scale,
+        );
     }
     canvas
 }

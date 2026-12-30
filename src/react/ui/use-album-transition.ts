@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { usePressure } from "../../lib/images/memory-pressure";
+import { useDisplayPressure } from "../../lib/images/memory-pressure";
 import "./album-transition.css";
 
 type Direction = "enter" | "leave";
@@ -144,7 +144,7 @@ export function useAlbumTransition() {
     const node = root.current;
     const previous = node?.querySelector<HTMLElement>(viewportSelector);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    if (!node || !previous || reduced.matches || usePressure.getState() !== "normal") { update(); return; }
+    if (!node || !previous || reduced.matches || useDisplayPressure.getState() !== "normal") { update(); return; }
 
     const controller = new AbortController();
     const { signal } = controller;

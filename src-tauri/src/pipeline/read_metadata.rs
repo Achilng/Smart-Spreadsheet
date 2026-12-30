@@ -27,15 +27,22 @@ fn fill_missing(primary: &mut Value, fallback: Value) {
 }
 
 pub fn read_novelai_metadata(path: &Path, decoded: Option<&RgbaImage>) -> MetadataRead {
+    let hidden = match decoded {
+        Some(image) => stealth_png::read_stealth_png_metadata_from_rgba(image),
+        None => stealth_png::read_stealth_png_metadata(path),
+    };
+    read_with_hidden(path, hidden)
+}
+
+pub(crate) fn read_with_hidden(
+    path: &Path,
+    hidden: Result<Option<BTreeMap<String, String>>, stealth_png::StealthPngError>,
+) -> MetadataRead {
     let mut warnings = Vec::new();
     let mut chunks = png_text::read_png_text_chunks(path).unwrap_or_else(|error| {
         warnings.push(format!("PNG 元数据读取失败：{error}"));
         BTreeMap::new()
     });
-    let hidden = match decoded {
-        Some(image) => stealth_png::read_stealth_png_metadata_from_rgba(image),
-        None => stealth_png::read_stealth_png_metadata(path),
-    };
     match hidden {
         Ok(Some(hidden)) => merge_hidden(&mut chunks, hidden),
         Ok(None) => {}

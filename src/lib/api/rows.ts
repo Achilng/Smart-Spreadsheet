@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { imageBuffer, readImage } from "../images/transfer";
 
 import type { AppSnapshot } from "./app";
 import type { DedupeMode, LibraryFilter, RowSelection, SourceType, TagMatchMode } from "./types";
@@ -207,16 +208,31 @@ export function getRowThumbnail(rowId: number): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("get_row_thumbnail", { rowId });
 }
 
+type ImageCommand = "get_row_gallery_preview" | "get_row_preview" | "get_row_original";
+
+function readImageData(
+  command: ImageCommand,
+  rowId: number,
+  ensureCurrent?: () => void,
+): Promise<ArrayBuffer | Blob> {
+  const label = command === "get_row_original" ? "原图" : "预览图";
+  return readImage(command, { rowId }, label, ensureCurrent);
+}
+
+export const getRowGalleryPreviewData = readImageData.bind(null, "get_row_gallery_preview");
+export const getRowPreviewData = readImageData.bind(null, "get_row_preview");
+export const getRowOriginalData = readImageData.bind(null, "get_row_original");
+
 export function getRowGalleryPreview(rowId: number): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("get_row_gallery_preview", { rowId });
+  return imageBuffer(getRowGalleryPreviewData(rowId));
 }
 
 export function getRowPreview(rowId: number): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("get_row_preview", { rowId });
+  return imageBuffer(getRowPreviewData(rowId));
 }
 
 export function getRowOriginal(rowId: number): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("get_row_original", { rowId });
+  return imageBuffer(getRowOriginalData(rowId));
 }
 
 export function exportRowImage(rowId: number, destination: string): Promise<void> {

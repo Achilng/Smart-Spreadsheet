@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufRead, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use image::ImageEncoder;
@@ -12,12 +12,14 @@ use walkdir::WalkDir;
 
 use super::{DataDirectory, StorageError};
 use crate::db::{ExportRow, RowSelection, TagMutationError};
-use crate::pipeline::parallel;
+use crate::memory::{DecodePermit, Pressure, pressure};
+use crate::pipeline::{parallel, png_rows};
 
 const PROGRESS_EVERY_FILES: usize = 20;
 const MAX_EXPORT_WORKERS: usize = 8;
 const MAX_COPY_WORKERS: usize = 4;
 const BYTES_PER_PIXEL_WORKING_SET: u64 = 8;
+const STREAM_PNG_WORKING_SET: u64 = 64 * 1024 * 1024;
 const SUPPORTED_IMAGE_EXTENSIONS: [&str; 8] = [
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff",
 ];
@@ -532,15 +534,17 @@ fn reserve_unique_output_target(
     unreachable!("unbounded file numbering always finds a candidate")
 }
 
-fn adaptive_export_worker_count(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) -> usize {
-    if jobs.is_empty() {
-        return 0;
-    }
+fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) -> (usize, bool) {
     let logical_processors = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(1);
     if !strip_metadata {
-        return export_worker_limit(logical_processors, jobs.len(), false, 1);
+        let workers = export_worker_limit(logical_processors, jobs.len(), false, 1);
+        return (workers, false);
+    }
+    if pressure() != Pressure::Normal {
+        let workers = jobs.len().min(logical_processors).min(crate::memory::LIGHT_DECODE_WORKERS);
+        return (workers, true);
     }
     let largest_working_set = jobs
         .iter()
@@ -553,12 +557,8 @@ fn adaptive_export_worker_count(jobs: &[(PathBuf, PathBuf)], strip_metadata: boo
         .max()
         .unwrap_or(128 * 1024 * 1024)
         .max(1);
-    export_worker_limit(
-        logical_processors,
-        jobs.len(),
-        strip_metadata,
-        largest_working_set,
-    )
+    let workers = export_worker_limit(logical_processors, jobs.len(), true, largest_working_set);
+    (workers, largest_working_set >= STREAM_PNG_WORKING_SET)
 }
 
 fn export_worker_limit(
@@ -605,12 +605,12 @@ fn execute_export_jobs(
     let total = jobs.len() + missing;
     progress(ImageFilesProgress { processed: 0, total });
     let strip_metadata = matches!(operation, ExportOperation::StripMetadata);
-    let workers = adaptive_export_worker_count(&jobs, strip_metadata);
+    let (workers, stream_png) = adaptive_export_workers(&jobs, strip_metadata);
     let results = parallel::parallel_map(jobs, workers, |_, (source, target)| {
         if matches!(operation, ExportOperation::Hardlink) && fs::hard_link(&source, &target).is_ok() {
             return Ok(false);
         }
-        write_exported_copy(&source, &target, strip_metadata)
+        write_exported_copy(&source, &target, strip_metadata, stream_png)
             .map(|()| matches!(operation, ExportOperation::Hardlink))
     }, |completed| {
         let processed = completed + missing;
@@ -638,6 +638,7 @@ fn write_exported_copy(
     source: &Path,
     target: &Path,
     strip_metadata: bool,
+    stream_png: bool,
 ) -> Result<(), ImageFilesExportError> {
     // An external writer may create a reserved name before this worker starts.
     // Never truncate it; the guard only owns a file successfully created here.
@@ -651,13 +652,13 @@ fn write_exported_copy(
             let reader = image::ImageReader::open(source)?.with_guessed_format()?;
             let format = reader.format().ok_or_else(|| io::Error::new(
                 io::ErrorKind::InvalidData, format!("无法识别图片格式: {}", source.display())))?;
-            let image = reader.decode()?;
+            let low_memory = pressure() != Pressure::Normal;
             if format == image::ImageFormat::Png {
-                let mut rgba = image.to_rgba8();
-                crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
-                PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::Sub)
-                    .write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8)?;
-            } else { image.write_to(&mut writer, format)?; }
+                write_stripped_png(reader.into_inner(), &mut writer, stream_png, low_memory)?;
+            } else {
+                let (image, _permit) = decode_for_export(reader, low_memory, false)?;
+                image.write_to(&mut writer, format)?;
+            }
         }
         writer.flush()?;
         Ok(())
@@ -665,6 +666,150 @@ fn write_exported_copy(
     written?;
     guard.commit();
     Ok(())
+}
+
+fn decode_for_export(
+    reader: image::ImageReader<io::BufReader<File>>,
+    low_memory: bool,
+    needs_rgba: bool,
+) -> image::ImageResult<(image::DynamicImage, Option<DecodePermit>)> {
+    if !low_memory {
+        return Ok((reader.decode()?, None));
+    }
+    let mut decoder = reader.into_decoder()?;
+    let permit = DecodePermit::for_decoder(&mut decoder, needs_rgba)?;
+    Ok((image::DynamicImage::from_decoder(decoder)?, Some(permit)))
+}
+
+fn write_stripped_png(
+    mut input: io::BufReader<File>,
+    output: &mut BufWriter<File>,
+    stream: bool,
+    low_memory: bool,
+) -> image::ImageResult<()> {
+    let mut output = PngOutput {
+        writer: output,
+        error: None,
+    };
+    let reader = if low_memory || stream {
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)?
+            .filter(|r| low_memory || r.info().width * r.info().height >= 1024 * 1024)
+        {
+            let (width, height) = rows.info().size();
+            let line = u64::from(width) * 4;
+            const CODEC_BUFFERS: u64 = 1024 * 1024;
+            const ROW_BUFFERS: u64 = 12;
+            let input_line = line * (rows.output_color_type().1 as u64 / 8);
+            let _permit = low_memory
+                .then(|| DecodePermit::acquire_import(CODEC_BUFFERS + ROW_BUFFERS * input_line));
+            write_stripped_png_rows(rows, &mut output, png::DeflateCompression::FdeflateUltraFast)?;
+            output.flush()?;
+
+            // 流式 Fast 不会自动回退。仅在实际输出比原始数据更大时重写本次创建的文件。
+            if output.writer.stream_position()? > (line + 1) * u64::from(height) {
+                let source_bytes = input.get_ref().metadata()?.len();
+                let fallback = if source_bytes < u64::from(width) * u64::from(height) {
+                    png::DeflateCompression::Level(1)
+                } else {
+                    png::DeflateCompression::NoCompression
+                };
+                input.rewind()?;
+                let rows = png_rows::open_for_analysis(input)?
+                    .filter(|reader| reader.info().size() == (width, height))
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                output.writer.rewind()?;
+                output.writer.get_ref().set_len(0)?;
+                write_stripped_png_rows(rows, &mut output, fallback)?;
+                output.flush()?;
+            }
+            return Ok(());
+        }
+        png_rows::fallback(input)?
+    } else {
+        image::ImageReader::with_format(input, image::ImageFormat::Png)
+    };
+    let (image, _permit) = decode_for_export(reader, low_memory, true)?;
+    let mut rgba = image.into_rgba8();
+    crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
+    PngEncoder::new_with_quality(&mut output, CompressionType::Fast, FilterType::Sub).write_image(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+        image::ExtendedColorType::Rgba8,
+    )?;
+    output.flush()?;
+    Ok(())
+}
+
+fn write_stripped_png_rows(
+    mut rows: png::Reader<impl BufRead + Seek>,
+    output: &mut PngOutput<impl Write>,
+    compression: png::DeflateCompression,
+) -> image::ImageResult<()> {
+    let (width, height) = rows.info().size();
+    let (color, depth) = rows.output_color_type();
+    let mut encoder = png::Encoder::new(output, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_deflate_compression(compression);
+    encoder.set_filter(png::Filter::Sub);
+    let mut writer = encoder.write_header().map_err(io::Error::from)?;
+    let mut stream = writer.stream_writer_with_size(256 * 1024).map_err(io::Error::from)?;
+    let mut rgba = image::RgbaImage::new(width, 1);
+    let decode_error = |error| match depth {
+        png::BitDepth::Sixteen => png_rows::decode_error(error),
+        _ => image::ImageError::IoError(io::Error::from(error)),
+    };
+    // 读到 None 即与 image 的 next_frame 一样校验完 IDAT，无需再读取帧后的附属块和 IEND。
+    while let Some(row) = rows.next_row().map_err(decode_error)? {
+        let row = row.data();
+        if color == png::ColorType::Rgba {
+            if depth == png::BitDepth::Sixteen {
+                for (sample, &pair) in rgba.iter_mut().zip(row.as_chunks::<2>().0) {
+                    *sample = png_rows::sample_16_to_8(pair);
+                }
+            } else {
+                rgba.copy_from_slice(row);
+            }
+            crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
+        } else if depth == png::BitDepth::Sixteen {
+            let samples = row.as_chunks::<2>().0;
+            for (&rgb, pixel) in samples.as_chunks::<3>().0.iter().zip(rgba.pixels_mut()) {
+                let [r, g, b] = rgb.map(png_rows::sample_16_to_8);
+                pixel.0 = [r, g, b, 255];
+            }
+        } else {
+            for (rgb, pixel) in row.chunks_exact(3).zip(rgba.pixels_mut()) {
+                pixel.0 = [rgb[0], rgb[1], rgb[2], 255];
+            }
+        }
+        stream.write_all(&rgba)?;
+    }
+    stream.finish().map_err(io::Error::from)?;
+    writer.finish().map_err(io::Error::from)?;
+    Ok(())
+}
+
+// png 0.18 的最后一块 IDAT 在析构时写出，可能丢掉错误。记住首次失败，在 flush 时返回。
+struct PngOutput<W> {
+    writer: W,
+    error: Option<io::Error>,
+}
+
+impl<W: Write> Write for PngOutput<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.error.is_none() {
+            self.error = self.writer.write_all(buf).err();
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(error) = self.error.take() {
+            return Err(error);
+        }
+        self.writer.flush()
+    }
 }
 
 fn output_file_name(ordinal: usize, source: &Path) -> String {

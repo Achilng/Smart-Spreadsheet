@@ -3382,6 +3382,7 @@ dependencies = [
  "futures-util",
  "image",
  "lz4_flex",
+ "png 0.18.1",
  "pulldown-cmark",
  "regex",
  "reqwest",
@@ -3403,6 +3404,8 @@ dependencies = [
  "trash",
  "unrar-ng",
  "walkdir",
+ "webview2-com",
+ "windows-core 0.61.2",
  "windows-sys 0.60.2",
  "zip 7.2.0",
 ]

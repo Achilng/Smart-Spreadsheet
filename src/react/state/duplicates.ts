@@ -2,22 +2,16 @@ import { create } from "zustand";
 import { albumCovers, getDedupeClusterMembers, listDedupeClusters, setDedupeAlias, type DedupeCluster, type DedupeMode } from "../../lib/api";
 import { errorText } from "../../lib/utils/format";
 import { queryForView, useLibrary, useRows } from "./library";
-import { createSectionPager, limitClosedSections, type SectionMembers } from "./section-members";
+import { createSectionPager, type SectionMembers } from "./section-members";
 import { recordHistory } from "./history";
 import { useWorkspace } from "./workspace";
 import { notifyToolboxLibraryChanged } from "../../lib/windows/library-events";
 
 export type DuplicateMode = Exclude<DedupeMode, "none">;
 export const useDuplicates = create<{ mode: DuplicateMode; layout: "shelf" | "list"; sortByCount: boolean; clusters: DedupeCluster[]; expanded: string[]; members: Record<string, SectionMembers>; loading: boolean; error: string | null; version: number }>(() => ({ mode: "artists", layout: "shelf", sortByCount: true, clusters: [], expanded: [], members: {}, loading: false, error: null, version: 0 }));
-limitClosedSections(useDuplicates);
-const memberPager = createSectionPager({
-  read: key => useDuplicates.getState().members[key],
-  write: (key, value) => useDuplicates.setState(state => ({ members: { ...state.members, [key]: value } })),
-  clear: preserve => useDuplicates.setState(state => ({ members: preserve ? Object.fromEntries(state.expanded.filter(key => state.members[key]).map(key => [key, { ...state.members[key], loading: false, stale: true }])) : {} })),
-  fetch: (key, offset, limit) => {
-    const [mode, query] = duplicateQueryArgs();
-    return getDedupeClusterMembers(mode, key, query, offset, limit, query.sort);
-  },
+const memberPager = createSectionPager(useDuplicates, (key, offset, limit) => {
+  const [mode, query] = duplicateQueryArgs();
+  return getDedupeClusterMembers(mode, key, query, offset, limit, query.sort);
 });
 let listGeneration = 0;
 let directory: string | null | undefined;
