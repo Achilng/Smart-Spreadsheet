@@ -179,23 +179,23 @@ impl DecodeQueue {
         let imports = &self.imports.active;
         let previews = &self.previews.active;
         let small = &self.small_previews.active;
-        let (concurrency, budget) = match level {
+        let (budget, small_limit) = match level {
             Pressure::Normal => {
                 return match kind {
                     DecodeKind::Import => imports.fits(bytes, usize::MAX, 384 * MIB),
                     _ => previews.combined(small).fits(bytes, 6, 256 * MIB),
                 };
             }
-            Pressure::Saving => (2, 64 * MIB),
-            Pressure::Critical => (1, 32 * MIB),
+            Pressure::Saving => (64 * MIB, 2),
+            Pressure::Critical => (8 * MIB, 1),
         };
         let other_waiting = match kind {
-            DecodeKind::SmallPreview => return small.count < concurrency,
+            DecodeKind::SmallPreview => return small.count < small_limit,
             DecodeKind::Import => self.previews.waiting(),
             DecodeKind::Preview => self.imports.waiting(),
         };
         (self.last_shared != Some(kind) || !other_waiting)
-            && imports.combined(previews).fits(bytes, concurrency, budget)
+            && imports.combined(previews).fits(bytes, 2, budget)
     }
 }
 
