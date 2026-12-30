@@ -78,9 +78,7 @@ export const GalleryCard = memo(function GalleryCard({ row, albumKey, localIndex
   const [fallback, setFallback] = useState<number | null>(null);
   useEffect(() => {
     if (row.vibeReferenceCount !== null || !hasImage) return;
-    let disposed = false;
-    void vibeStatuses.load(row.id).then(count => { if (!disposed) setFallback(count); }, () => {});
-    return () => { disposed = true; };
+    return vibeStatuses.subscribe(row.id, setFallback);
   }, [row.id, row.vibeReferenceCount, hasImage]);
   const vibeCount = row.vibeReferenceCount ?? fallback;
   const toggle = (shift: boolean) => toggleRow(row.id, index, shift, section);
