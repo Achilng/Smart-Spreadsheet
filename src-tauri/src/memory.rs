@@ -190,7 +190,7 @@ impl DecodeQueue {
             Pressure::Critical => (1, 32 * MIB),
         };
         let other_waiting = match kind {
-            DecodeKind::SmallPreview => return small.count == 0,
+            DecodeKind::SmallPreview => return small.count < concurrency,
             DecodeKind::Import => self.previews.waiting(),
             DecodeKind::Preview => self.imports.waiting(),
         };
@@ -209,8 +209,17 @@ pub(crate) struct DecodePermit {
 }
 
 impl DecodePermit {
-    pub(crate) fn acquire(width: u32, height: u32) -> Self {
-        Self::acquire_preview((u64::from(width) * u64::from(height)).saturating_mul(4))
+    fn check_frame(decoder: &mut impl image::ImageDecoder) -> image::ImageResult<u64> {
+        let bytes = decoder.total_bytes();
+        // 与 ImageReader::decode 一样，在分配像素前检查原图大小。
+        let mut limits = image::Limits::default();
+        limits.reserve(bytes)?;
+        decoder.set_limits(limits)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn for_preview(decoder: &mut impl image::ImageDecoder) -> image::ImageResult<Self> {
+        Ok(Self::acquire_preview(Self::check_frame(decoder)?))
     }
 
     pub(crate) fn acquire_preview(bytes: u64) -> Self {
@@ -226,11 +235,7 @@ impl DecodePermit {
         decoder: &mut impl image::ImageDecoder,
         needs_rgba: bool,
     ) -> image::ImageResult<Self> {
-        let bytes = decoder.total_bytes();
-        // 与 ImageReader::decode 一样，在分配像素前检查原图大小。
-        let mut limits = image::Limits::default();
-        limits.reserve(bytes)?;
-        decoder.set_limits(limits)?;
+        let bytes = Self::check_frame(decoder)?;
         let conversion = if needs_rgba && decoder.color_type() != image::ColorType::Rgba8 {
             let (w, h) = decoder.dimensions();
             (u64::from(w) * u64::from(h)).saturating_mul(4)

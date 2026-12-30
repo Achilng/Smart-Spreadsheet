@@ -107,6 +107,14 @@ fn spans(length: u32, target: u32) -> impl Iterator<Item = std::ops::Range<u32>>
     })
 }
 
+pub(crate) fn thumbnail_bytes<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u32) -> u64 {
+    // 估算源行、解码缓冲、列和，以及输出像素和编码缓冲。原始整帧不驻留。
+    let channels = reader.output_color_type().0.samples() as u64;
+    let line = u64::from(reader.info().width) * channels;
+    let output = u64::from(max_edge).pow(2) * channels;
+    8 * line + 3 * output
+}
+
 pub(crate) fn thumbnail<R: BufRead + Seek>(
     mut reader: Reader<R>,
     max_edge: u32,
