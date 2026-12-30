@@ -174,6 +174,18 @@ impl Database {
             load(image).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
         };
         let tx = self.connection.transaction()?;
+        // SQLite copies bound blobs, so release the originals before it builds the row.
+        let bind_write = |sql: &str, values: &[&dyn rusqlite::ToSql]| -> rusqlite::Result<_> {
+            let mut stmt = tx.prepare(sql)?;
+            let expected = stmt.parameter_count();
+            if values.len() != expected {
+                return Err(rusqlite::Error::InvalidParameterCount(values.len(), expected));
+            }
+            for (index, value) in values.iter().enumerate() {
+                stmt.raw_bind_parameter(index + 1, *value)?;
+            }
+            Ok(stmt)
+        };
         let title = draft.title.trim();
         let title = if title.is_empty() {
             "未命名素材"
@@ -187,19 +199,23 @@ impl Database {
             }
             if let Some(image) = images {
                 let (cover, thumbnail) = read(image)?;
-                tx.execute(
+                let mut stmt = bind_write(
                     "UPDATE materials SET cover=?1, thumbnail=?2 WHERE id=?3",
                     params![cover.as_ref(), thumbnail.as_ref(), id],
                 )?;
+                drop((cover, thumbnail));
+                stmt.raw_execute()?;
             }
             id
         } else {
             let image = images.ok_or(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery))?;
             let (cover, thumbnail) = read(image)?;
-            tx.execute(
+            let mut stmt = bind_write(
                 "INSERT INTO materials(title,text,cover,thumbnail) VALUES (?1,?2,?3,?4)",
                 params![title, draft.text, cover.as_ref(), thumbnail.as_ref()],
             )?;
+            drop((cover, thumbnail));
+            stmt.raw_execute()?;
             tx.last_insert_rowid()
         };
         if let Some(versions) = &draft.versions {
@@ -267,7 +283,7 @@ impl Database {
                     })
                     .unzip();
                 let position = index as i64;
-                if let Some(version_id) = version.id {
+                let mut stmt = if let Some(version_id) = version.id {
                     let keep_image = upload.is_none() && version.image_source_id == Some(version_id);
                     let keep_default = !keep_image && cover.is_none() && tx.query_row(
                         "SELECT length(cover) IS NULL FROM material_versions WHERE id=?1",
@@ -275,20 +291,30 @@ impl Database {
                         |r| r.get::<_, bool>(0),
                     )?;
                     if keep_image || keep_default {
-                        tx.execute(
+                        bind_write(
                             "UPDATE material_versions SET name=?1,text=?2,position=?3
                              WHERE id=?4 AND (name<>?1 OR text<>?2 OR position<>?3)",
                             params![name, version.text, position, version_id],
-                        )?;
+                        )
                     } else {
-                        tx.execute("UPDATE material_versions SET name=?1,text=?2,position=?3,cover=?4,thumbnail=?5 WHERE id=?6", params![name,version.text,position,cover,thumb,version_id])?;
+                        bind_write(
+                            "UPDATE material_versions SET name=?1,text=?2,position=?3,cover=?4,thumbnail=?5 WHERE id=?6",
+                            params![name, version.text, position, cover, thumb, version_id],
+                        )
                     }
                 } else {
-                    tx.execute("INSERT INTO material_versions(material_id,name,text,position,cover,thumbnail) VALUES (?1,?2,?3,?4,?5,?6)", params![id,name,version.text,position,cover,thumb])?;
-                    kept.insert(tx.last_insert_rowid());
-                }
+                    bind_write(
+                        "INSERT INTO material_versions(material_id,name,text,position,cover,thumbnail) VALUES (?1,?2,?3,?4,?5,?6)",
+                        params![id, name, version.text, position, cover, thumb],
+                    )
+                }?;
+                drop(upload);
                 if let Some(source_id) = source_id && last_use.get(&source_id) == Some(&index) {
                     sources.remove(&source_id);
+                }
+                stmt.raw_execute()?;
+                if version.id.is_none() {
+                    kept.insert(tx.last_insert_rowid());
                 }
             }
             let existing = tx
