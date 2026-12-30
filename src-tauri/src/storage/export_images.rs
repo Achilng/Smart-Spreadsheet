@@ -534,16 +534,17 @@ fn reserve_unique_output_target(
     unreachable!("unbounded file numbering always finds a candidate")
 }
 
-fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) -> (usize, u64) {
-    if jobs.is_empty() {
-        return (0, 0);
-    }
+fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) -> (usize, bool) {
     let logical_processors = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(1);
     if !strip_metadata {
         let workers = export_worker_limit(logical_processors, jobs.len(), false, 1);
-        return (workers, 0);
+        return (workers, false);
+    }
+    // 内存紧张时逐个文件按实际解码路径申请额度，无需先读整批文件头。
+    if pressure() != Pressure::Normal {
+        return (jobs.len().min(2), true);
     }
     let largest_working_set = jobs
         .iter()
@@ -556,13 +557,8 @@ fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) ->
         .max()
         .unwrap_or(128 * 1024 * 1024)
         .max(1);
-    let workers = export_worker_limit(
-        logical_processors,
-        jobs.len(),
-        strip_metadata,
-        largest_working_set,
-    );
-    (workers, largest_working_set)
+    let workers = export_worker_limit(logical_processors, jobs.len(), true, largest_working_set);
+    (workers, largest_working_set >= STREAM_PNG_WORKING_SET)
 }
 
 fn export_worker_limit(
@@ -609,12 +605,12 @@ fn execute_export_jobs(
     let total = jobs.len() + missing;
     progress(ImageFilesProgress { processed: 0, total });
     let strip_metadata = matches!(operation, ExportOperation::StripMetadata);
-    let (workers, working_set) = adaptive_export_workers(&jobs, strip_metadata);
+    let (workers, stream_png) = adaptive_export_workers(&jobs, strip_metadata);
     let results = parallel::parallel_map(jobs, workers, |_, (source, target)| {
         if matches!(operation, ExportOperation::Hardlink) && fs::hard_link(&source, &target).is_ok() {
             return Ok(false);
         }
-        write_exported_copy(&source, &target, strip_metadata, working_set)
+        write_exported_copy(&source, &target, strip_metadata, stream_png)
             .map(|()| matches!(operation, ExportOperation::Hardlink))
     }, |completed| {
         let processed = completed + missing;
@@ -642,10 +638,8 @@ fn write_exported_copy(
     source: &Path,
     target: &Path,
     strip_metadata: bool,
-    working_set: u64,
+    stream_png: bool,
 ) -> Result<(), ImageFilesExportError> {
-    let low_memory = strip_metadata && pressure() != Pressure::Normal;
-    let _permit = low_memory.then(|| DecodePermit::acquire_import(working_set));
     // An external writer may create a reserved name before this worker starts.
     // Never truncate it; the guard only owns a file successfully created here.
     let file = fs::OpenOptions::new().write(true).create_new(true).open(target)?;
@@ -658,11 +652,12 @@ fn write_exported_copy(
             let reader = image::ImageReader::open(source)?.with_guessed_format()?;
             let format = reader.format().ok_or_else(|| io::Error::new(
                 io::ErrorKind::InvalidData, format!("无法识别图片格式: {}", source.display())))?;
+            let low_memory = pressure() != Pressure::Normal;
             if format == image::ImageFormat::Png {
-                let stream = low_memory || working_set >= STREAM_PNG_WORKING_SET;
-                write_stripped_png(reader.into_inner(), &mut writer, stream)?;
+                write_stripped_png(reader.into_inner(), &mut writer, stream_png, low_memory)?;
             } else {
-                reader.decode()?.write_to(&mut writer, format)?;
+                let (image, _permit) = decode_for_export(reader, low_memory, false)?;
+                image.write_to(&mut writer, format)?;
             }
         }
         writer.flush()?;
@@ -673,27 +668,64 @@ fn write_exported_copy(
     Ok(())
 }
 
+fn decode_for_export(
+    reader: image::ImageReader<io::BufReader<File>>,
+    low_memory: bool,
+    needs_rgba: bool,
+) -> image::ImageResult<(image::DynamicImage, Option<DecodePermit>)> {
+    if !low_memory {
+        return Ok((reader.decode()?, None));
+    }
+    let mut decoder = reader.into_decoder()?;
+    let permit = DecodePermit::for_decoder(&mut decoder, needs_rgba)?;
+    Ok((image::DynamicImage::from_decoder(decoder)?, Some(permit)))
+}
+
 fn write_stripped_png(
     mut input: io::BufReader<File>,
-    output: impl Write,
+    output: &mut BufWriter<File>,
     stream: bool,
+    low_memory: bool,
 ) -> image::ImageResult<()> {
     let mut output = PngOutput {
         writer: output,
         error: None,
     };
-    if stream {
-        let source_bytes = input.get_ref().metadata().map_or(0, |meta| meta.len());
-        if let Some(rows) = crate::pipeline::png_rows::open(&mut input)? {
-            write_stripped_png_rows(rows, &mut output, source_bytes)?;
+    if low_memory || stream {
+        if let Some(rows) = crate::pipeline::png_rows::open(&mut input)?
+            .filter(|r| low_memory || r.info().width * r.info().height >= 1024 * 1024)
+        {
+            let (width, height) = rows.info().size();
+            let line = u64::from(width) * 4;
+            // 预留编解码缓冲和过滤、转换所需的行，避免按整幅图排队。
+            let _permit = low_memory.then(|| DecodePermit::acquire_import(1024 * 1024 + 12 * line));
+            write_stripped_png_rows(rows, &mut output, png::DeflateCompression::FdeflateUltraFast)?;
             output.flush()?;
+
+            // 流式 Fast 不会自动回退。仅在实际输出比原始数据更大时重写本次创建的文件。
+            if output.writer.stream_position()? > (line + 1) * u64::from(height) {
+                let source_bytes = input.get_ref().metadata()?.len();
+                let fallback = if source_bytes < u64::from(width) * u64::from(height) {
+                    png::DeflateCompression::Level(1)
+                } else {
+                    png::DeflateCompression::NoCompression
+                };
+                input.rewind()?;
+                let rows = crate::pipeline::png_rows::open(input)?
+                    .filter(|reader| reader.info().size() == (width, height))
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                output.writer.rewind()?;
+                output.writer.get_ref().set_len(0)?;
+                write_stripped_png_rows(rows, &mut output, fallback)?;
+                output.flush()?;
+            }
             return Ok(());
         }
         input.rewind()?;
     }
-    let mut rgba = image::ImageReader::with_format(input, image::ImageFormat::Png)
-        .decode()?
-        .into_rgba8();
+    let reader = image::ImageReader::with_format(input, image::ImageFormat::Png);
+    let (image, _permit) = decode_for_export(reader, low_memory, true)?;
+    let mut rgba = image.into_rgba8();
     crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
     PngEncoder::new_with_quality(&mut output, CompressionType::Fast, FilterType::Sub).write_image(
         rgba.as_raw(),
@@ -708,43 +740,20 @@ fn write_stripped_png(
 fn write_stripped_png_rows(
     mut rows: png::Reader<impl BufRead + Seek>,
     output: &mut PngOutput<impl Write>,
-    source_bytes: u64,
+    compression: png::DeflateCompression,
 ) -> io::Result<()> {
     let (width, height) = rows.info().size();
     let color = rows.output_color_type().0;
-    let stride = width as usize * color.samples();
-    // png 的流式 Fast 不会像整帧编码那样在压缩后变大时回退。前四行最多占 512 KiB。
-    const SAMPLE_ROWS: u32 = 4;
-    let mut first = vec![0; SAMPLE_ROWS as usize * stride];
-    for row in first.chunks_exact_mut(stride) {
-        rows.read_row(row)?.ok_or(io::ErrorKind::UnexpectedEof)?;
-    }
-    let mut sample = Vec::new();
-    let mut trial = png::Encoder::new(&mut sample, width, SAMPLE_ROWS);
-    trial.set_color(color);
-    trial.set_compression(png::Compression::Fast);
-    trial.set_filter(png::Filter::Sub);
-    trial.write_header()?.write_image_data(&first)?;
-
     let mut encoder = png::Encoder::new(output, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
-    if sample.len() >= first.len() {
-        // 原图平均每像素不到一字节时，仍可用通用压缩保留重复图案的体积优势。
-        let fallback = if source_bytes < u64::from(width) * u64::from(height) {
-            png::DeflateCompression::Level(1)
-        } else {
-            png::DeflateCompression::NoCompression
-        };
-        encoder.set_deflate_compression(fallback);
-    }
-    drop(sample);
+    encoder.set_deflate_compression(compression);
     encoder.set_filter(png::Filter::Sub);
     let mut writer = encoder.write_header()?;
     let mut stream = writer.stream_writer_with_size(256 * 1024)?;
     let mut rgba = image::RgbaImage::new(width, 1);
-    let mut write_row = |row: &[u8]| {
+    while let Some(row) = rows.next_row()? {
+        let row = row.data();
         if color == png::ColorType::Rgba {
             rgba.copy_from_slice(row);
             crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
@@ -753,14 +762,7 @@ fn write_stripped_png_rows(
                 pixel.0 = [rgb[0], rgb[1], rgb[2], 255];
             }
         }
-        stream.write_all(&rgba)
-    };
-    for row in first.chunks_exact(stride) {
-        write_row(row)?;
-    }
-    drop(first);
-    while let Some(row) = rows.next_row()? {
-        write_row(row.data())?;
+        stream.write_all(&rgba)?;
     }
     rows.finish()?;
     stream.finish()?;
