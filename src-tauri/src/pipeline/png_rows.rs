@@ -40,13 +40,20 @@ pub(crate) fn open_with_limits<R: BufRead + Seek>(
     input: R,
     limits: Limits,
 ) -> ImageResult<Option<Reader<R>>> {
-    Ok(open_for_preview(input, limits, None)?.map(|(reader, _)| reader))
+    Ok(open_for(input, limits, Purpose::EightBit)?.map(|(reader, _)| reader))
 }
 
-pub(crate) fn open_for_preview<R: BufRead + Seek>(
+#[derive(Clone, Copy)]
+pub(crate) enum Purpose {
+    EightBit,
+    Thumbnail(u32),
+    Preview(u32),
+}
+
+pub(crate) fn open_for<R: BufRead + Seek>(
     input: R,
     mut limits: Limits,
-    preview_edge: Option<u32>,
+    purpose: Purpose,
 ) -> ImageResult<Option<(Reader<R>, bool)>> {
     let bytes = usize::try_from(limits.max_alloc.unwrap_or(u64::MAX)).unwrap_or(usize::MAX);
     let mut decoder = png::Decoder::new_with_limits(input, png::Limits { bytes });
@@ -57,14 +64,23 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
     if header.interlaced || !eligible(header.width, header.height) {
         return Ok(None);
     }
-    let stream = preview_edge.is_some_and(|edge| {
+    let rgb = matches!(header.color_type, ColorType::Rgb | ColorType::Rgba);
+    let stream = if let Purpose::Preview(edge) = purpose {
         // 细长图的缩放结果可能比并行编解码所需的缓冲区还小。
         let (width, height) = preview_size(header.size(), edge);
         (width * height >= 1024 * 512 || header.bit_depth == BitDepth::Sixteen)
             && header.width * header.height >= 1024 * 1024
-            && matches!(header.color_type, ColorType::Rgb | ColorType::Rgba)
-    });
-    let preserve_16 = stream && header.bit_depth == BitDepth::Sixteen;
+            && rgb
+    } else {
+        false
+    };
+    let preserve_16 = header.bit_depth == BitDepth::Sixteen
+        && rgb
+        && match purpose {
+            Purpose::EightBit => false,
+            Purpose::Thumbnail(edge) => can_thumbnail_16(header.size(), edge),
+            Purpose::Preview(_) => stream,
+        };
     if preserve_16 {
         decoder.set_ignore_text_chunk(false);
         decoder.set_ignore_iccp_chunk(false);
@@ -289,7 +305,7 @@ pub(crate) fn visit_rows<R: BufRead + Seek>(
     mut visit: impl FnMut(u32, &[u8]),
 ) -> ImageResult<()> {
     let (width, height) = reader.info().size();
-    let stride = width as usize * reader.output_color_type().0.samples();
+    let stride = reader.output_line_size(width).ok_or_else(wrong_size)?;
     let mut y = 0;
     while let Some(row) = reader.next_row().map_err(decode_error)? {
         if row.data().len() != stride || y >= height {
@@ -309,6 +325,15 @@ fn pixels(width: u32, height: u32, channels: usize, data: Vec<u8>) -> ImageResul
         RgbImage::from_raw(width, height, data).map(DynamicImage::ImageRgb8)
     } else {
         RgbaImage::from_raw(width, height, data).map(DynamicImage::ImageRgba8)
+    }
+    .ok_or_else(wrong_size)
+}
+
+fn pixels16(width: u32, height: u32, channels: usize, data: Vec<u16>) -> ImageResult<DynamicImage> {
+    if channels == 3 {
+        image::ImageBuffer::from_raw(width, height, data).map(DynamicImage::ImageRgb16)
+    } else {
+        image::ImageBuffer::from_raw(width, height, data).map(DynamicImage::ImageRgba16)
     }
     .ok_or_else(wrong_size)
 }
@@ -338,10 +363,20 @@ pub(crate) fn preview_size((width, height): (u32, u32), max_edge: u32) -> (u32, 
     (scaled(width), scaled(height))
 }
 
+fn can_thumbnail_16((width, height): (u32, u32), max_edge: u32) -> bool {
+    if width.max(height) <= max_edge {
+        return false;
+    }
+    let (w, h) = preview_size((width, height), max_edge);
+    // image::thumbnail 用 u32 累加 16 位样本和舍入偏移，溢出时仍交给原实现。
+    let largest = |n, target| spans(n, target).map(|span| span.len()).max().unwrap_or(0);
+    largest(width, w) * largest(height, h) <= 65_536
+}
+
 pub(crate) fn thumbnail_bytes<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u32) -> u64 {
-    let channels = reader.output_color_type().0.samples() as u64;
-    let line = u64::from(reader.info().width) * channels;
-    let output = u64::from(max_edge).pow(2) * channels;
+    let pixel_bytes = reader.output_line_size(1).expect("已校验 PNG 行宽") as u64;
+    let line = u64::from(reader.info().width) * pixel_bytes;
+    let output = u64::from(max_edge).pow(2) * pixel_bytes;
     const ROW_BUFFERS: u64 = 8;
     const PIXEL_AND_ENCODING_BUFFERS: u64 = 3;
     ROW_BUFFERS * line + PIXEL_AND_ENCODING_BUFFERS * output
@@ -475,6 +510,16 @@ pub(crate) fn thumbnail<R: BufRead + Seek>(
     reader: Reader<R>,
     max_edge: u32,
 ) -> ImageResult<DynamicImage> {
+    let (color, depth) = reader.output_color_type();
+    if depth == BitDepth::Sixteen {
+        let source = reader.info().size();
+        let size = preview_size(source, max_edge);
+        let capacity = reader.output_line_size(size.0).ok_or_else(wrong_size)? * size.1 as usize;
+        let mut image = Thumbnail::for_output(source, color.samples(), size, capacity);
+        visit_rows(reader, |_, row| image.push_samples::<2>(row))?;
+        let samples = image.output.as_chunks::<2>().0.iter().map(|&pair| u16::from_be_bytes(pair));
+        return pixels16(size.0, size.1, color.samples(), samples.collect());
+    }
     let mut image = Thumbnail::new(&reader, max_edge);
     visit_rows(reader, |_, row| image.push(row))?;
     image.finish()

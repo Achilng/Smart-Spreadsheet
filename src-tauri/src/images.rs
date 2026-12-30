@@ -472,11 +472,15 @@ fn decode_resized(
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
     let reader = if format == ImageFormat::Png {
-        let edge = (matches!(max_edge, GALLERY_PREVIEW_MAX_EDGE | PREVIEW_MAX_EDGE)
-            && crate::memory::pressure() != crate::memory::Pressure::Normal)
-            .then_some(max_edge);
+        let purpose = if crate::memory::pressure() == crate::memory::Pressure::Normal {
+            png_rows::Purpose::EightBit
+        } else if max_edge <= THUMBNAIL_MAX_EDGE {
+            png_rows::Purpose::Thumbnail(max_edge)
+        } else {
+            png_rows::Purpose::Preview(max_edge)
+        };
         if let Some((rows, stream)) =
-            png_rows::open_for_preview(&mut source, image::Limits::default(), edge)?
+            png_rows::open_for(&mut source, image::Limits::default(), purpose)?
         {
             if stream {
                 let original = rows.info().size();
@@ -505,7 +509,7 @@ fn decode_resized(
                     png_rows::Preview::Retry(compression) => {
                         use std::io::Seek;
                         source.rewind()?;
-                        let (rows, _) = png_rows::open_for_preview(source, image::Limits::default(), edge)?
+                        let (rows, _) = png_rows::open_for(source, image::Limits::default(), purpose)?
                             .filter(|(r, valid)| {
                                 *valid && r.info().size() == original && r.output_color_type() == color
                             })
