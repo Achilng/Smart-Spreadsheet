@@ -72,66 +72,157 @@ pub(crate) fn pressure() -> Pressure {
     monitor.level
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DecodeKind {
+    Import,
+    Preview,
+    SmallPreview,
+}
+
+#[derive(Default)]
 struct InFlight {
     count: usize,
     bytes: u64,
 }
 
+impl InFlight {
+    fn combined(&self, other: &Self) -> Self {
+        Self {
+            count: self.count + other.count,
+            bytes: self.bytes.saturating_add(other.bytes),
+        }
+    }
+
+    fn fits(&self, bytes: u64, concurrency: usize, budget: u64) -> bool {
+        self.count == 0
+            || (self.count < concurrency && self.bytes.saturating_add(bytes) <= budget)
+    }
+}
+
+#[derive(Default)]
+struct Lane {
+    active: InFlight,
+    next_ticket: u64,
+    serving: u64,
+}
+
+impl Lane {
+    fn waiting(&self) -> bool {
+        self.next_ticket != self.serving
+    }
+}
+
+#[derive(Default)]
 struct DecodeQueue {
-    active: Mutex<InFlight>,
-    finished: Condvar,
+    imports: Lane,
+    previews: Lane,
+    small_previews: Lane,
+    last_shared: Option<DecodeKind>,
+    previous_level: Option<Pressure>,
 }
 
 impl DecodeQueue {
-    const fn new() -> Self {
-        Self {
-            active: Mutex::new(InFlight { count: 0, bytes: 0 }),
-            finished: Condvar::new(),
+    fn lane(&mut self, kind: DecodeKind) -> &mut Lane {
+        match kind {
+            DecodeKind::Import => &mut self.imports,
+            DecodeKind::Preview => &mut self.previews,
+            DecodeKind::SmallPreview => &mut self.small_previews,
         }
     }
 
-    fn acquire(&'static self, bytes: u64, normal: (usize, u64)) -> DecodePermit {
-        let mut active = self.active.lock().unwrap_or_else(|error| error.into_inner());
-        loop {
-            let (concurrency, budget) = match pressure() {
-                Pressure::Normal => normal,
-                Pressure::Saving => (2, 64 * MIB),
-                Pressure::Critical => (1, 32 * MIB),
-            };
-            if active.count == 0
-                || (active.count < concurrency && active.bytes.saturating_add(bytes) <= budget)
-            {
-                active.count += 1;
-                active.bytes += bytes;
-                return DecodePermit { queue: self, bytes };
+    fn can_start(&self, kind: DecodeKind, bytes: u64, level: Pressure) -> bool {
+        let imports = &self.imports.active;
+        let previews = &self.previews.active;
+        let small = &self.small_previews.active;
+        let (concurrency, budget) = match level {
+            Pressure::Normal => {
+                return match kind {
+                    DecodeKind::Import => imports.fits(bytes, usize::MAX, 384 * MIB),
+                    _ => previews.combined(small).fits(bytes, 6, 256 * MIB),
+                };
             }
-            active = self.finished.wait(active).unwrap_or_else(|error| error.into_inner());
-        }
+            Pressure::Saving => (2, 64 * MIB),
+            Pressure::Critical => (1, 32 * MIB),
+        };
+        let other_waiting = match kind {
+            DecodeKind::SmallPreview => return small.count == 0,
+            DecodeKind::Import => self.previews.waiting(),
+            DecodeKind::Preview => self.imports.waiting(),
+        };
+        (self.last_shared != Some(kind) || !other_waiting)
+            && imports.combined(previews).fits(bytes, concurrency, budget)
     }
 }
 
+static DECODE_QUEUE: std::sync::LazyLock<Mutex<DecodeQueue>> =
+    std::sync::LazyLock::new(Default::default);
+static DECODE_CHANGED: Condvar = Condvar::new();
+
 pub(crate) struct DecodePermit {
-    queue: &'static DecodeQueue,
+    kind: DecodeKind,
     bytes: u64,
 }
 
 impl DecodePermit {
     pub(crate) fn acquire(width: u32, height: u32) -> Self {
-        static PREVIEWS: DecodeQueue = DecodeQueue::new();
-        PREVIEWS.acquire((u64::from(width) * u64::from(height)).saturating_mul(4), (6, 256 * MIB))
+        Self::acquire_preview((u64::from(width) * u64::from(height)).saturating_mul(4))
+    }
+
+    pub(crate) fn acquire_preview(bytes: u64) -> Self {
+        let kind = if bytes <= MIB {
+            DecodeKind::SmallPreview
+        } else {
+            DecodeKind::Preview
+        };
+        Self::reserve(kind, bytes)
     }
 
     pub(crate) fn acquire_import(bytes: u64) -> Self {
-        static IMPORTS: DecodeQueue = DecodeQueue::new();
-        IMPORTS.acquire(bytes, (usize::MAX, 384 * MIB))
+        Self::reserve(DecodeKind::Import, bytes)
+    }
+
+    fn reserve(kind: DecodeKind, bytes: u64) -> Self {
+        let mut queue = DECODE_QUEUE.lock().unwrap_or_else(|error| error.into_inner());
+        let mut ticket = None;
+        loop {
+            let level = pressure();
+            if queue.previous_level.replace(level).is_some_and(|old| old > level) {
+                DECODE_CHANGED.notify_all();
+            }
+            let lane = queue.lane(kind);
+            if level != Pressure::Normal && ticket.is_none() {
+                ticket = Some(lane.next_ticket);
+                lane.next_ticket = lane.next_ticket.wrapping_add(1);
+            }
+            let our_turn = match ticket {
+                Some(id) => id == lane.serving,
+                None if kind == DecodeKind::Import => !queue.imports.waiting(),
+                None => !queue.previews.waiting() && !queue.small_previews.waiting(),
+            };
+            if our_turn && queue.can_start(kind, bytes, level) {
+                let lane = queue.lane(kind);
+                lane.active.count += 1;
+                lane.active.bytes += bytes;
+                if ticket.is_some() {
+                    lane.serving = lane.serving.wrapping_add(1);
+                    DECODE_CHANGED.notify_all();
+                }
+                if kind != DecodeKind::SmallPreview {
+                    queue.last_shared = Some(kind);
+                }
+                return Self { kind, bytes };
+            }
+            queue = DECODE_CHANGED.wait(queue).unwrap_or_else(|error| error.into_inner());
+        }
     }
 }
 
 impl Drop for DecodePermit {
     fn drop(&mut self) {
-        let mut active = self.queue.active.lock().unwrap_or_else(|error| error.into_inner());
+        let mut queue = DECODE_QUEUE.lock().unwrap_or_else(|error| error.into_inner());
+        let active = &mut queue.lane(self.kind).active;
         active.count -= 1;
         active.bytes -= self.bytes;
-        self.queue.finished.notify_all();
+        DECODE_CHANGED.notify_all();
     }
 }
