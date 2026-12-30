@@ -1,9 +1,8 @@
 //! 简单的有序并行映射（自 Novelai工具 移植）：
 //! 工作线程从共享队列取任务，结果按原顺序聚合，完成数实时回调。
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Mutex, mpsc};
 
 pub const MAX_WORKER_THREADS: usize = 32;
 
@@ -68,14 +67,12 @@ where
         return Some(results);
     }
 
-    let jobs = Arc::new(Mutex::new(
-        items.into_iter().enumerate().collect::<VecDeque<_>>(),
-    ));
+    let jobs = Mutex::new(items.into_iter().enumerate());
     let (sender, receiver) = mpsc::channel();
 
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
-            let jobs = Arc::clone(&jobs);
+            let jobs = &jobs;
             let sender = sender.clone();
             let worker = &worker;
 
@@ -87,7 +84,7 @@ where
                     let job = jobs
                         .lock()
                         .expect("worker queue should not be poisoned")
-                        .pop_front();
+                        .next();
                     let Some((index, item)) = job else {
                         break;
                     };
