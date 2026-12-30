@@ -653,7 +653,7 @@ fn write_exported_copy(
                 io::ErrorKind::InvalidData, format!("无法识别图片格式: {}", source.display())))?;
             let image = reader.decode()?;
             if format == image::ImageFormat::Png {
-                let mut rgba = image.to_rgba8();
+                let mut rgba = image.into_rgba8();
                 crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
                 PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::Sub)
                     .write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8)?;
