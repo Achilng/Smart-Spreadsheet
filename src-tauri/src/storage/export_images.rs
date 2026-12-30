@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufRead, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use image::ImageEncoder;
@@ -12,12 +12,14 @@ use walkdir::WalkDir;
 
 use super::{DataDirectory, StorageError};
 use crate::db::{ExportRow, RowSelection, TagMutationError};
+use crate::memory::{DecodePermit, Pressure, pressure};
 use crate::pipeline::parallel;
 
 const PROGRESS_EVERY_FILES: usize = 20;
 const MAX_EXPORT_WORKERS: usize = 8;
 const MAX_COPY_WORKERS: usize = 4;
 const BYTES_PER_PIXEL_WORKING_SET: u64 = 8;
+const STREAM_PNG_WORKING_SET: u64 = 64 * 1024 * 1024;
 const SUPPORTED_IMAGE_EXTENSIONS: [&str; 8] = [
     "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff",
 ];
@@ -532,15 +534,16 @@ fn reserve_unique_output_target(
     unreachable!("unbounded file numbering always finds a candidate")
 }
 
-fn adaptive_export_worker_count(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) -> usize {
+fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) -> (usize, u64) {
     if jobs.is_empty() {
-        return 0;
+        return (0, 0);
     }
     let logical_processors = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(1);
     if !strip_metadata {
-        return export_worker_limit(logical_processors, jobs.len(), false, 1);
+        let workers = export_worker_limit(logical_processors, jobs.len(), false, 1);
+        return (workers, 0);
     }
     let largest_working_set = jobs
         .iter()
@@ -553,12 +556,13 @@ fn adaptive_export_worker_count(jobs: &[(PathBuf, PathBuf)], strip_metadata: boo
         .max()
         .unwrap_or(128 * 1024 * 1024)
         .max(1);
-    export_worker_limit(
+    let workers = export_worker_limit(
         logical_processors,
         jobs.len(),
         strip_metadata,
         largest_working_set,
-    )
+    );
+    (workers, largest_working_set)
 }
 
 fn export_worker_limit(
@@ -605,12 +609,12 @@ fn execute_export_jobs(
     let total = jobs.len() + missing;
     progress(ImageFilesProgress { processed: 0, total });
     let strip_metadata = matches!(operation, ExportOperation::StripMetadata);
-    let workers = adaptive_export_worker_count(&jobs, strip_metadata);
+    let (workers, working_set) = adaptive_export_workers(&jobs, strip_metadata);
     let results = parallel::parallel_map(jobs, workers, |_, (source, target)| {
         if matches!(operation, ExportOperation::Hardlink) && fs::hard_link(&source, &target).is_ok() {
             return Ok(false);
         }
-        write_exported_copy(&source, &target, strip_metadata)
+        write_exported_copy(&source, &target, strip_metadata, working_set)
             .map(|()| matches!(operation, ExportOperation::Hardlink))
     }, |completed| {
         let processed = completed + missing;
@@ -638,7 +642,10 @@ fn write_exported_copy(
     source: &Path,
     target: &Path,
     strip_metadata: bool,
+    working_set: u64,
 ) -> Result<(), ImageFilesExportError> {
+    let low_memory = strip_metadata && pressure() != Pressure::Normal;
+    let _permit = low_memory.then(|| DecodePermit::acquire_import(working_set));
     // An external writer may create a reserved name before this worker starts.
     // Never truncate it; the guard only owns a file successfully created here.
     let file = fs::OpenOptions::new().write(true).create_new(true).open(target)?;
@@ -651,13 +658,12 @@ fn write_exported_copy(
             let reader = image::ImageReader::open(source)?.with_guessed_format()?;
             let format = reader.format().ok_or_else(|| io::Error::new(
                 io::ErrorKind::InvalidData, format!("无法识别图片格式: {}", source.display())))?;
-            let image = reader.decode()?;
             if format == image::ImageFormat::Png {
-                let mut rgba = image.into_rgba8();
-                crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
-                PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::Sub)
-                    .write_image(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8)?;
-            } else { image.write_to(&mut writer, format)?; }
+                let stream = low_memory || working_set >= STREAM_PNG_WORKING_SET;
+                write_stripped_png(reader.into_inner(), &mut writer, stream)?;
+            } else {
+                reader.decode()?.write_to(&mut writer, format)?;
+            }
         }
         writer.flush()?;
         Ok(())
@@ -665,6 +671,123 @@ fn write_exported_copy(
     written?;
     guard.commit();
     Ok(())
+}
+
+fn write_stripped_png(
+    mut input: io::BufReader<File>,
+    output: impl Write,
+    stream: bool,
+) -> image::ImageResult<()> {
+    let mut output = PngOutput {
+        writer: output,
+        error: None,
+    };
+    if stream {
+        let source_bytes = input.get_ref().metadata().map_or(0, |meta| meta.len());
+        if let Some(rows) = crate::pipeline::png_rows::open(&mut input)? {
+            write_stripped_png_rows(rows, &mut output, source_bytes)?;
+            output.flush()?;
+            return Ok(());
+        }
+        input.rewind()?;
+    }
+    let mut rgba = image::ImageReader::with_format(input, image::ImageFormat::Png)
+        .decode()?
+        .into_rgba8();
+    crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
+    PngEncoder::new_with_quality(&mut output, CompressionType::Fast, FilterType::Sub).write_image(
+        rgba.as_raw(),
+        rgba.width(),
+        rgba.height(),
+        image::ExtendedColorType::Rgba8,
+    )?;
+    output.flush()?;
+    Ok(())
+}
+
+fn write_stripped_png_rows(
+    mut rows: png::Reader<impl BufRead + Seek>,
+    output: &mut PngOutput<impl Write>,
+    source_bytes: u64,
+) -> io::Result<()> {
+    let (width, height) = rows.info().size();
+    let color = rows.output_color_type().0;
+    let stride = width as usize * color.samples();
+    // png 的流式 Fast 不会像整帧编码那样在压缩后变大时回退。前四行最多占 512 KiB。
+    const SAMPLE_ROWS: u32 = 4;
+    let mut first = vec![0; SAMPLE_ROWS as usize * stride];
+    for row in first.chunks_exact_mut(stride) {
+        rows.read_row(row)?.ok_or(io::ErrorKind::UnexpectedEof)?;
+    }
+    let mut sample = Vec::new();
+    let mut trial = png::Encoder::new(&mut sample, width, SAMPLE_ROWS);
+    trial.set_color(color);
+    trial.set_compression(png::Compression::Fast);
+    trial.set_filter(png::Filter::Sub);
+    trial.write_header()?.write_image_data(&first)?;
+
+    let mut encoder = png::Encoder::new(output, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    if sample.len() >= first.len() {
+        // 原图平均每像素不到一字节时，仍可用通用压缩保留重复图案的体积优势。
+        let fallback = if source_bytes < u64::from(width) * u64::from(height) {
+            png::DeflateCompression::Level(1)
+        } else {
+            png::DeflateCompression::NoCompression
+        };
+        encoder.set_deflate_compression(fallback);
+    }
+    drop(sample);
+    encoder.set_filter(png::Filter::Sub);
+    let mut writer = encoder.write_header()?;
+    let mut stream = writer.stream_writer_with_size(256 * 1024)?;
+    let mut rgba = image::RgbaImage::new(width, 1);
+    let mut write_row = |row: &[u8]| {
+        if color == png::ColorType::Rgba {
+            rgba.copy_from_slice(row);
+            crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);
+        } else {
+            for (rgb, pixel) in row.chunks_exact(3).zip(rgba.pixels_mut()) {
+                pixel.0 = [rgb[0], rgb[1], rgb[2], 255];
+            }
+        }
+        stream.write_all(&rgba)
+    };
+    for row in first.chunks_exact(stride) {
+        write_row(row)?;
+    }
+    drop(first);
+    while let Some(row) = rows.next_row()? {
+        write_row(row.data())?;
+    }
+    rows.finish()?;
+    stream.finish()?;
+    writer.finish()?;
+    Ok(())
+}
+
+// png 0.18 的最后一块 IDAT 在析构时写出，可能丢掉错误。记住首次失败，在 flush 时返回。
+struct PngOutput<W> {
+    writer: W,
+    error: Option<io::Error>,
+}
+
+impl<W: Write> Write for PngOutput<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.error.is_none() {
+            self.error = self.writer.write_all(buf).err();
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(error) = self.error.take() {
+            return Err(error);
+        }
+        self.writer.flush()
+    }
 }
 
 fn output_file_name(ordinal: usize, source: &Path) -> String {
