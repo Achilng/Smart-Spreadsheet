@@ -1,6 +1,7 @@
 //! PNG 文本 chunk 读取器（自 Novelai工具 移植）。
 //! 通过 Seek 跳过 IDAT 等像素数据，只读取 tEXt / zTXt / iTXt。
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -66,54 +67,78 @@ pub fn read_png_text_chunks_from_reader(
         reader.read_exact(&mut data)?;
         reader.seek(SeekFrom::Current(4))?;
 
-        if let Some((keyword, text)) = parse_text_entry(&chunk_type, &data, usize::MAX)? {
-            chunks.entry(keyword).or_insert(text);
-        }
+        let Some((keyword, text)) = parse_text_bytes(&chunk_type, &data, usize::MAX)? else {
+            continue;
+        };
+        // 关键词在块首，未压缩正文在块尾。较长的一段沿用原缓冲区，解压正文已有独立缓冲区。
+        let (key, value) = match text {
+            Cow::Borrowed(tail) if tail.len() > keyword.len() => {
+                let key = keyword.to_vec();
+                let start = data.len() - tail.len();
+                data.drain(..start);
+                (key, data)
+            }
+            text => {
+                let end = keyword.len();
+                let value = text.into_owned();
+                data.truncate(end);
+                (data, value)
+            }
+        };
+        chunks
+            .entry(decode_text(key))
+            .or_insert_with(|| decode_text(value));
     }
 
     Ok(chunks)
 }
 
-fn parse_text_chunk(data: &[u8]) -> Option<(String, String)> {
-    let (keyword, text) = split_once_nul(data)?;
-    Some((decode_text(keyword), decode_text(text)))
-}
-
 pub(super) fn parse_text_entry(
-    kind: &[u8; 4], data: &[u8], limit: usize,
+    kind: &[u8; 4],
+    data: &[u8],
+    limit: usize,
 ) -> Result<Option<(String, String)>, PngTextError> {
-    match kind {
-        b"tEXt" => Ok(parse_text_chunk(data)),
-        b"zTXt" => parse_compressed_text_chunk(data, limit),
-        b"iTXt" => parse_international_text_chunk(data, limit),
-        _ => Ok(None),
-    }
+    let entry = parse_text_bytes(kind, data, limit)?;
+    Ok(entry.map(|(key, text)| (decode_text(key.to_vec()), decode_text(text.into_owned()))))
 }
 
-fn parse_compressed_text_chunk(data: &[u8], limit: usize) -> Result<Option<(String, String)>, PngTextError> {
+fn parse_text_bytes<'a>(
+    kind: &[u8; 4],
+    data: &'a [u8],
+    limit: usize,
+) -> Result<Option<(&'a [u8], Cow<'a, [u8]>)>, PngTextError> {
     let Some((keyword, rest)) = split_once_nul(data) else {
         return Ok(None);
     };
-    if rest.is_empty() {
-        return Ok(None);
-    }
+    let text = match kind {
+        b"tEXt" => Some(Cow::Borrowed(rest)),
+        b"zTXt" => parse_compressed_text_chunk(rest, limit)?.map(Cow::Owned),
+        b"iTXt" => parse_international_text_chunk(rest, limit)?,
+        _ => None,
+    };
+    Ok(text.map(|text| (keyword, text)))
+}
 
-    let compression_method = rest[0];
-    if compression_method != 0 {
+fn parse_compressed_text_chunk(
+    rest: &[u8],
+    limit: usize,
+) -> Result<Option<Vec<u8>>, PngTextError> {
+    let Some((&method, compressed)) = rest.split_first() else {
+        return Ok(None);
+    };
+    if method != 0 {
         return Err(PngTextError::Invalid("zTXt 使用了不支持的压缩方法"));
     }
 
-    let text = inflate_zlib(&rest[1..], limit)
-        .map_err(|_| PngTextError::Invalid("无法解压 zTXt 文本"))?;
-    Ok(Some((decode_text(keyword), decode_text(&text))))
+    inflate_zlib(compressed, limit)
+        .map(Some)
+        .map_err(|_| PngTextError::Invalid("无法解压 zTXt 文本"))
 }
 
 fn parse_international_text_chunk(
-    data: &[u8], limit: usize,
-) -> Result<Option<(String, String)>, PngTextError> {
-    let Some((keyword, rest)) = split_once_nul(data) else {
-        return Ok(None);
-    };
+    rest: &[u8],
+    limit: usize,
+) -> Result<Option<Cow<'_, [u8]>>, PngTextError> {
     if rest.len() < 2 {
         return Ok(None);
     }
@@ -135,12 +160,14 @@ fn parse_international_text_chunk(
     };
 
     let text = if compression_flag == 1 {
-        inflate_zlib(text_bytes, limit).map_err(|_| PngTextError::Invalid("无法解压 iTXt 文本"))?
+        Cow::Owned(
+            inflate_zlib(text_bytes, limit)
+                .map_err(|_| PngTextError::Invalid("无法解压 iTXt 文本"))?,
+        )
     } else {
-        text_bytes.to_vec()
+        Cow::Borrowed(text_bytes)
     };
-
-    Ok(Some((decode_text(keyword), decode_text(&text))))
+    Ok(Some(text))
 }
 
 fn split_once_nul(data: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -158,9 +185,16 @@ fn inflate_zlib(data: &[u8], limit: usize) -> Result<Vec<u8>, std::io::Error> {
     Ok(output)
 }
 
-fn decode_text(data: &[u8]) -> String {
-    String::from_utf8(data.to_vec())
-        .unwrap_or_else(|_| data.iter().map(|byte| *byte as char).collect())
+fn decode_text(mut data: Vec<u8>) -> String {
+    data.shrink_to_fit();
+    String::from_utf8(data).unwrap_or_else(|error| {
+        let bytes = error.as_bytes();
+        // Latin-1 的每个非 ASCII 字节转成 UTF-8 时多占一字节。
+        let extra = bytes.iter().filter(|byte| !byte.is_ascii()).count();
+        let mut text = String::with_capacity(bytes.len() + extra);
+        text.extend(bytes.iter().copied().map(char::from));
+        text
+    })
 }
 
 #[cfg(test)]
