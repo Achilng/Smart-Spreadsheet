@@ -21,6 +21,8 @@ pub(super) const FILTERED_ROWS_TABLE: &str = "temp.query_filtered_rows";
 const SCRATCH_ROWS_TABLE: &str = "temp.query_scratch_rows";
 pub(super) const PAGE_ROWS_TABLE: &str = "temp.query_page_rows";
 const UNGROUPED_ROWS: &str = "rows.id NOT IN (SELECT id FROM rows WHERE group_id IS NOT NULL)";
+const PROMPT_KEY: &str = "NULLIF(TRIM(COALESCE(rows.positive_prompt, '')), '')";
+const SMALL_FILTER_LIMIT: usize = 2048;
 
 #[derive(Debug)]
 pub(super) struct QueryCache {
@@ -887,9 +889,7 @@ impl Database {
 fn dedupe_identity(mode: DedupeMode) -> Option<(&'static str, &'static str)> {
     match mode {
         DedupeMode::Artists => Some(("rows.artist_match_key", "artists")),
-        DedupeMode::PositivePrompt => Some((
-            "NULLIF(TRIM(COALESCE(rows.positive_prompt, '')), '')", "positivePrompt",
-        )),
+        DedupeMode::PositivePrompt => Some((PROMPT_KEY, "positivePrompt")),
         DedupeMode::Vibes => Some((
             "NULLIF(TRIM(COALESCE(rows.vibe_signature, '')), '')", "vibes",
         )),
@@ -977,6 +977,51 @@ fn create_filtered_rows_table(
     ))
 }
 
+fn group_filtered_prompts(
+    connection: &Connection,
+    target: &str,
+    predicate: &str,
+    values: &[Value],
+    pinned: Option<i64>,
+) -> rusqlite::Result<usize> {
+    use std::hash::BuildHasher;
+
+    let mut scan = connection.prepare(&format!(
+        "SELECT rows.id, {PROMPT_KEY} FROM rows WHERE {predicate}"
+    ))?;
+    let mut lookup = connection.prepare(&format!("SELECT {PROMPT_KEY} FROM rows WHERE id = ?1"))?;
+    let mut insert = connection.prepare(&format!("INSERT INTO {target}(id) VALUES (?1)"))?;
+    let mut representatives = HashMap::<u64, i64>::new();
+    let mut count = 0;
+    let mut rows = scan.query(params_from_iter(values))?;
+    while let Some(row) = rows.next()? {
+        let id = row.get::<_, i64>(0)?;
+        let Some(prompt) = row.get_ref(1)?.as_bytes_or_null()? else {
+            count += insert.execute([id])?;
+            continue;
+        };
+        // 只保存代表行编号。哈希相同时回读原文，内容不同则继续找空位。
+        let mut slot = representatives.hasher().hash_one(prompt);
+        loop {
+            let Some(other) = representatives.get_mut(&slot) else {
+                representatives.insert(slot, id);
+                break;
+            };
+            if lookup.query_row([*other], |r| Ok(r.get_ref(0)?.as_bytes()? == prompt))? {
+                if Some(id) == pinned || (Some(*other) != pinned && id < *other) {
+                    *other = id;
+                }
+                break;
+            }
+            slot = slot.wrapping_add(1);
+        }
+    }
+    for id in representatives.values() {
+        count += insert.execute([id])?;
+    }
+    Ok(count)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn populate_filtered_rows(
     connection: &Connection,
@@ -1028,6 +1073,10 @@ pub(super) fn populate_filtered_rows(
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
+    let mut compact_prompts = !group_view
+        && dedupe == DedupeMode::PositivePrompt
+        && (text_search || (!tags.is_empty() && !needs_rows && search_lower.is_empty()))
+        && crate::memory::pressure() != crate::memory::Pressure::Normal;
     let mut narrow_tags = false;
     if !tags.is_empty() {
         let ids = tagged_row_ids(tags, mode, &mut filter_params);
@@ -1043,12 +1092,13 @@ pub(super) fn populate_filtered_rows(
             )?;
             return Ok(());
         }
-        if text_search {
+        if text_search || compact_prompts {
             narrow_tags = connection.query_row(
-                &format!("SELECT NOT EXISTS(SELECT 1 FROM ({ids}) LIMIT 1 OFFSET 2048)"),
+                &format!("SELECT NOT EXISTS(SELECT 1 FROM ({ids}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),
                 params_from_iter(filter_params.iter()),
                 |row| row.get(0),
             )?;
+            compact_prompts &= !narrow_tags;
         }
         let source = if text_search && !needs_rows && !narrow_tags { "search_text" } else { "rows" };
         conditions.push(format!("{source}.id IN ({ids})"));
@@ -1115,7 +1165,8 @@ pub(super) fn populate_filtered_rows(
                 params_from_iter(filter_params.iter().chain(&text)),
             )
         };
-        if insert_matches(&[&normalize_search(search)])? == 0 {
+        let mut count = insert_matches(&[&normalize_search(search)])?;
+        if count == 0 {
             let mut tokens: Vec<&str> = search_lower
                 .split(is_search_separator)
                 .filter(|token| !token.is_empty())
@@ -1123,12 +1174,13 @@ pub(super) fn populate_filtered_rows(
             if tokens.len() > 1 {
                 tokens.sort_unstable();
                 tokens.dedup();
-                insert_matches(&tokens)?;
+                count = insert_matches(&tokens)?;
             }
         }
         if direct {
             return Ok(());
         }
+        compact_prompts &= count > SMALL_FILTER_LIMIT;
         predicate = "rows.id IN (SELECT id FROM temp.query_search_matches)".to_owned();
         filter_params.clear();
     }
@@ -1163,6 +1215,9 @@ pub(super) fn populate_filtered_rows(
                      SELECT rows.id FROM rows WHERE {predicate}"
                 ),
                 params_from_iter(filter_params.iter()),
+            )?,
+            DedupeMode::PositivePrompt if compact_prompts => group_filtered_prompts(
+                connection, target_table, &predicate, &filter_params, search_id,
             )?,
             DedupeMode::PositivePrompt | DedupeMode::Artists | DedupeMode::Vibes => {
                 #[cfg(windows)]
