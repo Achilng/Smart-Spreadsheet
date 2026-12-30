@@ -126,6 +126,15 @@ impl AppRuntime {
         self.row_image(row_id, ImageVariant::Original)
     }
 
+    pub(crate) fn row_original_limited(
+        &self,
+        row_id: i64,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>, AppRuntimeError> {
+        let (directory, locator) = self.image_source(row_id)?;
+        Ok(crate::images::original_limited(&directory, &locator, limit)?)
+    }
+
     pub(crate) fn original_data(&self, row_id: i64) -> Result<ImageData, AppRuntimeError> {
         let (directory, locator) = self.image_source(row_id)?;
         Ok(crate::images::original_data(&directory, &locator)?)

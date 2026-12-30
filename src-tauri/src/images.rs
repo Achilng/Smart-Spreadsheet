@@ -287,6 +287,35 @@ impl OriginalFile {
     }
 }
 
+/// 超限是所选原图的属性，不是读取失败，不能改用另一张更小的副本。
+pub(crate) fn original_limited(
+    directory: &DataDirectory,
+    locator: &RowImageLocator,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, RowImageError> {
+    with_image_source(directory, locator, |path, _, _, metadata, _| {
+        let signature = metadata_signature(metadata);
+        let mut file = OriginalFile::open(path, signature)?;
+        let len = metadata.len();
+        // 超限文件也可能中途读错，此时仍需按原顺序尝试副本。
+        let mut source = (&mut file).take(len);
+        let (bytes, read) = if len > limit as u64 {
+            let mut reader = io::BufReader::with_capacity(128 * 1024, source);
+            (None, io::copy(&mut reader, &mut io::sink())?)
+        } else {
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(len as usize).map_err(io::Error::other)?;
+            let read = source.read_to_end(&mut bytes)?;
+            (Some(bytes), read as u64)
+        };
+        if read != len {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        }
+        OriginalFile::check_unchanged(&file, signature)?;
+        Ok(bytes)
+    })
+}
+
 pub(crate) fn original_data(
     directory: &DataDirectory,
     locator: &RowImageLocator,
