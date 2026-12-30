@@ -2,6 +2,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const MIB: u64 = 1024 * 1024;
+pub(crate) const LIGHT_DECODE_WORKERS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,23 +180,23 @@ impl DecodeQueue {
         let imports = &self.imports.active;
         let previews = &self.previews.active;
         let small = &self.small_previews.active;
-        let budget = match level {
-            Pressure::Normal => {
-                return match kind {
-                    DecodeKind::Import => imports.fits(bytes, usize::MAX, 384 * MIB),
-                    _ => previews.combined(small).fits(bytes, 6, 256 * MIB),
-                };
-            }
-            Pressure::Saving => 64 * MIB,
-            Pressure::Critical => 8 * MIB,
-        };
+        if level == Pressure::Normal {
+            return match kind {
+                DecodeKind::Import => imports.fits(bytes, usize::MAX, 384 * MIB),
+                _ => previews.combined(small).fits(bytes, 6, 256 * MIB),
+            };
+        }
         let other_waiting = match kind {
             DecodeKind::SmallPreview => return small.count < 3,
             DecodeKind::Import => self.previews.waiting(),
             DecodeKind::Preview => self.imports.waiting(),
         };
-        (self.last_shared != Some(kind) || !other_waiting)
-            && imports.combined(previews).fits(bytes, 2, budget)
+        if self.last_shared == Some(kind) && other_waiting {
+            return false;
+        }
+        let shared = imports.combined(previews);
+        shared.fits(bytes, LIGHT_DECODE_WORKERS, 8 * MIB)
+            || (level == Pressure::Saving && shared.fits(bytes, 2, 64 * MIB))
     }
 }
 

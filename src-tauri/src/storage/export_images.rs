@@ -544,7 +544,8 @@ fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) ->
     }
     // 内存紧张时逐个文件按实际解码路径申请额度，无需先读整批文件头。
     if pressure() != Pressure::Normal {
-        return (jobs.len().min(2), true);
+        let workers = jobs.len().min(logical_processors).min(crate::memory::LIGHT_DECODE_WORKERS);
+        return (workers, true);
     }
     let largest_working_set = jobs
         .iter()
