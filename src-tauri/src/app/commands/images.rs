@@ -153,9 +153,26 @@ impl ImageResource {
             ImageData::Bytes(bytes) => return Response::new(bytes),
             ImageData::Chunks(chunks) => chunks,
         };
+        let transfer = ImageTransfer::register(webview, chunks, label);
+        Response::new(serde_json::json!(transfer).to_string())
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(in crate::app) struct ImageTransfer {
+    rid: tauri::ResourceId,
+    size: u64,
+}
+
+impl ImageTransfer {
+    pub(in crate::app) fn register(
+        webview: &tauri::Webview,
+        chunks: ImageChunks,
+        label: &'static str,
+    ) -> Self {
         let size = chunks.size();
         let (progress, mut activity) = tokio::sync::watch::channel(());
-        let rid = webview.resources_table().add(Self { chunks: Mutex::new(chunks), label, progress });
+        let rid = webview.resources_table().add(ImageResource { chunks: Mutex::new(chunks), label, progress });
         // 页面刷新后 JS 可能无法关闭资源。每次传输仅一个闲置计时任务，正常关闭立即退出。
         let webview = webview.clone();
         tauri::async_runtime::spawn(async move {
@@ -165,17 +182,17 @@ impl ImageResource {
                     Ok(Err(_)) => break,
                     Err(_) => {
                         let mut table = webview.resources_table();
-                        let Ok(source) = table.get::<Self>(rid) else { break };
+                        let Ok(source) = table.get::<ImageResource>(rid) else { break };
                         if source.chunks.try_lock().is_err() {
                             continue;
                         }
-                        let _ = table.take::<Self>(rid);
+                        let _ = table.take::<ImageResource>(rid);
                         break;
                     }
                 }
             }
         });
-        Response::new(serde_json::json!({ "rid": rid, "size": size }).to_string())
+        Self { rid, size }
     }
 }
 

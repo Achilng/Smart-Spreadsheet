@@ -50,7 +50,8 @@ export function MaterialEditor({ active = true }: { active?: boolean }) {
   }
   function applyImage(path: string, result: MaterialInspection, target: string) {
     if (!alive.current) return;
-    const url = URL.createObjectURL(new Blob([new Uint8Array(result.preview)], { type: "image/png" })); urls.current.add(url);
+    const preview = result.preview instanceof Blob ? result.preview : new Blob([new Uint8Array(result.preview)], { type: "image/png" });
+    const url = URL.createObjectURL(preview); urls.current.add(url);
     setPreviews(value => ({ ...value, [target]: url })); setInspection(result); setSections([]); setMetadataMode(false);
     setDraft(value => ({ ...value, title: value.title.trim() ? value.title : result.title, ...(target === "cover" ? { imagePath: path } : { versions: value.versions.map(version => version.key === target ? { ...version, imagePath: path, imageSourceId: null } : version) }) }));
   }

@@ -12,6 +12,7 @@ interface EdgeBridge {
   releaseBuffer?(data: ArrayBuffer): void;
 }
 
+export interface ImageTransfer { rid: number; size: number }
 type Restart = { restartSize: number };
 type Reply = ArrayBuffer | Restart | { shared: number };
 
@@ -58,9 +59,16 @@ export async function readImage(
   label: string,
   ensureCurrent?: () => void,
 ): Promise<ArrayBuffer | Blob> {
-  const data = await invoke<ArrayBuffer | { rid: number; size: number }>(command, { ...args, supportsChunks: true });
+  const data = await invoke<ArrayBuffer | ImageTransfer>(command, { ...args, supportsChunks: true });
   if (!("rid" in data)) return binaryBuffer(data);
+  return readImageTransfer(data, label, ensureCurrent);
+}
 
+export async function readImageTransfer(
+  data: ImageTransfer,
+  label: string,
+  ensureCurrent?: () => void,
+): Promise<Blob> {
   try {
     let size = data.size, offset = 0;
     const parts: Blob[] = [];

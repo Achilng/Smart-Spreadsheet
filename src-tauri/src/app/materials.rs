@@ -1,9 +1,13 @@
-use super::{AppRuntime, commands::images::image_bytes_response};
+use super::{
+    AppRuntime,
+    commands::images::{ImageTransfer, image_bytes_response},
+};
 use crate::{
     db::{
         TagSummary,
         materials::{Material, MaterialDraft, MaterialPage, VersionImages},
     },
+    images::ImageChunks,
     pipeline::{
         self,
         png_rows::{self, Thumbnail},
@@ -35,6 +39,8 @@ pub(crate) struct MetadataSection {
 pub(crate) struct MaterialInspection {
     title: String,
     preview: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview_transfer: Option<ImageTransfer>,
     sections: Vec<MetadataSection>,
     warning: Option<String>,
 }
@@ -280,16 +286,33 @@ fn inspect(path: &Path) -> Result<MaterialInspection, String> {
             .to_string_lossy()
             .into(),
         preview: encode(&preview)?,
+        preview_transfer: None,
         sections,
         warning,
     })
 }
 
+impl MaterialInspection {
+    fn prepare_preview(&mut self, webview: &tauri::Webview, supports_chunks: Option<bool>) {
+        const JSON_PREVIEW_LIMIT: usize = 128 * 1024;
+        if supports_chunks == Some(true) && self.preview.len() >= JSON_PREVIEW_LIMIT {
+            let chunks = ImageChunks::preview(std::mem::take(&mut self.preview));
+            self.preview_transfer = Some(ImageTransfer::register(webview, chunks, "素材预览图"));
+        }
+    }
+}
+
 #[tauri::command]
-pub(crate) async fn inspect_material_image(path: String) -> Result<MaterialInspection, String> {
-    tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path)))
+pub(crate) async fn inspect_material_image(
+    path: String,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
+) -> Result<MaterialInspection, String> {
+    let mut inspection = tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path)))
         .await
-        .map_err(text)?
+        .map_err(text)??;
+    inspection.prepare_preview(&webview, supports_chunks);
+    Ok(inspection)
 }
 
 #[derive(Serialize)]
@@ -328,11 +351,16 @@ fn inspect_library_image(
 pub(crate) async fn inspect_material_library_image(
     runtime: State<'_, AppRuntime>,
     row_id: i64,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<LibraryMaterialInspection, String> {
     let directory = runtime.active_directory().map_err(text)?;
-    tauri::async_runtime::spawn_blocking(move || inspect_library_image(&directory, row_id))
-        .await
-        .map_err(text)?
+    let mut result =
+        tauri::async_runtime::spawn_blocking(move || inspect_library_image(&directory, row_id))
+            .await
+            .map_err(text)??;
+    result.inspection.prepare_preview(&webview, supports_chunks);
+    Ok(result)
 }
 
 #[tauri::command]
