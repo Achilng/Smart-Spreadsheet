@@ -48,6 +48,17 @@ impl AppRuntime {
         Ok(query(database)?)
     }
 
+    /// 角色提示词在派发后台任务前绑定目录。筛选期间借用已确认的目录，
+    /// 未命中时先释放图片锁，再走常规目录检查。
+    pub(crate) fn image_directory(&self) -> Result<DataDirectory, AppRuntimeError> {
+        if let Ok(slot) = self.image_reader.lock()
+            && let Some(active) = slot.as_ref()
+        {
+            return Ok(active.directory.clone());
+        }
+        self.active_directory()
+    }
+
     /// 只在锁内取出同一资料库的目录和图片元数据，文件读取、解码仍然并行。
     fn with_image_query<T>(
         &self,
