@@ -6,8 +6,8 @@ use tauri::Manager;
 use tauri::ipc::Response;
 
 #[tauri::command]
-pub(crate) fn memory_pressure() -> crate::memory::Pressure {
-    crate::memory::pressure()
+pub(crate) async fn memory_pressure(app: tauri::AppHandle) -> crate::memory::Pressure {
+    app.state::<AppRuntime>().memory_pressure()
 }
 
 #[derive(serde::Serialize)]

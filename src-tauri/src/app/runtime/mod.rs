@@ -31,6 +31,7 @@ use thiserror::Error;
 use crate::db::LibrarySummary;
 use crate::db::{AutomationRuleError, QuickEditError, TagMutationError};
 use crate::images::RowImageError;
+use crate::memory::Pressure;
 use crate::storage::{
     ContentHashProgress, DataDirectory, ImageFilesExportError, ImageImportError, JsonExportError,
     MigrationProgress, PromptDocError, PromptRotationJsonExportError, RowDeletionError,
@@ -115,6 +116,7 @@ struct RuntimeState {
     /// 常驻数据库连接：跨命令复用（承载查询结果缓存），
     /// 首次使用时懒打开；重置/迁移数据目录前必须先置 None 释放文件句柄。
     database: Option<crate::db::Database>,
+    last_pressure: Pressure,
 }
 
 impl RuntimeState {
@@ -170,8 +172,21 @@ impl AppRuntime {
                 active,
                 startup_error,
                 database: None,
+                last_pressure: Pressure::Normal,
             }),
         }
+    }
+
+    pub(crate) fn memory_pressure(&self) -> Pressure {
+        let level = crate::memory::pressure();
+        // 查询进行中就留到下一次采样。压力未升高时保留 SQLite 热页。
+        if let Ok(mut state) = self.state.try_lock() {
+            if level > state.last_pressure && let Some(database) = &mut state.database {
+                database.release_query_memory();
+            }
+            state.last_pressure = level;
+        }
+        level
     }
 
     pub(crate) fn snapshot(&self) -> Result<RuntimeSnapshot, AppRuntimeError> {
