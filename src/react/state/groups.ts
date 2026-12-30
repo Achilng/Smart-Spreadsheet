@@ -10,7 +10,7 @@ import { queryForView, useLibrary, useRows } from "./library";
 import { afterLibraryMutation } from "./library-changes";
 import { useWorkspace } from "./workspace";
 
-import { createSectionPager, limitClosedSections, type SectionMembers } from "./section-members";
+import { createSectionPager, type SectionMembers } from "./section-members";
 export type { SectionMembers } from "./section-members";
 interface GroupsState {
   visibleGroups: GroupSummary[];
@@ -19,7 +19,6 @@ interface GroupsState {
   expanded: string[]; members: Record<string, SectionMembers>; version: number;
 }
 export const useGroups = create<GroupsState>(() => ({ list: [], visibleGroups: [], ungroupedCount: 0, loading: false, error: null, sortByCount: false, layout: "shelf", search: "", expanded: [], members: {}, version: 0 }));
-limitClosedSections(useGroups);
 
 export function orderedGroups(groups: GroupSummary[], byCount: boolean, search: string) {
   const term = search.trim().toLocaleLowerCase();
@@ -38,12 +37,7 @@ export function loadGroupCovers(keys: string[]) {
   const query = browseQuery();
   return albumCovers(query, "none", keys, query.sort);
 }
-const memberPager = createSectionPager({
-  read: key => useGroups.getState().members[key],
-  write: (key, value) => useGroups.setState(state => ({ members: { ...state.members, [key]: value } })),
-  clear: preserve => useGroups.setState(state => ({ members: preserve ? Object.fromEntries(state.expanded.filter(key => state.members[key]).map(key => [key, { ...state.members[key], loading: false, stale: true }])) : {} })),
-  fetch: browseGroupMembers,
-});
+const memberPager = createSectionPager(useGroups, browseGroupMembers);
 let listGeneration = 0;
 let directory: string | null | undefined;
 export async function loadGroups(): Promise<void> {

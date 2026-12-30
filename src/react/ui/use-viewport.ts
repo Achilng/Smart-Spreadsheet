@@ -29,7 +29,7 @@ function galleryWidth(contentWidth: number, panels: HTMLElement[]) {
 }
 
 /** A fixed virtual spacer is committed before position is restored in layout effect. */
-export function useViewport(key: string, gallery: { cardSize: number; total: number; pages?: ReadonlyMap<number, RowRecord[]>; pending?: boolean }) {
+export function useViewport(key: string, gallery: { cardSize: number; total: number; pages?: ReadonlyMap<number, Pick<RowRecord, "imageWidth" | "imageHeight">[]>; pending?: boolean }) {
   const viewport = useRef<HTMLDivElement>(null);
   const resetToken = useRows(state => state.resetToken);
   const [size, setSize] = useState(() => ({ width: 0, height: 0, top: savedScrollPosition(key), resetToken }));
