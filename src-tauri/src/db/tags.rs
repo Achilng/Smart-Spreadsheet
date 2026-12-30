@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -405,14 +406,17 @@ fn selection_query(selection: &RowSelection) -> Option<RowQuery> {
     })
 }
 
-fn sorted_row_ids(row_ids: &[i64]) -> Result<Vec<i64>, TagMutationError> {
+fn sorted_row_ids(row_ids: &[i64]) -> Result<Cow<'_, [i64]>, TagMutationError> {
     if let Some(&id) = row_ids.iter().find(|&&id| id <= 0) {
         return Err(TagMutationError::InvalidRowId(id));
+    }
+    if row_ids.is_sorted_by(|a, b| a < b) {
+        return Ok(Cow::Borrowed(row_ids));
     }
     let mut normalized = row_ids.to_vec();
     normalized.sort_unstable();
     normalized.dedup();
-    Ok(normalized)
+    Ok(Cow::Owned(normalized))
 }
 
 pub(super) fn normalize_tags(tags: &[String]) -> Vec<String> {
@@ -427,25 +431,36 @@ pub(super) fn normalize_tags(tags: &[String]) -> Vec<String> {
     normalized
 }
 
-pub(super) fn create_selection_rows(
-    transaction: &Transaction<'_>,
-    selection: &RowSelection,
-) -> Result<(), TagMutationError> {
+fn reset_selection_table(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
     transaction.execute_batch(&format!(
         "DROP TABLE IF EXISTS {TARGET_ROWS_TABLE};
          CREATE TEMP TABLE {TARGET_ROWS_TABLE} (
              id INTEGER PRIMARY KEY
          ) STRICT, WITHOUT ROWID;"
-    ))?;
+    ))
+}
 
+pub(super) fn create_explicit_selection_rows(
+    transaction: &Transaction<'_>,
+    row_ids: &[i64],
+) -> Result<(), TagMutationError> {
+    reset_selection_table(transaction)?;
+    let row_ids = sorted_row_ids(row_ids)?;
+    insert_row_ids(transaction, &row_ids)?;
+    let unknown_rows = find_unknown_rows(transaction, &row_ids)?;
+    if !unknown_rows.is_empty() {
+        return Err(TagMutationError::UnknownRows(unknown_rows));
+    }
+    Ok(())
+}
+
+pub(super) fn create_selection_rows(
+    transaction: &Transaction<'_>,
+    selection: &RowSelection,
+) -> Result<(), TagMutationError> {
     match selection {
         RowSelection::Explicit { row_ids } => {
-            let row_ids = sorted_row_ids(row_ids)?;
-            insert_row_ids(transaction, &row_ids)?;
-            let unknown_rows = find_unknown_rows(transaction, &row_ids)?;
-            if !unknown_rows.is_empty() {
-                return Err(TagMutationError::UnknownRows(unknown_rows));
-            }
+            create_explicit_selection_rows(transaction, row_ids)?;
         }
         RowSelection::Filtered {
             tags,
@@ -459,6 +474,7 @@ pub(super) fn create_selection_rows(
             search,
             excluded_row_ids,
         } => {
+            reset_selection_table(transaction)?;
             let tags = normalize_tags(tags);
             let excluded_row_ids = sorted_row_ids(excluded_row_ids)?;
             populate_filtered_rows(
@@ -480,7 +496,7 @@ pub(super) fn create_selection_rows(
             if !excluded_row_ids.is_empty() {
                 let mut delete = transaction
                     .prepare(&format!("DELETE FROM {TARGET_ROWS_TABLE} WHERE id = ?1"))?;
-                for row_id in excluded_row_ids {
+                for row_id in excluded_row_ids.iter() {
                     delete.execute([row_id])?;
                 }
             }
@@ -518,6 +534,19 @@ fn find_unknown_rows(
     if row_ids.len() >= 4_096 {
         let total: i64 =
             transaction.query_row("SELECT COUNT(*) FROM rows", [], |row| row.get(0))?;
+        // 两边的编号都唯一。选区连续且数量和两端都相同，就没有缺失的图片。
+        let first = row_ids[0];
+        let last = row_ids[row_ids.len() - 1];
+        if total == row_ids.len() as i64
+            && last - first == total - 1
+            && transaction.query_row(
+                "SELECT (SELECT MIN(id) FROM rows) = ?1 AND (SELECT MAX(id) FROM rows) = ?2",
+                [first, last],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(Vec::new());
+        }
         let pages: i64 = transaction.query_row("PRAGMA main.page_count", [], |row| row.get(0))?;
         let scan_threshold = if pages >= total {
             total / 32

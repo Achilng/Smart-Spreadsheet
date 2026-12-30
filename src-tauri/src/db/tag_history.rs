@@ -1,9 +1,9 @@
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 
 use super::tags::{
-    TARGET_ROWS_TABLE, add_tags, create_selection_rows, drop_selection_tables, normalize_tags,
-    remove_tags, target_row_count,
+    TARGET_ROWS_TABLE, add_tags, create_explicit_selection_rows, create_selection_rows,
+    drop_selection_tables, normalize_tags, remove_tags, target_row_count,
 };
 use super::{Database, RowSelection, TagMutationError};
 
@@ -30,49 +30,41 @@ pub struct TagEditResult {
     pub changes: TagChanges,
 }
 
-fn missing_tag_query(connection: &Connection, selected: u64) -> rusqlite::Result<String> {
-    if selected >= 4096 {
-        let (first, last): (i64, i64) = connection.query_row(
-            &format!(
-                "SELECT (SELECT MIN(id) FROM {TARGET_ROWS_TABLE}),
-                        (SELECT MAX(id) FROM {TARGET_ROWS_TABLE})"
-            ),
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        // 让 SQLite 按编号合并两份有序清单。选区过于分散时，扫描中间的关联反而更慢。
-        if first.abs_diff(last) < selected.saturating_mul(4) {
-            return Ok(format!(
-                "SELECT id FROM {TARGET_ROWS_TABLE}
-                 EXCEPT SELECT row_id FROM row_tags
-                 WHERE tag_id = (SELECT id FROM tags WHERE name = ?1 COLLATE BINARY)
-                   AND row_id BETWEEN {first} AND {last} ORDER BY 1"
-            ));
-        }
+fn missing_tag_query(selected: u64, first: i64, last: i64) -> String {
+    // 让 SQLite 按编号合并两份有序清单。选区过于分散时，扫描中间的关联反而更慢。
+    if selected >= 4096 && first.abs_diff(last) < selected.saturating_mul(4) {
+        return format!(
+            "SELECT id FROM {TARGET_ROWS_TABLE}
+             EXCEPT SELECT row_id FROM row_tags
+             WHERE tag_id = (SELECT id FROM tags WHERE name = ?1 COLLATE BINARY)
+               AND row_id BETWEEN {first} AND {last} ORDER BY 1"
+        );
     }
-    Ok(format!(
+    format!(
         "SELECT target.id FROM {TARGET_ROWS_TABLE} AS target
          LEFT JOIN row_tags t ON t.row_id = target.id
            AND t.tag_id = (SELECT id FROM tags WHERE name = ?1 COLLATE BINARY)
          WHERE t.row_id IS NULL ORDER BY target.id"
-    ))
+    )
 }
 
-fn existing_tag_query(selected: u64) -> String {
-    if selected <= 512 {
-        // 小选区从目标图片开始查，避免为了移除一张图的常用标签遍历整个标签。
+fn existing_tag_query(selected: u64, first: i64, last: i64) -> String {
+    let row_filter = if first.abs_diff(last) == selected - 1 {
+        format!("BETWEEN {first} AND {last}")
+    } else if selected <= 512 {
+        format!("IN (SELECT id FROM {TARGET_ROWS_TABLE})")
+    } else {
         return format!(
-            "SELECT target.id FROM {TARGET_ROWS_TABLE} AS target
-             CROSS JOIN row_tags t ON t.row_id = target.id
-               AND t.tag_id = (SELECT id FROM tags WHERE name = ?1 COLLATE BINARY)
-             ORDER BY target.id"
+            "SELECT row_tags.row_id FROM row_tags
+             JOIN tags ON tags.id = row_tags.tag_id
+             JOIN {TARGET_ROWS_TABLE} AS target ON target.id = row_tags.row_id
+             WHERE tags.name = ?1 COLLATE BINARY ORDER BY row_tags.row_id"
         );
-    }
+    };
     format!(
-        "SELECT row_tags.row_id FROM row_tags
-         JOIN tags ON tags.id = row_tags.tag_id
-         JOIN {TARGET_ROWS_TABLE} AS target ON target.id = row_tags.row_id
-         WHERE tags.name = ?1 COLLATE BINARY ORDER BY row_tags.row_id"
+        "SELECT row_id FROM row_tags
+         WHERE tag_id = (SELECT id FROM tags WHERE name = ?1 COLLATE BINARY)
+           AND row_id {row_filter} ORDER BY row_id"
     )
 }
 
@@ -108,32 +100,43 @@ impl Database {
             }
         };
         let mut changes = TagChanges::default();
-        if affected_rows > 0 && !add.is_empty() {
-            let mut statement =
-                transaction.prepare(&missing_tag_query(&transaction, affected_rows)?)?;
-            for tag in add {
-                let row_ids = statement
-                    .query_map([&tag], |row| row.get(0))?
-                    .collect::<Result<Vec<i64>, _>>()?;
-                if !row_ids.is_empty() {
-                    #[cfg(windows)]
-                    prepare_write(row_ids.len());
-                    add_tags(&transaction, std::slice::from_ref(&tag))?;
-                    changes.added.push(TagAssociationChange { tag, row_ids });
+        if affected_rows > 0 && (!add.is_empty() || !remove.is_empty()) {
+            let (first, last): (i64, i64) = transaction.query_row(
+                &format!(
+                    "SELECT (SELECT MIN(id) FROM {TARGET_ROWS_TABLE}),
+                            (SELECT MAX(id) FROM {TARGET_ROWS_TABLE})"
+                ),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if !add.is_empty() {
+                let mut statement =
+                    transaction.prepare(&missing_tag_query(affected_rows, first, last))?;
+                for tag in add {
+                    let row_ids = statement
+                        .query_map([&tag], |row| row.get(0))?
+                        .collect::<Result<Vec<i64>, _>>()?;
+                    if !row_ids.is_empty() {
+                        #[cfg(windows)]
+                        prepare_write(row_ids.len());
+                        add_tags(&transaction, std::slice::from_ref(&tag))?;
+                        changes.added.push(TagAssociationChange { tag, row_ids });
+                    }
                 }
             }
-        }
-        if affected_rows > 0 && !remove.is_empty() {
-            let mut statement = transaction.prepare(&existing_tag_query(affected_rows))?;
-            for tag in remove {
-                let row_ids = statement
-                    .query_map([&tag], |row| row.get(0))?
-                    .collect::<Result<Vec<i64>, _>>()?;
-                if !row_ids.is_empty() {
-                    #[cfg(windows)]
-                    prepare_write(row_ids.len());
-                    remove_tags(&transaction, std::slice::from_ref(&tag))?;
-                    changes.removed.push(TagAssociationChange { tag, row_ids });
+            if !remove.is_empty() {
+                let mut statement =
+                    transaction.prepare(&existing_tag_query(affected_rows, first, last))?;
+                for tag in remove {
+                    let row_ids = statement
+                        .query_map([&tag], |row| row.get(0))?
+                        .collect::<Result<Vec<i64>, _>>()?;
+                    if !row_ids.is_empty() {
+                        #[cfg(windows)]
+                        prepare_write(row_ids.len());
+                        remove_tags(&transaction, std::slice::from_ref(&tag))?;
+                        changes.removed.push(TagAssociationChange { tag, row_ids });
+                    }
                 }
             }
         }
@@ -170,12 +173,7 @@ impl Database {
                 if change.row_ids.is_empty() {
                     continue;
                 }
-                create_selection_rows(
-                    &transaction,
-                    &RowSelection::Explicit {
-                        row_ids: change.row_ids.clone(),
-                    },
-                )?;
+                create_explicit_selection_rows(&transaction, &change.row_ids)?;
                 let tags = [tag.to_owned()];
                 changed += if adding {
                     add_tags(&transaction, &tags)?
