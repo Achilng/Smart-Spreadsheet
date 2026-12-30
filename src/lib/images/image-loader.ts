@@ -21,7 +21,7 @@ type Tier = "overview" | "compact" | "thumbnail" | "gallery" | "detail" | "origi
 const budgets: Record<Tier, Record<Pressure, Budget>> = {
   overview: { normal: [24, 2400, 24], saving: [8, 800, 10], critical: [2, 160, 3] },
   compact: { normal: [16, 800, 24], saving: [6, 300, 10], critical: [2, 80, 3] },
-  thumbnail: { normal: [6, 360, 64], saving: [2, 120, 24], critical: [1, 60, 10] },
+  thumbnail: { normal: [6, 360, 64], saving: [2, 120, 24], critical: [3, 60, 10] },
   gallery: { normal: [2, 96, 96], saving: [1, 24, 24], critical: [1, 8, 8] },
   detail: { normal: [2, 8, 48], saving: [1, 4, 20], critical: [1, 2, 8] },
   original: { normal: [1, 1, 64], saving: [1, 1, 32], critical: [1, 0, 0] },

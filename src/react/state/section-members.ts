@@ -11,8 +11,6 @@ type PageLayout = Pick<RowRecord, "imageWidth" | "imageHeight">[];
 const recordsByLayout = new WeakMap<PageLayout, RowRecord[]>();
 const pageLimit = () => ({ normal: MAX_CACHED_ROW_PAGES, saving: 4, critical: 3 })[usePressure.getState()];
 
-// Earlier renders may still hold this layout. Release offscreen records without
-// changing image positions or waiting for the user to scroll again.
 export class SectionPages {
   readonly layout: ReadonlyMap<number, PageLayout>;
 
@@ -44,15 +42,13 @@ export class SectionPages {
     for (const neighbour of visible ?? [page - 1, page + 1]) {
       if (pages.has(neighbour)) pins.add(neighbour);
     }
-    // A return to a known page used to be a cache hit. Keep adjacent dimensions
-    // until a new page would normally change the layout.
     if (!this.layout.has(page)) return new SectionPages(trimPageCache(pages, pins, pageLimit()));
     const next = new SectionPages(pages);
-    next.trim(pins);
+    next.releaseOffscreenRows(pins);
     return next;
   }
 
-  trim(visible?: ReadonlySet<number>) {
+  releaseOffscreenRows(visible?: ReadonlySet<number>) {
     const limit = pageLimit();
     if (this.layout.size <= limit) return;
     const loaded = this.loadedLayouts();
@@ -107,7 +103,7 @@ function limitSectionCache<State extends SectionState>(store: StoreApi<State>, v
     if (level !== "normal") {
       for (const key of state.expanded) {
         const data = state.members[key];
-        if (data && !data.stale) data.pages.trim(visible.get(key));
+        if (data && !data.stale) data.pages.releaseOffscreenRows(visible.get(key));
       }
     }
     trimClosed(state);
