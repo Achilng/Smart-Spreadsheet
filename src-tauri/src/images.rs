@@ -477,7 +477,7 @@ fn decode_resized(
                 let capacity = raw + 64 * 1024;
                 let mut budget = capacity as u64 + 2 * 1024 * 1024;
                 if original != size {
-                    // 16 位输入的解码行、逐列累加和与输出行。
+                    // 解码行、逐列累加和与输出行均按 16 位输入预留。
                     let channels = rows.output_color_type().0.samples() as u64;
                     budget += 8 * u64::from(original.0) * channels * 2;
                 }

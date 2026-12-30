@@ -58,7 +58,9 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
         return Ok(None);
     }
     let stream = preview_edge.is_some_and(|edge| {
-        (header.width.max(header.height) <= edge || header.bit_depth == BitDepth::Sixteen)
+        // 细长图的缩放结果可能比并行编解码所需的缓冲区还小。
+        let (width, height) = preview_size(header.size(), edge);
+        (width * height >= 1024 * 512 || header.bit_depth == BitDepth::Sixteen)
             && header.width * header.height >= 1024 * 1024
             && matches!(header.color_type, ColorType::Rgb | ColorType::Rgba)
     });
