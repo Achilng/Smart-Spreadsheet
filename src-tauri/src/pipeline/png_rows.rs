@@ -86,57 +86,50 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
     Ok(Some((reader, stream)))
 }
 
-pub(crate) enum Preview {
-    Encoded(Vec<u8>),
+pub(crate) enum Preview<W> {
+    Encoded(W, usize),
     Retry(png::DeflateCompression),
 }
 
 const PNG_BLOCK: usize = 128 * 1024;
 
 // png 在析构时可能忽略末块写入错误。即使不再保存数据也继续计数，返回前核对长度。
-struct PreviewBuffer {
-    retained: std::cell::RefCell<Option<Vec<u8>>>,
+struct PreviewBuffer<W> {
+    retained: std::cell::RefCell<Option<io::Result<W>>>,
     written: std::cell::Cell<usize>,
     limit: usize,
 }
 
-impl PreviewBuffer {
-    fn new(limit: usize) -> Self {
+impl<W: Write> PreviewBuffer<W> {
+    fn new(limit: usize, output: W) -> Self {
         Self {
-            retained: std::cell::RefCell::new(Some(Vec::new())),
+            retained: std::cell::RefCell::new(Some(Ok(output))),
             written: Default::default(),
             limit,
         }
     }
 
-    fn finish(self) -> ImageResult<Preview> {
-        let mut bytes = self.retained.into_inner().unwrap_or_default();
-        if bytes.len() != self.written.get() || bytes.is_empty() {
+    fn finish(self) -> ImageResult<Preview<W>> {
+        let written = self.written.get();
+        if written == 0 || written > self.limit {
             return Err(io::Error::other("PNG 预览数据写入不完整").into());
         }
-        if bytes.len() < bytes.capacity() / 2 {
-            bytes.shrink_to_fit();
-        }
-        Ok(Preview::Encoded(bytes))
+        let mut output = self.retained.into_inner().expect("保留的预览编码")?;
+        output.flush()?;
+        Ok(Preview::Encoded(output, written))
     }
 }
 
-impl Write for &PreviewBuffer {
+impl<W: Write> Write for &PreviewBuffer<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let total = self.written.get() + data.len();
         self.written.set(total);
-        let limit = self.limit;
-        if total <= limit && let Some(bytes) = self.retained.borrow_mut().as_mut() {
-            let used = bytes.len();
-            if total > bytes.capacity() {
-                let target = match total {
-                    ..=4096 => 4096,
-                    4097..=524_288 => 512 * 1024,
-                    _ => limit,
-                };
-                bytes.try_reserve_exact(target.min(limit) - used).map_err(io::Error::other)?;
-            }
-            bytes.extend_from_slice(data);
+        if total <= self.limit
+            && let Some(retained) = self.retained.borrow_mut().as_mut()
+            && let Ok(output) = retained
+            && let Err(error) = output.write_all(data)
+        {
+            *retained = Err(error);
         }
         Ok(data.len())
     }
@@ -216,19 +209,20 @@ fn stream_preview<R: BufRead + Seek + Send>(
     preview_blocks(rows, size, |data| write(data))
 }
 
-pub(crate) fn write_preview<R: BufRead + Seek + Send>(
+pub(crate) fn write_preview<R: BufRead + Seek + Send, W: Write>(
     mut rows: Reader<R>,
     size: (u32, u32),
     capacity: usize,
     try_plain: bool,
     retry: Option<png::DeflateCompression>,
-) -> ImageResult<Preview> {
+    output: impl Fn() -> W,
+) -> ImageResult<Preview<W>> {
     use png::DeflateCompression::{FdeflateUltraFast, NoCompression};
 
     let (width, height) = size;
     let (color, depth) = rows.output_color_type();
-    let primary = PreviewBuffer::new(capacity);
-    let plain = PreviewBuffer::new(capacity);
+    let primary = PreviewBuffer::new(capacity, output());
+    let plain = PreviewBuffer::new(capacity, output());
     let encode = |output, compression| {
         let mut encoder = png::Encoder::new(output, width, height);
         encoder.set_color(color);

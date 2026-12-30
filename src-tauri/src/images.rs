@@ -118,8 +118,9 @@ pub(crate) fn load_row_image(
     if variant == ImageVariant::Original {
         return with_image_source(directory, locator, |path, origin, _, _, _| load_original(path, origin));
     }
-    with_derived_image(directory, locator, variant, |image| {
-        image.load(false).map(|(payload, _)| payload)
+    with_derived_image(directory, locator, variant, |image| match image.load(false)? {
+        DerivedOutput::Bytes(payload) => Ok(payload),
+        DerivedOutput::File(_) => unreachable!("未启用分块传输"),
     })
 }
 
@@ -175,10 +176,11 @@ pub(crate) fn preview_data(
 ) -> Result<ImageData, RowImageError> {
     let constrained = crate::memory::pressure() != crate::memory::Pressure::Normal;
     with_derived_image(directory, locator, variant, |image| {
-        let cached = |(file, signature)| {
+        let cached = |(file, signature, temporary)| {
             ChunkSource::Cached(Box::new(CachedPreview {
                 file,
                 signature,
+                _temporary: temporary,
                 directory: directory.clone(),
                 locator: locator.clone(),
                 variant,
@@ -187,12 +189,12 @@ pub(crate) fn preview_data(
         let source = if constrained && let Some(reader) = image.open_large_cache() {
             cached(reader)
         } else {
-            let (payload, reader) = image.load(constrained)?;
-            let bytes = payload.png_bytes;
-            match reader {
-                Some(reader) => cached(reader),
-                None if should_chunk(bytes.len() as u64) => ChunkSource::Preview(bytes),
-                None => return Ok(ImageData::Bytes(bytes)),
+            match image.load(constrained)? {
+                DerivedOutput::File(reader) => cached(reader),
+                DerivedOutput::Bytes(payload) if should_chunk(payload.png_bytes.len() as u64) => {
+                    ChunkSource::Preview(payload.png_bytes)
+                }
+                DerivedOutput::Bytes(payload) => return Ok(ImageData::Bytes(payload.png_bytes)),
             }
         };
         Ok(ImageData::Chunks(ImageChunks { source, offset: 0 }))
@@ -213,6 +215,8 @@ enum ChunkSource {
 struct CachedPreview {
     file: fs::File,
     signature: FileSignature,
+    // 同一缓存被另一请求抢先发布时，本次生成的文件随读取句柄一起释放。
+    _temporary: Option<TemporaryFile>,
     directory: DataDirectory,
     locator: RowImageLocator,
     variant: ImageVariant,
@@ -276,7 +280,7 @@ impl ImageChunks {
 }
 
 type FileSignature = (u64, u128);
-type CacheReader = (fs::File, FileSignature);
+type CacheReader = (fs::File, FileSignature, Option<TemporaryFile>);
 
 fn check_unchanged(file: &fs::File, signature: FileSignature) -> io::Result<()> {
     if metadata_signature(&file.metadata()?) != signature {
@@ -401,6 +405,13 @@ struct DerivedImage<'a> {
     cached: Option<fs::Metadata>,
 }
 
+enum DerivedOutput<F> {
+    Bytes(ImagePayload),
+    File(F),
+}
+
+type PendingImage = DerivedOutput<(PendingCache, u64)>;
+
 fn with_derived_image<T>(
     directory: &DataDirectory,
     locator: &RowImageLocator,
@@ -429,26 +440,24 @@ impl DerivedImage<'_> {
         ImageReader::with_format(reader, ImageFormat::Png).into_dimensions().ok()?;
         file.rewind().ok()?;
         check_unchanged(&file, signature).ok()?;
-        Some((file, signature))
+        Some((file, signature, None))
     }
 
-    fn load(self, stream_large: bool) -> Result<(ImagePayload, Option<CacheReader>), RowImageError> {
+    fn load(self, stream_large: bool) -> Result<DerivedOutput<CacheReader>, RowImageError> {
         let Self { directory, row_id, path, source, signature, origin, max_edge, cache_path, cached } = self;
         if cached.is_some() && let Some(payload) = read_cached_image(&cache_path, origin)? {
-            return Ok((payload, None));
+            return Ok(DerivedOutput::Bytes(payload));
         }
-        let decode_source = || decode_resized(path, Some(signature.0), max_edge, origin);
-        let (mut payload, permit) = if max_edge < THUMBNAIL_MAX_EDGE {
+        let spill = stream_large.then_some(cache_path.as_path());
+        let decode_source = || decode_resized(path, Some(signature.0), max_edge, origin, spill);
+        let (output, permit) = if max_edge < THUMBNAIL_MAX_EDGE {
             let thumb = image_cache_path(directory, row_id, "thumb",
                 &(source.0, source.1, signature, Some(THUMBNAIL_MAX_EDGE)));
-            decode_resized(&thumb, None, max_edge, origin).or_else(|_| decode_source())?
+            decode_resized(&thumb, None, max_edge, origin, None).or_else(|_| decode_source())?
         } else {
             decode_source()?
         };
-        let reader = write_cache_atomically(
-            directory, &cache_path, &mut payload.png_bytes, stream_large, permit,
-        )?;
-        Ok((payload, reader))
+        write_cache_atomically(directory, &cache_path, output, stream_large, permit, origin)
     }
 }
 
@@ -457,7 +466,8 @@ fn decode_resized(
     source_bytes: Option<u64>,
     max_edge: u32,
     origin: ImageOrigin,
-) -> Result<(ImagePayload, Option<DecodePermit>), RowImageError> {
+    spill: Option<&Path>,
+) -> Result<(PendingImage, Option<DecodePermit>), RowImageError> {
     let mut source = std::io::BufReader::new(fs::File::open(path)?);
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
@@ -488,8 +498,10 @@ fn decode_resized(
                 let color = rows.output_color_type();
                 // 首块可能比整图更难压缩。源文件很小时先保留压缩流，超限时仍重试。
                 let try_plain = source_bytes.is_none_or(|bytes| bytes >= (raw / 2) as u64);
-                let png_bytes = match png_rows::write_preview(rows, size, capacity, try_plain, None)? {
-                    png_rows::Preview::Encoded(bytes) => bytes,
+                let output = || PreviewSink::Memory { bytes: Vec::new(), capacity, spill };
+                let encoded = png_rows::write_preview(rows, size, capacity, try_plain, None, output)?;
+                let (sink, written) = match encoded {
+                    png_rows::Preview::Encoded(sink, len) => (sink, len),
                     png_rows::Preview::Retry(compression) => {
                         use std::io::Seek;
                         source.rewind()?;
@@ -498,14 +510,31 @@ fn decode_resized(
                                 *valid && r.info().size() == original && r.output_color_type() == color
                             })
                             .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-                        match png_rows::write_preview(rows, size, capacity, false, Some(compression))? {
-                            png_rows::Preview::Encoded(bytes) => bytes,
+                        let retry = png_rows::write_preview(rows, size, capacity, false, Some(compression), output)?;
+                        match retry {
+                            png_rows::Preview::Encoded(sink, len) => (sink, len),
                             png_rows::Preview::Retry(_) => return Err(io::Error::other("预览编码失败").into()),
                         }
                     }
                 };
-                let payload = ImagePayload { png_bytes, width, height, origin, cache_hit: false };
-                return Ok((payload, Some(permit)));
+                let output = match sink {
+                    PreviewSink::Memory { mut bytes, .. } => {
+                        if bytes.len() != written {
+                            return Err(io::Error::other("PNG 预览数据写入不完整").into());
+                        }
+                        if bytes.len() < bytes.capacity() / 2 {
+                            bytes.shrink_to_fit();
+                        }
+                        DerivedOutput::Bytes(ImagePayload {
+                            png_bytes: bytes, width, height, origin, cache_hit: false,
+                        })
+                    }
+                    PreviewSink::Disk(writer, pending) => {
+                        drop(writer);
+                        DerivedOutput::File((pending, written as u64))
+                    }
+                };
+                return Ok((output, Some(permit)));
             }
             let resize = rows.info().width.max(rows.info().height) > max_edge;
             let bytes = if resize {
@@ -519,7 +548,7 @@ fn decode_resized(
             } else {
                 png_rows::decode_frame(rows)?
             };
-            return Ok((encode_resized(image, max_edge, origin, false)?, None));
+            return Ok((DerivedOutput::Bytes(encode_resized(image, max_edge, origin, false)?), None));
         }
         png_rows::fallback(source)?
     } else {
@@ -528,7 +557,7 @@ fn decode_resized(
     let mut decoder = reader.into_decoder()?;
     let _permit = DecodePermit::for_preview(&mut decoder)?;
     let image = DynamicImage::from_decoder(decoder)?;
-    Ok((encode_resized(image, max_edge, origin, false)?, None))
+    Ok((DerivedOutput::Bytes(encode_resized(image, max_edge, origin, false)?), None))
 }
 
 fn encode_resized(
@@ -599,52 +628,134 @@ fn metadata_signature(metadata: &fs::Metadata) -> (u64, u128) {
     (metadata.len(), modified)
 }
 
+struct PendingCache {
+    path: PathBuf,
+    guard: TemporaryFile,
+}
+
+impl PendingCache {
+    fn create(path: &Path, bytes: &[u8]) -> io::Result<(fs::File, Self)> {
+        let path = unique_sibling_path(path, "thumbnail");
+        let file = OpenOptions::new().write(true).create_new(true).open(&path)?;
+        let guard = TemporaryFile::new(path.clone());
+        let mut writer = file;
+        writer.write_all(bytes)?;
+        Ok((writer, Self { path, guard }))
+    }
+}
+
+enum PreviewSink<'a> {
+    Memory { bytes: Vec<u8>, capacity: usize, spill: Option<&'a Path> },
+    Disk(io::BufWriter<fs::File>, PendingCache),
+}
+
+impl Write for PreviewSink<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if let Self::Memory { bytes, spill, .. } = self
+            && bytes.len() + data.len() > LARGE_PREVIEW_BYTES as usize
+            && let Some(path) = spill.take()
+            && let Ok((file, pending)) = PendingCache::create(path, bytes)
+        {
+            *self = Self::Disk(io::BufWriter::with_capacity(256 * 1024, file), pending);
+        }
+        match self {
+            Self::Disk(writer, _) => writer.write(data),
+            Self::Memory { bytes, capacity, spill } => {
+                let total = bytes.len() + data.len();
+                if total > bytes.capacity() {
+                    let target = match total {
+                        ..=4096 => 4096,
+                        4097..=524_288 => 512 * 1024,
+                        _ if spill.is_some() => LARGE_PREVIEW_BYTES as usize,
+                        _ => *capacity,
+                    };
+                    bytes.try_reserve_exact(target.min(*capacity) - bytes.len()).map_err(io::Error::other)?;
+                }
+                bytes.extend_from_slice(data);
+                Ok(data.len())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Memory { .. } => Ok(()),
+            Self::Disk(writer, _) => writer.flush(),
+        }
+    }
+}
+
 fn write_cache_atomically(
     directory: &DataDirectory,
     path: &Path,
-    bytes: &mut Vec<u8>,
+    output: PendingImage,
     stream_large: bool,
     permit: Option<DecodePermit>,
-) -> Result<Option<CacheReader>, RowImageError> {
-    let written_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    origin: ImageOrigin,
+) -> Result<DerivedOutput<CacheReader>, RowImageError> {
+    let written_bytes = match &output {
+        DerivedOutput::Bytes(payload) => payload.png_bytes.len() as u64,
+        DerivedOutput::File((_, written)) => *written,
+    };
     let stream_large = stream_large && written_bytes > LARGE_PREVIEW_BYTES;
     let permit = permit.filter(|_| stream_large);
-    if path.is_file() {
-        return Ok(None);
-    }
-    let temporary = unique_sibling_path(path, "thumbnail");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    let mut guard = TemporaryFile::new(temporary.clone());
-    let written = file.write_all(bytes);
-    drop(file);
-    written?;
-    let mut reader = if stream_large
+    let (pending, mut payload) = match output {
+        DerivedOutput::Bytes(payload) => {
+            if path.is_file() {
+                return Ok(DerivedOutput::Bytes(payload));
+            }
+            let (file, pending) = PendingCache::create(path, &payload.png_bytes)?;
+            drop(file);
+            (pending, Some(payload))
+        }
+        DerivedOutput::File((pending, _)) => (pending, None),
+    };
+    let PendingCache { path: temporary, mut guard } = pending;
+    let spilled = payload.is_none();
+    let mut buffered = || -> Result<_, RowImageError> {
+        if let Some(payload) = payload.take() {
+            return Ok(DerivedOutput::Bytes(payload));
+        }
+        let mut image = read_cached_image(&temporary, origin)?
+            .filter(|image| image.png_bytes.len() as u64 == written_bytes)
+            .ok_or_else(|| io::Error::other("PNG 预览数据写入不完整"))?;
+        image.cache_hit = false;
+        Ok(DerivedOutput::Bytes(image))
+    };
+    let mut result = if stream_large
         && let Ok(file) = fs::File::open(&temporary)
         && let Ok(meta) = file.metadata()
-        && meta.len() == written_bytes
     {
-        Some((file, metadata_signature(&meta)))
+        if meta.len() != written_bytes {
+            return Err(io::Error::other("PNG 预览数据写入不完整").into());
+        }
+        DerivedOutput::File((file, metadata_signature(&meta), None))
     } else {
-        None
+        buffered()?
     };
-    loop {
+    let published = loop {
+        if spilled && path.is_file() {
+            break false;
+        }
         match fs::rename(&temporary, path) {
-            Ok(()) => break,
-            Err(_) if path.is_file() => return Ok(None),
-            Err(_) if reader.is_some() => reader = None,
+            Ok(()) => break true,
+            Err(_) if path.is_file() => break false,
+            Err(_) if matches!(result, DerivedOutput::File(_)) => {
+                drop(result);
+                result = buffered()?;
+            }
             Err(error) => return Err(error.into()),
         }
-    }
-    guard.commit();
-    if permit.is_some() && reader.is_some() {
-        *bytes = Vec::new();
-    }
+    };
+    drop(payload);
     drop(permit);
-    prune_derived_cache_if_needed(directory, path, written_bytes);
-    Ok(reader)
+    if published {
+        guard.commit();
+        prune_derived_cache_if_needed(directory, path, written_bytes);
+    } else if let DerivedOutput::File((_, _, temporary)) = &mut result {
+        *temporary = Some(guard);
+    }
+    Ok(result)
 }
 
 fn prune_derived_cache_if_needed(
