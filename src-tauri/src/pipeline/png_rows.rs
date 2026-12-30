@@ -36,6 +36,10 @@ pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>
     open_with_limits(input, Limits::default())
 }
 
+pub(crate) fn open_for_analysis<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>> {
+    Ok(open_for(input, Limits::default(), Purpose::Analysis)?.map(|(reader, _)| reader))
+}
+
 pub(crate) fn open_with_limits<R: BufRead + Seek>(
     input: R,
     limits: Limits,
@@ -46,6 +50,7 @@ pub(crate) fn open_with_limits<R: BufRead + Seek>(
 #[derive(Clone, Copy)]
 pub(crate) enum Purpose {
     EightBit,
+    Analysis,
     Thumbnail(u32),
     Preview(u32),
 }
@@ -78,6 +83,7 @@ pub(crate) fn open_for<R: BufRead + Seek>(
         && rgb
         && match purpose {
             Purpose::EightBit => false,
+            Purpose::Analysis => crate::memory::pressure() != crate::memory::Pressure::Normal,
             Purpose::Thumbnail(edge) => can_thumbnail_16(header.size(), edge),
             Purpose::Preview(_) => stream,
         };
@@ -295,8 +301,7 @@ pub(crate) fn fallback<R: BufRead + Seek>(mut input: R) -> std::io::Result<image
 }
 
 pub(crate) fn frame_bytes<R: BufRead + Seek>(reader: &Reader<R>) -> u64 {
-    let (width, height) = reader.info().size();
-    u64::from(width) * u64::from(height) * reader.output_color_type().0.samples() as u64
+    reader.output_buffer_size().expect("已校验 PNG 帧大小") as u64
 }
 
 /// 行号从 0 开始。末行回调后仍可能校验失败，仅在返回 Ok 时使用收集的数据。
@@ -545,12 +550,29 @@ fn triangle_weights(length: usize) -> [(usize, Vec<f32>); SIDE] {
 
 pub(crate) fn hash_sample<R: BufRead + Seek>(
     reader: Reader<R>,
-    mut visit: impl FnMut(u32, &[u8]),
+    visit: impl FnMut(u32, &[u8]),
 ) -> ImageResult<DynamicImage> {
+    let (color, depth) = reader.output_color_type();
+    let side = SIDE as u32;
+    if depth == BitDepth::Sixteen {
+        let output = triangle_sample(reader, visit, |v| v.round() as u16)?;
+        pixels16(side, side, color.samples(), output)
+    } else {
+        let output = triangle_sample(reader, visit, |v| v.round() as u8)?;
+        pixels(side, side, color.samples(), output)
+    }
+}
+
+fn triangle_sample<R: BufRead + Seek, T>(
+    reader: Reader<R>,
+    mut visit: impl FnMut(u32, &[u8]),
+    round: impl Fn(f32) -> T,
+) -> ImageResult<Vec<T>> {
     let (width, height) = reader.info().size();
-    let channels = reader.output_color_type().0.samples();
+    let (color, depth) = reader.output_color_type();
+    let channels = color.samples();
     let stride = width as usize * channels;
-    // 与 resize_exact(Triangle) 一样先纵向、再横向，最后才舍入为 u8。
+    // 与 resize_exact(Triangle) 一样先纵向、再横向，最后才按源图位深舍入。
     let vertical = triangle_weights(height as usize);
     let horizontal = triangle_weights(width as usize);
     let mut output = Vec::with_capacity(SIDE * SIDE * channels);
@@ -562,7 +584,7 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
                     sums[c] += pixel[c] * weight;
                 }
             }
-            output.extend(sums[..channels].iter().map(|v| v.round() as u8));
+            output.extend(sums[..channels].iter().map(|&v| round(v)));
         }
     };
 
@@ -577,8 +599,14 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
                 continue;
             };
             let row = &mut rows[dst % MAX_OVERLAPPING_ROWS];
-            for (sum, &sample) in row.iter_mut().zip(data) {
-                *sum += f32::from(sample) * weight;
+            if depth == BitDepth::Sixteen {
+                for (sum, &pair) in row.iter_mut().zip(data.as_chunks::<2>().0) {
+                    *sum += f32::from(u16::from_be_bytes(pair)) * weight;
+                }
+            } else {
+                for (sum, &sample) in row.iter_mut().zip(data) {
+                    *sum += f32::from(sample) * weight;
+                }
             }
             if offset + 1 == weights.len() {
                 finish_row(row);
@@ -586,5 +614,5 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
             }
         }
     })?;
-    pixels(SIDE as u32, SIDE as u32, channels, output)
+    Ok(output)
 }

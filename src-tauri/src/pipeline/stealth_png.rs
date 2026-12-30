@@ -4,7 +4,7 @@
 //! 32 位大端数据位数和 gzip JSON 依次写入每个像素 Alpha 值的最低位。
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{BufRead, Read, Seek};
 use std::path::Path;
 
 use flate2::read::GzDecoder;
@@ -45,14 +45,13 @@ pub fn read_stealth_png_metadata(
     let mut source = ImageReader::open(path).map_err(image::ImageError::from)?;
     if source.format() == Some(ImageFormat::Png) {
         let mut input = source.into_inner();
-        if let Some(rows) = png_rows::open(&mut input)? {
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)? {
             let _permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
             if rows.output_color_type().0 == png::ColorType::Rgb {
                 png_rows::visit_rows(rows, |_, _| {})?;
                 return Ok(None);
             }
-            let (width, height) = rows.info().size();
-            let mut hidden = StealthRows::new(width, height);
+            let mut hidden = StealthRows::new(&rows);
             png_rows::visit_rows(rows, |y, row| hidden.push(y, row))?;
             return hidden.finish();
         }
@@ -156,6 +155,7 @@ fn decode_payload(
 
 pub(crate) struct StealthRows {
     height: usize,
+    depth: png::BitDepth,
     state: RowState,
 }
 
@@ -175,23 +175,42 @@ fn store_bit(bytes: &mut [u8], bit: usize, alpha: u8) {
 }
 
 impl StealthRows {
-    pub(crate) fn new(width: u32, height: u32) -> Self {
+    pub(crate) fn new(rows: &png::Reader<impl BufRead + Seek>) -> Self {
+        let (width, height) = rows.info().size();
         Self {
             height: height as usize,
+            depth: rows.output_color_type().1,
             state: RowState::Header(vec![[0; HEADER_BYTES]; width as usize]),
         }
     }
 
     pub(crate) fn push(&mut self, y: u32, row: &[u8]) {
+        if self.depth == png::BitDepth::Sixteen {
+            self.push_alpha(y, row.as_chunks::<8>().0, |pixel| {
+                // 隐写位取自 image::to_rgba8 舍入后的透明度。
+                let alpha = u16::from_be_bytes([pixel[6], pixel[7]]);
+                ((u32::from(alpha) + 128) / 257) as u8
+            });
+        } else {
+            self.push_alpha(y, row.as_chunks::<4>().0, |pixel| pixel[3]);
+        }
+    }
+
+    fn push_alpha<const N: usize>(
+        &mut self,
+        y: u32,
+        row: &[[u8; N]],
+        alpha: impl Fn(&[u8; N]) -> u8,
+    ) {
         let y = y as usize;
         match &mut self.state {
             RowState::Header(columns) => {
-                if y < MAGIC.len() * 8 && row[3] & 1 != bit_at(MAGIC, y) {
+                if y < MAGIC.len() * 8 && alpha(&row[0]) & 1 != bit_at(MAGIC, y) {
                     self.state = RowState::Absent;
                     return;
                 }
-                for (column, pixel) in columns.iter_mut().zip(row.chunks_exact(4)) {
-                    store_bit(column, y, pixel[3]);
+                for (column, pixel) in columns.iter_mut().zip(row) {
+                    store_bit(column, y, alpha(pixel));
                 }
                 if y + 1 == HEADER_BITS {
                     self.state = RowState::from_header(columns, self.height);
@@ -199,8 +218,8 @@ impl StealthRows {
             }
             RowState::Payload(bytes) => {
                 let positions = (y - HEADER_BITS..bytes.len() * 8).step_by(self.height);
-                for (bit, pixel) in positions.zip(row.chunks_exact(4)) {
-                    store_bit(bytes, bit, pixel[3]);
+                for (bit, pixel) in positions.zip(row) {
+                    store_bit(bytes, bit, alpha(pixel));
                 }
             }
             RowState::Absent | RowState::Invalid(_) => {}

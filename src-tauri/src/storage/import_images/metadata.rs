@@ -100,7 +100,7 @@ fn decode_png(
         sequential_digest: Some(Sha256::new()),
     };
     let reader = BufReader::with_capacity(64 * 1024, &mut input);
-    if let Ok(Some(rows)) = png_rows::open(reader) {
+    if let Ok(Some(rows)) = png_rows::open_for_analysis(reader) {
         let (width, height) = rows.info().size();
         *dimensions = Some((width, height));
         if rows.output_color_type().0 != png::ColorType::Rgba || cancel::is_requested() {
@@ -110,7 +110,7 @@ fn decode_png(
         if cancel::is_requested() {
             return None;
         }
-        let mut alpha = StealthRows::new(width, height);
+        let mut alpha = StealthRows::new(&rows);
         let pixels = png_rows::hash_sample(rows, |y, row| alpha.push(y, row)).ok()?;
         let digest = input.finish();
         let read = read_with_hidden(path, alpha.finish());
