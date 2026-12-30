@@ -167,7 +167,7 @@ pub(crate) enum ImageData {
 impl ImageData {
     pub(crate) fn from_preview(bytes: Vec<u8>) -> Self {
         if should_chunk(bytes.len() as u64) {
-            Self::Chunks(ImageChunks { source: ChunkSource::Preview(bytes), offset: 0 })
+            Self::Chunks(ImageChunks::preview(bytes))
         } else {
             Self::Bytes(bytes)
         }
@@ -234,6 +234,10 @@ pub(crate) struct ImageChunks {
 }
 
 impl ImageChunks {
+    pub(crate) fn preview(bytes: Vec<u8>) -> Self {
+        Self { source: ChunkSource::Preview(bytes), offset: 0 }
+    }
+
     pub(crate) fn size(&self) -> u64 {
         match &self.source {
             ChunkSource::Original(original) => original.signature.0,
