@@ -83,7 +83,7 @@ pub(crate) fn open_for<R: BufRead + Seek>(
         && rgb
         && match purpose {
             Purpose::EightBit => false,
-            Purpose::Analysis => crate::memory::pressure() != crate::memory::Pressure::Normal,
+            Purpose::Analysis => true,
             Purpose::Thumbnail(edge) => can_thumbnail_16(header.size(), edge),
             Purpose::Preview(_) => stream,
         };
