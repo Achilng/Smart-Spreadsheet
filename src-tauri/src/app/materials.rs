@@ -189,9 +189,8 @@ fn inspect(path: &Path) -> Result<MaterialInspection, String> {
         PREVIEW,
         |rows| {
             let mut preview = Thumbnail::new(&rows, PREVIEW);
-            let (width, height) = rows.info().size();
             let mut hidden = (rows.output_color_type().0 == png::ColorType::Rgba)
-                .then(|| StealthRows::new(width, height));
+                .then(|| StealthRows::new(&rows));
             png_rows::visit_rows(rows, |y, row| {
                 preview.push(row);
                 if let Some(alpha) = &mut hidden {

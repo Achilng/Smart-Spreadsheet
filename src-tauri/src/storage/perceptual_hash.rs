@@ -122,7 +122,7 @@ fn read_phash<R: BufRead + Seek>(
 ) -> image::ImageResult<String> {
     if source.format() == Some(ImageFormat::Png) {
         let mut input = source.into_inner();
-        if let Some(rows) = png_rows::open(&mut input)? {
+        if let Some(rows) = png_rows::open_for_analysis(&mut input)? {
             let _permit = DecodePermit::acquire_import(png_rows::frame_bytes(&rows));
             if cancelled() {
                 return Err(io::Error::from(io::ErrorKind::Interrupted).into());
