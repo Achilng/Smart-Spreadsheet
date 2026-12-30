@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Dialog } from "radix-ui";
 import { ChevronLeft, ChevronRight, ImageOff, X } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { exportRowImage, getRowFilePath, getRowOriginal } from "../../../lib/api";
-import { binaryBuffer, isImageLoadCancelled, type ImageLoader } from "../../../lib/images/image-loader";
+import { exportRowImage, getRowFilePath, getRowOriginalData } from "../../../lib/api";
+import { isImageLoadCancelled, type ImageLoader } from "../../../lib/images/image-loader";
 import { galleryPreviews } from "../../../lib/images/progressive-images";
 import { thumbnails } from "../../../lib/images/thumbnails";
 import { errorText } from "../../../lib/utils/format";
@@ -14,7 +14,7 @@ import { RightClickMenu, type MenuItem } from "../../ui/controls";
 async function copyRowImage(id: number) {
   try {
     // The original arrives as PNG bytes, the one image type the clipboard accepts.
-    const png = getRowOriginal(id).then(bytes => new Blob([binaryBuffer(bytes)], { type: "image/png" }));
+    const png = getRowOriginalData(id).then(data => data instanceof Blob ? data : new Blob([data], { type: "image/png" }));
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     notify("已复制图片");
   } catch (error) { notify(`复制图片失败：${errorText(error)}`, "error"); }

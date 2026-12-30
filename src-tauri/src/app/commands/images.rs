@@ -1,7 +1,10 @@
 use super::error_text;
 use crate::app::AppRuntime;
+use crate::images::{ImageChunk, ImageChunks, ImageData};
 use crate::storage::SimilarImageMatch;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
 use tauri::Manager;
 use tauri::ipc::Response;
 
@@ -84,14 +87,12 @@ pub(crate) async fn get_row_thumbnail(
 #[tauri::command]
 pub(crate) async fn get_row_gallery_preview(
     row_id: i64,
-    app: tauri::AppHandle,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let runtime = app.state::<AppRuntime>();
-        runtime
-            .row_gallery_preview(row_id)
-            .map(Response::new)
-            .map_err(error_text)
+        let bytes = webview.state::<AppRuntime>().row_gallery_preview(row_id).map_err(error_text)?;
+        Ok(ImageResource::response(&webview, ImageData::preview(bytes, supports_chunks == Some(true)), "画廊高清图"))
     })
     .await
     .map_err(|e| format!("画廊高清图加载异常: {e}"))?
@@ -100,33 +101,100 @@ pub(crate) async fn get_row_gallery_preview(
 #[tauri::command]
 pub(crate) async fn get_row_preview(
     row_id: i64,
-    app: tauri::AppHandle,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let runtime = app.state::<AppRuntime>();
-        runtime
-            .row_preview(row_id)
-            .map(Response::new)
-            .map_err(error_text)
+        let bytes = webview.state::<AppRuntime>().row_preview(row_id).map_err(error_text)?;
+        Ok(ImageResource::response(&webview, ImageData::preview(bytes, supports_chunks == Some(true)), "预览图"))
     })
     .await
     .map_err(|e| format!("预览图加载异常: {e}"))?
 }
 
+struct ImageResource {
+    chunks: Mutex<ImageChunks>,
+    label: &'static str,
+    progress: tokio::sync::watch::Sender<()>,
+}
+
+impl ImageResource {
+    fn response(webview: &tauri::Webview, data: ImageData, label: &'static str) -> Response {
+        let chunks = match data {
+            ImageData::Bytes(bytes) => return Response::new(bytes),
+            ImageData::Chunks(chunks) => chunks,
+        };
+        let size = chunks.size();
+        let (progress, mut activity) = tokio::sync::watch::channel(());
+        let rid = webview.resources_table().add(Self { chunks: Mutex::new(chunks), label, progress });
+        // 页面刷新后 JS 可能无法关闭资源。每次传输仅一个闲置计时任务，正常关闭立即退出。
+        let webview = webview.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                match tokio::time::timeout(Duration::from_secs(60), activity.changed()).await {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(_)) => break,
+                    Err(_) => {
+                        let mut table = webview.resources_table();
+                        let Ok(source) = table.get::<Self>(rid) else { break };
+                        if source.chunks.try_lock().is_err() {
+                            continue;
+                        }
+                        let _ = table.take::<Self>(rid);
+                        break;
+                    }
+                }
+            }
+        });
+        Response::new(serde_json::json!({ "rid": rid, "size": size }).to_string())
+    }
+}
+
+impl tauri::Resource for ImageResource {}
+
 #[tauri::command]
 pub(crate) async fn get_row_original(
     row_id: i64,
-    app: tauri::AppHandle,
+    supports_chunks: Option<bool>,
+    webview: tauri::Webview,
 ) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let runtime = app.state::<AppRuntime>();
-        runtime
-            .row_original(row_id)
-            .map(Response::new)
-            .map_err(error_text)
+        let runtime = webview.state::<AppRuntime>();
+        if supports_chunks != Some(true) {
+            return runtime.row_original(row_id).map(Response::new).map_err(error_text);
+        }
+        let data = runtime.original_data(row_id).map_err(error_text)?;
+        Ok(ImageResource::response(&webview, data, "原图"))
     })
     .await
     .map_err(|e| format!("原图加载异常: {e}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn read_image_chunk(
+    rid: tauri::ResourceId,
+    offset: u64,
+    webview: tauri::Webview,
+) -> Result<Response, String> {
+    // 仅按当前窗口的资源号取图片。离开资源表锁后再读文件或复制预览。
+    let source = webview.resources_table().get::<ImageResource>(rid).map_err(error_text)?;
+    let label = source.label;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut chunks = source.chunks.lock().map_err(|_| error_text(super::AppRuntimeError::StatePoisoned))?;
+        let chunk = chunks.read_chunk(offset).map_err(|error| error_text(super::AppRuntimeError::Image(error)))?;
+        let response = match chunk {
+            ImageChunk::Bytes(bytes) => Response::new(bytes),
+            ImageChunk::Restart(size) => Response::new(serde_json::json!({ "restartSize": size }).to_string()),
+        };
+        let _ = source.progress.send(());
+        Ok((response, chunks.finished()))
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("{label}加载异常: {error}")));
+    if !matches!(&result, Ok((_, false))) {
+        let _ = webview.resources_table().take::<ImageResource>(rid);
+    }
+    result.map(|(response, _)| response)
 }
 
 /// 以图搜图：选择一张图片，返回库中相似的行。

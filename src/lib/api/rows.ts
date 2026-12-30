@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, Resource } from "@tauri-apps/api/core";
+import { binaryBuffer } from "../images/binary";
 
 import type { AppSnapshot } from "./app";
 import type { DedupeMode, LibraryFilter, RowSelection, SourceType, TagMatchMode } from "./types";
@@ -207,16 +208,64 @@ export function getRowThumbnail(rowId: number): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("get_row_thumbnail", { rowId });
 }
 
+type ImageCommand = "get_row_gallery_preview" | "get_row_preview" | "get_row_original";
+
+/** 常规图片一次返回。大图按需逐块拉取，避免在 JS 里再拼一整份连续缓冲区。 */
+async function readImageData(
+  command: ImageCommand,
+  rowId: number,
+  ensureCurrent?: () => void,
+): Promise<ArrayBuffer | Blob> {
+  const data = await invoke<ArrayBuffer | { rid: number; size: number }>(command, { rowId, supportsChunks: true });
+  if (!("rid" in data)) return binaryBuffer(data);
+
+  try {
+    const label = command === "get_row_original" ? "原图" : "预览图";
+    let size = data.size, offset = 0;
+    const parts: Blob[] = [];
+    while (true) {
+      ensureCurrent?.();
+      if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`${label}大小无效`);
+      const chunk = await invoke<ArrayBuffer | { restartSize: number }>("read_image_chunk", { rid: data.rid, offset });
+      if ("restartSize" in chunk) {
+        // 原来源中途不可读，后端改用首次选定的副本。不同文件的字节不能拼接。
+        parts.length = 0;
+        offset = 0;
+        size = chunk.restartSize;
+        continue;
+      }
+      const buffer = binaryBuffer(chunk);
+      if (!buffer.byteLength || buffer.byteLength > size - offset) throw new Error(`${label}数据不完整`);
+      parts.push(new Blob([buffer]));
+      offset += buffer.byteLength;
+      if (offset === size) return new Blob(parts, { type: "image/png" });
+    }
+  } catch (error) {
+    // 后端已在最后一块和读错时关闭资源。若 JS 提前退出，也通知后端关闭。
+    await new Resource(data.rid).close().catch(() => {});
+    throw error;
+  }
+}
+
+export const getRowGalleryPreviewData = readImageData.bind(null, "get_row_gallery_preview");
+export const getRowPreviewData = readImageData.bind(null, "get_row_preview");
+export const getRowOriginalData = readImageData.bind(null, "get_row_original");
+
+async function imageBuffer(response: Promise<ArrayBuffer | Blob>): Promise<ArrayBuffer> {
+  const data = await response;
+  return data instanceof Blob ? data.arrayBuffer() : data;
+}
+
 export function getRowGalleryPreview(rowId: number): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("get_row_gallery_preview", { rowId });
+  return imageBuffer(getRowGalleryPreviewData(rowId));
 }
 
 export function getRowPreview(rowId: number): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("get_row_preview", { rowId });
+  return imageBuffer(getRowPreviewData(rowId));
 }
 
 export function getRowOriginal(rowId: number): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>("get_row_original", { rowId });
+  return imageBuffer(getRowOriginalData(rowId));
 }
 
 export function exportRowImage(rowId: number, destination: string): Promise<void> {
