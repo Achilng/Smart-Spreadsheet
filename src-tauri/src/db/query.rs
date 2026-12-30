@@ -155,6 +155,13 @@ pub struct DedupeCluster {
 }
 
 impl Database {
+    pub(crate) fn release_query_memory(&mut self) {
+        if let Some(cache) = &mut self.query_cache {
+            cache.grams = SearchGrams::default();
+        }
+        let _ = self.connection.release_memory();
+    }
+
     pub fn query_rows(&mut self, query: &RowQuery) -> Result<RowPage, DatabaseError> {
         self.query_rows_sorted(query, SortMode::TimeAsc)
     }
