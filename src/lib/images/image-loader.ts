@@ -1,5 +1,5 @@
 import { binaryBuffer } from "./binary";
-import { usePressure, type Pressure } from "./memory-pressure";
+import { useDisplayPressure, usePressure, type Pressure } from "./memory-pressure";
 
 export { binaryBuffer };
 
@@ -74,16 +74,26 @@ export class ImageLoader {
     this.#fetch = fetch;
     this.#supportsChunks = tier === "original" || tier === "detail" || tier === "gallery";
     this.#mimeType = mimeType;
-    const adapt = (level: Pressure) => {
-      const [requests, entries, mebibytes] = budgets[tier][level];
+    const visible = tier === "thumbnail" || tier === "gallery";
+    const adapt = () => {
+      const level = usePressure.getState();
+      const limits = budgets[tier];
+      // 仅后端受限时，缓存继续收紧，首屏请求仍按整机余量发出。
+      const [requests] = limits[visible ? useDisplayPressure.getState() : level];
+      const [, entries, mebibytes] = limits[level];
       this.#maxConcurrentRequests = Math.min(maxConcurrentRequests, requests);
       this.#maxCachedUrls = Math.min(maxCachedUrls, entries);
       this.#maxBytes = mebibytes * 1024 * 1024;
       this.#evict();
       this.#drain();
     };
-    adapt(usePressure.getState());
-    this.#stopMonitoring = usePressure.subscribe(adapt);
+    adapt();
+    const stop = usePressure.subscribe(adapt);
+    const stopDisplay = visible ? useDisplayPressure.subscribe(adapt) : null;
+    this.#stopMonitoring = () => {
+      stop();
+      stopDisplay?.();
+    };
   }
 
   pin(rowId: number): () => void {
