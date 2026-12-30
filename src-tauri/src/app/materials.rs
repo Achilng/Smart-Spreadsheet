@@ -5,7 +5,7 @@ use super::{
 use crate::{
     db::{
         TagSummary,
-        materials::{Material, MaterialDraft, MaterialPage, VersionImages},
+        materials::{Material, MaterialDraft, MaterialPage},
     },
     images::ImageChunks,
     pipeline::{
@@ -19,7 +19,7 @@ use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Cursor, Seek},
+    io::{self, BufRead, Cursor, Seek},
     path::Path,
 };
 use tauri::{State, ipc::Response};
@@ -171,6 +171,78 @@ pub(crate) fn cover_pair([large, small]: &[DynamicImage; 2]) -> Result<(Vec<u8>,
 
 fn cover_from_path(path: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     cover_pair(&decode(Path::new(path))?)
+}
+
+enum PreparedCover {
+    Memory((Vec<u8>, Vec<u8>)),
+    Cached {
+        file: std::fs::File,
+        cover_len: usize,
+        thumb_len: usize,
+    },
+}
+
+impl PreparedCover {
+    fn prepare(pair: (Vec<u8>, Vec<u8>), cache: &Path, remaining: &mut usize) -> Self {
+        let size = pair.0.capacity().saturating_add(pair.1.capacity());
+        if size > *remaining && let Ok(file) = Self::cache(cache, &pair) {
+            return Self::Cached {
+                file,
+                cover_len: pair.0.len(),
+                thumb_len: pair.1.len(),
+            };
+        }
+        *remaining = remaining.saturating_sub(size);
+        Self::Memory(pair)
+    }
+
+    fn cache(directory: &Path, pair: &(Vec<u8>, Vec<u8>)) -> io::Result<std::fs::File> {
+        use std::io::Write;
+
+        let path = crate::fsx::unique_sibling_path(&directory.join("material-cover"), "tmp");
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+            options.share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.read(true).write(true).create_new(true).open(&path)?;
+        // Unix 在写入前解除路径，读写始终使用同一文件句柄。
+        #[cfg(not(windows))]
+        drop(crate::fsx::TemporaryFile::new(path));
+        file.write_all(&pair.0)?;
+        file.write_all(&pair.1)?;
+        file.rewind()?;
+        Ok(file)
+    }
+
+    fn read(self) -> io::Result<(Vec<u8>, Vec<u8>)> {
+        use std::io::Read;
+
+        match self {
+            Self::Memory(pair) => Ok(pair),
+            Self::Cached {
+                mut file,
+                cover_len,
+                thumb_len,
+            } => {
+                let mut read = |len| -> io::Result<Vec<u8>> {
+                    let mut bytes = Vec::new();
+                    bytes.try_reserve_exact(len).map_err(io::Error::other)?;
+                    bytes.resize(len, 0);
+                    file.read_exact(&mut bytes)?;
+                    Ok(bytes)
+                };
+                Ok((read(cover_len)?, read(thumb_len)?))
+            }
+        }
+    }
 }
 
 fn metadata_sections(chunks: &BTreeMap<String, String>) -> Vec<MetadataSection> {
@@ -456,27 +528,32 @@ pub(crate) async fn save_material(
         {
             return Err("请保留 1 至 128 个版本".into());
         }
-        let version_images: VersionImages = draft
-            .versions
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|version| {
-                version
-                    .image_path
-                    .as_deref()
-                    .map(cover_from_path)
-                    .transpose()
-            })
-            .collect::<Result<_, _>>()?;
+        let versions = draft.versions.as_deref().unwrap_or_default();
+        let uploads = versions.iter().filter(|v| v.image_path.is_some()).count()
+            + usize::from(images.is_some());
+        let mut remaining = if uploads <= 1 {
+            usize::MAX
+        } else {
+            use crate::memory::Pressure;
+            let mib = match crate::memory::pressure() {
+                Pressure::Critical => 3,
+                Pressure::Saving => 24,
+                Pressure::Normal => 128,
+            };
+            mib * 1024 * 1024
+        };
+        let cache = directory.thumbnail_cache_path();
+        let mut prepare = |pair| PreparedCover::prepare(pair, &cache, &mut remaining);
+        let images = images.map(&mut prepare);
+        let mut version_images = Vec::with_capacity(versions.len());
+        for version in versions {
+            let pair = version.image_path.as_deref().map(cover_from_path).transpose()?;
+            version_images.push(pair.map(&mut prepare));
+        }
         directory
             .open_database()
             .map_err(text)?
-            .save_material_versions(
-                &draft,
-                images.as_ref().map(|(a, b)| (a.as_slice(), b.as_slice())),
-                &version_images,
-            )
+            .save_prepared_material(&draft, images, version_images, PreparedCover::read)
             .map_err(text)
     })
     .await
