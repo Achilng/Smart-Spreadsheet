@@ -8,10 +8,10 @@
  * Cap the wave at 140ms, including virtual lists with thousands of records.
  * Reflow owns outer card transforms; entry belongs to their inner content. */
 :is(.r-gallery-spacer, .r-section-grid, .r-group-shelf, .rm-grid,
-    .rm-detail-scroll, .r-dialog-body, .r-filter-sections,
+    .r-detail-scroll, .rm-detail-scroll, .r-dialog-body, .r-filter-sections,
     .r-row-edit-fields, .rm-cover-column, .rm-fields, .rm-look-panel, .rm-look-options,
     .automation-dialog, .r-group-manage-list, .r-group-choices, .r-tag-picker,
-    .r-menu, .r-select-menu [data-radix-select-viewport],
+    .r-menu, .r-select-menu [data-radix-select-viewport], .rd-tag-suggestions,
     .r-inline-editor, .r-startup-card, .r-state-message, .rm-empty,
     .rt-page, .rt-columns, .qe-rule-column, .automation-rules .editor-body,
     .rc-section .section-grid, .rc-side .panes, .rc-side .inspector-scroll,
@@ -24,9 +24,9 @@
 }
 
 :is(.r-card-content, .r-group-album, .rm-album-card,
-    .rm-detail-scroll > *, .r-inline-editor > *,
+    .r-detail-scroll > *, .rm-detail-scroll > *, .r-inline-editor > *,
     .r-startup-card > *, .r-state-message > :not(.r-startup-card), .rm-empty > *,
-    .rm-look-panel > :not(.rm-look-options), .rm-look-options > *,
+    .rm-look-panel > :not(.rm-look-options), .rm-look-options > *, .rd-tag-suggestions > *,
     .rt-page > :not(:is(.rt-columns, .qe-layout)), .rt-columns > *, .qe-rule-column > *, .qe-preview,
     .automation-rules .editor-body > *, .automation-rules .sidebar-head,
     .automation-rules .sidebar-transfer, .automation-rules .rule-list,

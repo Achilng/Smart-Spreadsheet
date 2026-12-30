@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { GalleryCell } from "../ui/GalleryMotion";
 import { GalleryCard } from "../ui/GalleryCard";
 import { usePressure } from "../../lib/images/memory-pressure";
@@ -52,7 +52,7 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
 }) {
   const reducedMotion = useReducedMotionPreference();
   const cardSize = useWorkspace(state => state.galleryCardSize);
-  const { viewport, layout, size, syncScroll, rememberRange } = useViewport(positionKey, { cardSize, total, pages, pending: loading || refreshing });
+  const { viewport, layout, size, onScroll, rememberRange } = useViewport(positionKey, { cardSize, total, pages, pending: loading || refreshing });
   useLayoutEffect(() => {
     if (loading || refreshing || !layout) return;
     return registerGalleryScroller(index => {
@@ -69,13 +69,11 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
   const failedPage = pageErrors?.has(0) ? 0 : visiblePages.find(page => pageErrors?.has(page));
   const error = failedPage !== undefined ? pageErrors?.get(failedPage) : gridError;
   const retryPage = failedPage !== undefined && onLoad ? () => onLoad(failedPage) : retry;
-  const pendingStep = useRef<{ from: HTMLButtonElement; index: number; resetToken: number } | null>(null);
   useLayoutEffect(() => { if (!loading && !refreshing && last >= first) rememberRange(first, last); }, [positionKey, first, last, loading, refreshing, size.top, layout]);
   useEffect(() => {
     if (!visiblePages.length || refreshing || loading) return;
     if (onVisiblePages) return onVisiblePages(visiblePages);
-    const step = pendingStep.current;
-    ensureVisibleRowPages(step ? [...visiblePages, Math.floor(step.index / PAGE_SIZE)] : visiblePages);
+    ensureVisibleRowPages(visiblePages);
   }, [visiblePages, refreshing, loading, onVisiblePages, pages, pageErrors]);
   const visibleIds = useMemo(() => indices.map(index => pages?.get(Math.floor(index / PAGE_SIZE))?.[index % PAGE_SIZE]?.id)
     .filter((id): id is number => id !== undefined).join(","), [indices, pages]);
@@ -84,51 +82,6 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
     thumbnails.retain(ids);
     vibeStatuses.retain(ids);
   }, [visibleIds]);
-
-  const cancelStep = () => { pendingStep.current = null; };
-  const finishStep = (event?: KeyboardEvent<HTMLDivElement>) => {
-    const step = pendingStep.current;
-    if (!step) return;
-    const grid = viewport.current;
-    const { from, index, resetToken } = step;
-    if (!grid || !layout || loading || refreshing || pickingImage || index < 0 || index >= total
-      || from !== document.activeElement || resetToken !== useRows.getState().resetToken || useNavigation.getState().restoring
-      || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return cancelStep();
-    event?.preventDefault();
-    const targetPage = Math.floor(index / PAGE_SIZE);
-    const page = pages?.get(targetPage);
-    if (!page) {
-      if (error) return cancelStep();
-      ensureVisibleRowPages([...visiblePages, targetPage]);
-      return;
-    }
-    if (index < first || index > last) {
-      const cell = layout.cell(index);
-      const rowBoundary = index < first ? cell.y + cell.height : cell.y;
-      grid.scrollTop = rowBoundary - size.height / 2;
-      syncScroll();
-      return;
-    }
-    cancelStep();
-    const row = page[index % PAGE_SIZE];
-    const next = grid.querySelector<HTMLButtonElement>(`[data-bookmark-index="${index}"] button.r-thumb`);
-    if (!row || !next) return;
-    next.focus({ preventScroll: true });
-    next.scrollIntoView({ block: "nearest", inline: "nearest" });
-    useRows.setState({ activeRow: row });
-  };
-  useLayoutEffect(() => finishStep());
-  const browse = (event: KeyboardEvent<HTMLDivElement>) => {
-    const from = event.target;
-    if (event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229
-      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-      || (event.key !== "ArrowLeft" && event.key !== "ArrowRight") || !(from instanceof HTMLButtonElement)
-      || from.isContentEditable || !from.matches(".r-thumb") || !event.currentTarget.contains(from)) return;
-    const current = Number(from.closest<HTMLElement>("[data-bookmark-index]")?.dataset.bookmarkIndex);
-    if (!Number.isInteger(current)) return;
-    pendingStep.current = { from, index: current + (event.key === "ArrowLeft" ? -1 : 1), resetToken: useRows.getState().resetToken };
-    finishStep(event);
-  };
 
   const lastTop = useRef(size.top);
   useLayoutEffect(() => { lastTop.current = size.top; }, [size.top]);
@@ -145,9 +98,7 @@ function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing,
     </GalleryCell>;
   }), [layout, loading, indices, pages, layoutScroll, size.height, reducedMotion, albumKey, section, pickingImage]);
 
-  return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图库"} aria-busy={loading || refreshing} onScroll={syncScroll}
-    aria-description={section || pickingImage ? undefined : "缩略图获得焦点时，按左右方向键查看相邻图片"}
-    onKeyDown={section || pickingImage ? undefined : browse} onBlur={cancelStep} onPointerDown={cancelStep} onWheel={cancelStep}>
+  return <div className="r-gallery" ref={viewport} role="list" tabIndex={0} aria-label={section ? "组内图片" : "图库"} aria-busy={loading || refreshing} onScroll={onScroll}>
     {loading ? <div className="r-state-message" role="status">正在加载图片…</div> : error && total === 0 ? <div className="r-state-message"><p>{error}</p><Button onClick={retryPage}>重试</Button></div>
       : total === 0 ? <EmptyRowResults />
       : layout && <div className="r-gallery-spacer" style={{ height: layout.spacerHeight }}>{cells}</div>}
