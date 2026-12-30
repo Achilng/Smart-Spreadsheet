@@ -18,6 +18,7 @@ use crate::storage::{DataDirectory, ImageSource, StorageError, image_sources};
 const THUMBNAIL_MAX_EDGE: u32 = 256;
 const GALLERY_PREVIEW_MAX_EDGE: u32 = 1024;
 const PREVIEW_MAX_EDGE: u32 = 2048;
+const LARGE_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
 const DERIVED_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 const DERIVED_CACHE_TARGET_BYTES: u64 = 448 * 1024 * 1024;
 const CACHE_PRUNE_NEW_BYTES: u64 = 64 * 1024 * 1024;
@@ -117,7 +118,9 @@ pub(crate) fn load_row_image(
     if variant == ImageVariant::Original {
         return with_image_source(directory, locator, |path, origin, _, _, _| load_original(path, origin));
     }
-    with_derived_image(directory, locator, variant, |image| image.load())
+    with_derived_image(directory, locator, variant, |image| {
+        image.load(false).map(|(payload, _)| payload)
+    })
 }
 
 fn with_image_source<T>(
@@ -172,7 +175,7 @@ pub(crate) fn preview_data(
 ) -> Result<ImageData, RowImageError> {
     let constrained = crate::memory::pressure() != crate::memory::Pressure::Normal;
     with_derived_image(directory, locator, variant, |image| {
-        let source = if constrained && let Some((file, signature)) = image.open_large_cache() {
+        let cached = |(file, signature)| {
             ChunkSource::Cached(Box::new(CachedPreview {
                 file,
                 signature,
@@ -180,12 +183,17 @@ pub(crate) fn preview_data(
                 locator: locator.clone(),
                 variant,
             }))
+        };
+        let source = if constrained && let Some(reader) = image.open_large_cache() {
+            cached(reader)
         } else {
-            let bytes = image.load()?.png_bytes;
-            if !should_chunk(bytes.len() as u64) {
-                return Ok(ImageData::Bytes(bytes));
+            let (payload, reader) = image.load(constrained)?;
+            let bytes = payload.png_bytes;
+            match reader {
+                Some(reader) => cached(reader),
+                None if should_chunk(bytes.len() as u64) => ChunkSource::Preview(bytes),
+                None => return Ok(ImageData::Bytes(bytes)),
             }
-            ChunkSource::Preview(bytes)
         };
         Ok(ImageData::Chunks(ImageChunks { source, offset: 0 }))
     })
@@ -268,6 +276,7 @@ impl ImageChunks {
 }
 
 type FileSignature = (u64, u128);
+type CacheReader = (fs::File, FileSignature);
 
 fn check_unchanged(file: &fs::File, signature: FileSignature) -> io::Result<()> {
     if metadata_signature(&file.metadata()?) != signature {
@@ -411,9 +420,9 @@ fn with_derived_image<T>(
 }
 
 impl DerivedImage<'_> {
-    fn open_large_cache(&self) -> Option<(fs::File, FileSignature)> {
+    fn open_large_cache(&self) -> Option<CacheReader> {
         use std::io::Seek;
-        let meta = self.cached.as_ref().filter(|meta| meta.len() > 4 * 1024 * 1024)?;
+        let meta = self.cached.as_ref().filter(|meta| meta.len() > LARGE_PREVIEW_BYTES)?;
         let signature = metadata_signature(meta);
         let mut file = fs::File::open(&self.cache_path).ok()?;
         let reader = io::BufReader::new(&mut file);
@@ -423,10 +432,10 @@ impl DerivedImage<'_> {
         Some((file, signature))
     }
 
-    fn load(self) -> Result<ImagePayload, RowImageError> {
+    fn load(self, stream_large: bool) -> Result<(ImagePayload, Option<CacheReader>), RowImageError> {
         let Self { directory, row_id, path, source, signature, origin, max_edge, cache_path, cached } = self;
         if cached.is_some() && let Some(payload) = read_cached_image(&cache_path, origin)? {
-            return Ok(payload);
+            return Ok((payload, None));
         }
         let payload = if max_edge < THUMBNAIL_MAX_EDGE {
             let thumb = image_cache_path(directory, row_id, "thumb",
@@ -435,11 +444,8 @@ impl DerivedImage<'_> {
         } else {
             decode_resized(path, max_edge, origin)?
         };
-        if write_cache_atomically(&cache_path, &payload.png_bytes)? {
-            let written_bytes = u64::try_from(payload.png_bytes.len()).unwrap_or(u64::MAX);
-            prune_derived_cache_if_needed(directory, &cache_path, written_bytes);
-        }
-        Ok(payload)
+        let reader = write_cache_atomically(directory, &cache_path, &payload.png_bytes, stream_large)?;
+        Ok((payload, reader))
     }
 }
 
@@ -586,9 +592,14 @@ fn metadata_signature(metadata: &fs::Metadata) -> (u64, u128) {
     (metadata.len(), modified)
 }
 
-fn write_cache_atomically(path: &Path, bytes: &[u8]) -> Result<bool, RowImageError> {
+fn write_cache_atomically(
+    directory: &DataDirectory,
+    path: &Path,
+    bytes: &[u8],
+    stream_large: bool,
+) -> Result<Option<CacheReader>, RowImageError> {
     if path.is_file() {
-        return Ok(false);
+        return Ok(None);
     }
     let temporary = unique_sibling_path(path, "thumbnail");
     let mut file = OpenOptions::new()
@@ -599,14 +610,27 @@ fn write_cache_atomically(path: &Path, bytes: &[u8]) -> Result<bool, RowImageErr
     let written = file.write_all(bytes);
     drop(file);
     written?;
-    match fs::rename(&temporary, path) {
-        Ok(()) => {
-            guard.commit();
-            Ok(true)
+    let written_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let mut reader = if stream_large && written_bytes > LARGE_PREVIEW_BYTES
+        && let Ok(file) = fs::File::open(&temporary)
+        && let Ok(meta) = file.metadata()
+        && meta.len() == written_bytes
+    {
+        Some((file, metadata_signature(&meta)))
+    } else {
+        None
+    };
+    loop {
+        match fs::rename(&temporary, path) {
+            Ok(()) => break,
+            Err(_) if path.is_file() => return Ok(None),
+            Err(_) if reader.is_some() => reader = None,
+            Err(error) => return Err(error.into()),
         }
-        Err(_) if path.is_file() => Ok(false),
-        Err(error) => Err(error.into()),
     }
+    guard.commit();
+    prune_derived_cache_if_needed(directory, path, written_bytes);
+    Ok(reader)
 }
 
 fn prune_derived_cache_if_needed(
