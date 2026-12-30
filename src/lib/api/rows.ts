@@ -1,6 +1,5 @@
-import { invoke, Resource } from "@tauri-apps/api/core";
-import { binaryBuffer } from "../images/binary";
-import { readImageChunk } from "../images/transfer";
+import { invoke } from "@tauri-apps/api/core";
+import { imageBuffer, readImage } from "../images/transfer";
 
 import type { AppSnapshot } from "./app";
 import type { DedupeMode, LibraryFilter, RowSelection, SourceType, TagMatchMode } from "./types";
@@ -211,47 +210,18 @@ export function getRowThumbnail(rowId: number): Promise<ArrayBuffer> {
 
 type ImageCommand = "get_row_gallery_preview" | "get_row_preview" | "get_row_original";
 
-async function readImageData(
+function readImageData(
   command: ImageCommand,
   rowId: number,
   ensureCurrent?: () => void,
 ): Promise<ArrayBuffer | Blob> {
-  const data = await invoke<ArrayBuffer | { rid: number; size: number }>(command, { rowId, supportsChunks: true });
-  if (!("rid" in data)) return binaryBuffer(data);
-
-  try {
-    const label = command === "get_row_original" ? "原图" : "预览图";
-    let size = data.size, offset = 0;
-    const parts: Blob[] = [];
-    while (true) {
-      ensureCurrent?.();
-      if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`${label}大小无效`);
-      const chunk = await readImageChunk(data.rid, offset);
-      if ("restartSize" in chunk) {
-        parts.length = 0;
-        offset = 0;
-        size = chunk.restartSize;
-        continue;
-      }
-      if (!chunk.size || chunk.size > size - offset) throw new Error(`${label}数据不完整`);
-      parts.push(chunk);
-      offset += chunk.size;
-      if (offset === size) return new Blob(parts, { type: "image/png" });
-    }
-  } catch (error) {
-    await new Resource(data.rid).close().catch(() => {});
-    throw error;
-  }
+  const label = command === "get_row_original" ? "原图" : "预览图";
+  return readImage(command, { rowId }, label, ensureCurrent);
 }
 
 export const getRowGalleryPreviewData = readImageData.bind(null, "get_row_gallery_preview");
 export const getRowPreviewData = readImageData.bind(null, "get_row_preview");
 export const getRowOriginalData = readImageData.bind(null, "get_row_original");
-
-async function imageBuffer(response: Promise<ArrayBuffer | Blob>): Promise<ArrayBuffer> {
-  const data = await response;
-  return data instanceof Blob ? data.arrayBuffer() : data;
-}
 
 export function getRowGalleryPreview(rowId: number): Promise<ArrayBuffer> {
   return imageBuffer(getRowGalleryPreviewData(rowId));

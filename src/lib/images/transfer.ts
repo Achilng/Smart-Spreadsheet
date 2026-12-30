@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, Resource } from "@tauri-apps/api/core";
 import { binaryBuffer } from "./binary";
 
 interface BufferEvent {
@@ -50,4 +50,42 @@ export async function readImageChunk(rid: number, offset: number): Promise<Blob 
     clearTimeout(timer);
     if (receive) view?.removeEventListener("sharedbufferreceived", receive);
   }
+}
+
+export async function readImage(
+  command: string,
+  args: Record<string, unknown>,
+  label: string,
+  ensureCurrent?: () => void,
+): Promise<ArrayBuffer | Blob> {
+  const data = await invoke<ArrayBuffer | { rid: number; size: number }>(command, { ...args, supportsChunks: true });
+  if (!("rid" in data)) return binaryBuffer(data);
+
+  try {
+    let size = data.size, offset = 0;
+    const parts: Blob[] = [];
+    while (true) {
+      ensureCurrent?.();
+      if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`${label}大小无效`);
+      const chunk = await readImageChunk(data.rid, offset);
+      if ("restartSize" in chunk) {
+        parts.length = 0;
+        offset = 0;
+        size = chunk.restartSize;
+        continue;
+      }
+      if (!chunk.size || chunk.size > size - offset) throw new Error(`${label}数据不完整`);
+      parts.push(chunk);
+      offset += chunk.size;
+      if (offset === size) return new Blob(parts, { type: "image/png" });
+    }
+  } catch (error) {
+    await new Resource(data.rid).close().catch(() => {});
+    throw error;
+  }
+}
+
+export async function imageBuffer(response: Promise<ArrayBuffer | Blob>): Promise<ArrayBuffer> {
+  const data = await response;
+  return data instanceof Blob ? data.arrayBuffer() : data;
 }
