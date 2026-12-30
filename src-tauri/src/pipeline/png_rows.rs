@@ -58,7 +58,7 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
         return Ok(None);
     }
     let stream = preview_edge.is_some_and(|edge| {
-        header.width.max(header.height) <= edge
+        (header.width.max(header.height) <= edge || header.bit_depth == BitDepth::Sixteen)
             && header.width * header.height >= 1024 * 1024
             && matches!(header.color_type, ColorType::Rgb | ColorType::Rgba)
     });
@@ -88,11 +88,12 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
 // 仅写入内存。png 的 ChunkWriter 析构时可能忽略最后一个块的底层写入错误。
 pub(crate) fn write_preview<R: BufRead + Seek>(
     mut rows: Reader<R>,
+    size: (u32, u32),
     output: impl Write,
     compression: png::DeflateCompression,
     filter: png::Filter,
 ) -> ImageResult<()> {
-    let (width, height) = rows.info().size();
+    let (width, height) = size;
     let (color, depth) = rows.output_color_type();
     let mut encoder = png::Encoder::new(output, width, height);
     encoder.set_color(color);
@@ -102,8 +103,21 @@ pub(crate) fn write_preview<R: BufRead + Seek>(
     let mut writer = encoder.write_header().map_err(io::Error::from)?;
     let mut stream = writer.stream_writer_with_size(128 * 1024).map_err(io::Error::from)?;
     // PNG 两端均为大端字节序。读到 None 与 next_frame 一样校验到 IDAT 末尾。
-    while let Some(row) = rows.next_row().map_err(decode_error)? {
-        stream.write_all(row.data())?;
+    if size == rows.info().size() {
+        while let Some(row) = rows.next_row().map_err(decode_error)? {
+            stream.write_all(row.data())?;
+        }
+    } else {
+        debug_assert_eq!(depth, BitDepth::Sixteen);
+        let channels = color.samples();
+        let mut thumbnail = Thumbnail::for_output(
+            rows.info().size(), channels, size, width as usize * channels * 2,
+        );
+        while let Some(row) = rows.next_row().map_err(decode_error)? {
+            thumbnail.push_samples::<2>(row.data());
+            stream.write_all(&thumbnail.output)?;
+            thumbnail.output.clear();
+        }
     }
     stream.finish().map_err(io::Error::from)?;
     writer.finish().map_err(io::Error::from)?;
@@ -169,6 +183,12 @@ fn spans(length: u32, target: u32) -> impl Iterator<Item = std::ops::Range<u32>>
     })
 }
 
+pub(crate) fn preview_size((width, height): (u32, u32), max_edge: u32) -> (u32, u32) {
+    let scale = (f64::from(max_edge) / f64::from(width.max(height))).min(1.0);
+    let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
+    (scaled(width), scaled(height))
+}
+
 pub(crate) fn thumbnail_bytes<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u32) -> u64 {
     let channels = reader.output_color_type().0.samples() as u64;
     let line = u64::from(reader.info().width) * channels;
@@ -200,52 +220,94 @@ impl Thumbnail {
     }
 
     fn from_dimensions(width: u32, height: u32, channels: usize, max_edge: u32) -> Self {
+        let size = preview_size((width, height), max_edge);
+        let capacity = size.0 as usize * size.1 as usize * channels;
+        Self::for_output((width, height), channels, size, capacity)
+    }
+
+    fn for_output(
+        (width, height): (u32, u32),
+        channels: usize,
+        (out_width, out_height): (u32, u32),
+        capacity: usize,
+    ) -> Self {
         debug_assert!(matches!(channels, 3 | 4));
-        let scale = (f64::from(max_edge) / f64::from(width.max(height))).min(1.0);
-        let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
-        let (out_width, out_height) = (scaled(width), scaled(height));
+        let resize = width != out_width || height != out_height;
         Self {
             channels,
             across: spans(width, out_width).collect(),
             bands: spans(height, out_height).collect(),
             input_row: 0,
             next_band: 0,
-            columns: (scale < 1.0).then(|| vec![0; width as usize * channels]),
-            output: Vec::with_capacity(out_width as usize * out_height as usize * channels),
+            columns: resize.then(|| vec![0; width as usize * channels]),
+            output: Vec::with_capacity(capacity),
         }
     }
 
     pub(crate) fn push(&mut self, row: &[u8]) {
+        self.push_samples::<1>(row);
+    }
+
+    fn push_samples<const BYTES: usize>(&mut self, row: &[u8]) {
+        if self.channels == 4 {
+            self.push_row::<4, BYTES>(row);
+        } else {
+            self.push_row::<3, BYTES>(row);
+        }
+    }
+
+    fn push_row<const CHANNELS: usize, const BYTES: usize>(&mut self, row: &[u8]) {
         let y = self.input_row;
         self.input_row += 1;
         let Some(columns) = &mut self.columns else {
             self.output.extend_from_slice(row);
             return;
         };
-        debug_assert_eq!(row.len(), columns.len());
+        debug_assert_eq!(row.len(), columns.len() * BYTES);
         // 浮点取整可能让相邻区间重复或跳过一行。
         while let Some(band) = self.bands.get(self.next_band)
             && band.contains(&y)
         {
-            for (sum, &sample) in columns.iter_mut().zip(row) {
-                *sum += u32::from(sample);
+            if BYTES == 2 {
+                // 每列最多 32768 行，16 位样本之和仍可用 u32 保存。
+                for (sum, pair) in columns.iter_mut().zip(row.chunks_exact(2)) {
+                    *sum += u32::from(u16::from_be_bytes([pair[0], pair[1]]));
+                }
+            } else {
+                for (sum, &sample) in columns.iter_mut().zip(row) {
+                    *sum += u32::from(sample);
+                }
             }
             if y + 1 < band.end {
                 break;
             }
-            let channels = self.channels;
-            for span in &self.across {
+            let row_start = self.output.len();
+            let pixel_bytes = CHANNELS * BYTES;
+            self.output.resize(row_start + self.across.len() * pixel_bytes, 0);
+            let destinations = self.output[row_start..].chunks_exact_mut(pixel_bytes);
+            for (span, destination) in self.across.iter().zip(destinations) {
                 let count = span.len() as u64 * band.len() as u64;
-                let mut sums = [count / 2; 4];
-                let start = span.start as usize * channels;
-                let end = span.end as usize * channels;
-                for pixel in columns[start..end].chunks_exact(channels) {
-                    for c in 0..channels {
+                let mut sums = [count / 2; CHANNELS];
+                let start = span.start as usize * CHANNELS;
+                let end = span.end as usize * CHANNELS;
+                for pixel in columns[start..end].chunks_exact(CHANNELS) {
+                    for c in 0..CHANNELS {
                         sums[c] += u64::from(pixel[c]);
                     }
                 }
-                self.output
-                    .extend(sums[..channels].iter().map(|v| (v / count) as u8));
+                // 常见的 2×2 等缩小区间共用一次移位计算，整数取整不变。
+                let averages = if count.is_power_of_two() {
+                    sums.map(|v| v >> count.trailing_zeros())
+                } else {
+                    sums.map(|v| v / count)
+                };
+                if BYTES == 2 {
+                    for (out, value) in destination.chunks_exact_mut(2).zip(averages) {
+                        out.copy_from_slice(&(value as u16).to_be_bytes());
+                    }
+                } else {
+                    destination.copy_from_slice(&averages.map(|v| v as u8));
+                }
             }
             self.next_band += 1;
             columns.fill(0);

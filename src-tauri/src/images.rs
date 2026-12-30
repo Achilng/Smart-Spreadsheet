@@ -399,30 +399,41 @@ fn decode_resized(
             png_rows::open_for_preview(&mut source, image::Limits::default(), edge)?
         {
             if stream {
-                let (width, height) = rows.info().size();
-                let raw = rows.output_buffer_size()
+                let original = rows.info().size();
+                let size = png_rows::preview_size(original, max_edge);
+                let (width, height) = size;
+                let stride = rows.output_line_size(width)
                     .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                let raw = stride * height as usize;
                 // 最长边 2048。另留 64 KiB 容纳滤波字节、无压缩块与 PNG 块头。
                 let capacity = raw + 64 * 1024;
-                let _permit = DecodePermit::acquire_preview(capacity as u64 + 1024 * 1024);
+                let mut budget = capacity as u64 + 1024 * 1024;
+                if original != size {
+                    // 16 位输入的解码行、逐列累加和与输出行。
+                    let channels = rows.output_color_type().0.samples() as u64;
+                    budget += 8 * u64::from(original.0) * channels * 2;
+                }
+                let _permit = DecodePermit::acquire_preview(budget);
                 let mut png_bytes = Vec::new();
                 png_bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
                 let color = rows.output_color_type();
                 let mut sink = PreviewBuffer { bytes: &mut png_bytes, overflow: false };
                 png_rows::write_preview(
-                    rows, &mut sink, png::DeflateCompression::FdeflateUltraFast, png::Filter::Adaptive,
+                    rows, size, &mut sink,
+                    png::DeflateCompression::FdeflateUltraFast, png::Filter::Adaptive,
                 )?;
                 if sink.overflow {
                     use std::io::Seek;
                     source.rewind()?;
                     let (rows, _) = png_rows::open_for_preview(source, image::Limits::default(), edge)?
                         .filter(|(r, valid)| {
-                            *valid && r.info().size() == (width, height) && r.output_color_type() == color
+                            *valid && r.info().size() == original && r.output_color_type() == color
                         })
                         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
                     png_bytes.clear();
                     png_rows::write_preview(
-                        rows, &mut png_bytes, png::DeflateCompression::NoCompression, png::Filter::NoFilter,
+                        rows, size, &mut png_bytes,
+                        png::DeflateCompression::NoCompression, png::Filter::NoFilter,
                     )?;
                 }
                 if png_bytes.len() < capacity / 2 {
