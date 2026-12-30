@@ -153,14 +153,13 @@ pub(crate) async fn get_row_vibe_status(
     app: tauri::AppHandle,
 ) -> Result<Option<u32>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let runtime = app.state::<AppRuntime>();
-        runtime
-            .active_directory()
-            .map_err(error_text)?
-            .open_database()
-            .map_err(error_text)?
+        app.state::<AppRuntime>()
             .row_vibe_reference_count(row_id)
-            .map_err(error_text)
+            .map_err(|error| match error {
+                super::AppRuntimeError::Database(error) => error_text(error),
+                super::AppRuntimeError::Storage(error) => error_text(error),
+                error => error_text(error),
+            })
     })
     .await
     .map_err(|e| format!("vibe 状态读取异常: {e}"))?

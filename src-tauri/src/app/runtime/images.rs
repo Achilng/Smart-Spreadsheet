@@ -4,6 +4,10 @@ use crate::storage::SimilarImageMatch;
 use std::path::Path;
 
 impl AppRuntime {
+    pub(crate) fn row_vibe_reference_count(&self, row_id: i64) -> Result<Option<u32>, AppRuntimeError> {
+        self.with_database(|database| database.row_vibe_reference_count(row_id))
+    }
+
     pub(crate) fn multi_thumbnails(
         &self,
         ids: &[i64],
