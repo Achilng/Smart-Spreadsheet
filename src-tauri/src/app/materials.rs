@@ -64,10 +64,12 @@ fn render<R: BufRead + Seek, T>(
     if is_png {
         let mut input = reader.into_inner();
         // 素材会把小图放大到指定长边，仍须使用原来的插值算法。
-        if let Some(rows) = png_rows::open_with_limits(&mut input, limits()).map_err(text)?
-            && rows.info().width.max(rows.info().height) >= edge
-        {
-            return from_rows(rows).map_err(text);
+        if let Some(rows) = png_rows::open_with_limits(&mut input, limits()).map_err(text)? {
+            if rows.info().width.max(rows.info().height) >= edge {
+                return from_rows(rows).map_err(text);
+            }
+            let image = png_rows::decode_frame(rows).map_err(text)?;
+            return Ok(from_image(image, true));
         }
         input.rewind().map_err(text)?;
         reader = ImageReader::with_format(input, ImageFormat::Png);
