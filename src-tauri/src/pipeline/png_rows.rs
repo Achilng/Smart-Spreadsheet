@@ -36,7 +36,13 @@ fn wrong_size() -> ImageError {
 
 /// 只在输入已确认为 PNG 时调用。None 表示需回到文件开头走通用解码。
 pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>> {
-    let mut limits = Limits::default();
+    open_with_limits(input, Limits::default())
+}
+
+pub(crate) fn open_with_limits<R: BufRead + Seek>(
+    input: R,
+    mut limits: Limits,
+) -> ImageResult<Option<Reader<R>>> {
     let bytes = usize::try_from(limits.max_alloc.unwrap_or(u64::MAX)).unwrap_or(usize::MAX);
     let mut decoder = png::Decoder::new_with_limits(input, png::Limits { bytes });
     decoder.set_ignore_text_chunk(false);
@@ -115,55 +121,90 @@ pub(crate) fn thumbnail_bytes<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u
     8 * line + 3 * output
 }
 
-pub(crate) fn thumbnail<R: BufRead + Seek>(
-    mut reader: Reader<R>,
-    max_edge: u32,
-) -> ImageResult<DynamicImage> {
-    let (width, height) = reader.info().size();
-    let channels = reader.output_color_type().0.samples();
-    let scale = (f64::from(max_edge) / f64::from(width.max(height))).min(1.0);
-    let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
-    let (out_width, out_height) = (scaled(width), scaled(height));
-    let mut output = Vec::with_capacity(out_width as usize * out_height as usize * channels);
+pub(crate) struct Thumbnail {
+    channels: usize,
+    across: Vec<std::ops::Range<u32>>,
+    bands: Vec<std::ops::Range<u32>>,
+    next: usize,
+    columns: Option<Vec<u32>>,
+    output: Vec<u8>,
+}
 
-    // 即使全图缩到一行，也只保留上次读出的像素行和每列的通道和。
-    let mut row = vec![0u8; width as usize * channels];
-    let mut columns = vec![0u32; row.len()];
-    let mut next = 0;
-    for band in spans(height, out_height) {
-        columns.fill(0);
-        let rows = band.len() as u64;
-        for y in band {
-            // 浮点取整可能让相邻区间重复或跳过一行。
-            while next <= y {
-                reader
-                    .read_row(&mut row)
-                    .map_err(decode_error)?
-                    .ok_or_else(wrong_size)?;
-                next += 1;
-            }
-            for (sum, &sample) in columns.iter_mut().zip(&row) {
+impl Thumbnail {
+    pub(crate) fn new<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u32) -> Self {
+        let (width, height) = reader.info().size();
+        let channels = reader.output_color_type().0.samples();
+        Self::from_dimensions(width, height, channels, max_edge)
+    }
+
+    /// 接收从第 0 行开始依次传入的 RGB8 或 RGBA8 数据，只缩小。
+    pub(crate) fn from_dimensions(width: u32, height: u32, channels: usize, max_edge: u32) -> Self {
+        debug_assert!(matches!(channels, 3 | 4));
+        let scale = (f64::from(max_edge) / f64::from(width.max(height))).min(1.0);
+        let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
+        let (out_width, out_height) = (scaled(width), scaled(height));
+        Self {
+            channels,
+            across: spans(width, out_width).collect(),
+            bands: spans(height, out_height).collect(),
+            next: 0,
+            columns: (scale < 1.0).then(|| vec![0; width as usize * channels]),
+            output: Vec::with_capacity(out_width as usize * out_height as usize * channels),
+        }
+    }
+
+    pub(crate) fn push(&mut self, y: u32, row: &[u8]) {
+        let Some(columns) = &mut self.columns else {
+            self.output.extend_from_slice(row);
+            return;
+        };
+        debug_assert_eq!(row.len(), columns.len());
+        // 浮点取整可能让相邻区间重复或跳过一行。
+        while let Some(band) = self.bands.get(self.next)
+            && band.contains(&y)
+        {
+            for (sum, &sample) in columns.iter_mut().zip(row) {
                 *sum += u32::from(sample);
             }
-        }
-        for span in spans(width, out_width) {
-            let count = span.len() as u64 * rows;
-            let mut sums = [count / 2; 4];
-            let start = span.start as usize * channels;
-            let end = span.end as usize * channels;
-            for pixel in columns[start..end].chunks_exact(channels) {
-                for c in 0..channels {
-                    sums[c] += u64::from(pixel[c]);
-                }
+            if y + 1 < band.end {
+                break;
             }
-            output.extend(sums[..channels].iter().map(|v| (v / count) as u8));
+            let channels = self.channels;
+            for span in &self.across {
+                let count = span.len() as u64 * band.len() as u64;
+                let mut sums = [count / 2; 4];
+                let start = span.start as usize * channels;
+                let end = span.end as usize * channels;
+                for pixel in columns[start..end].chunks_exact(channels) {
+                    for c in 0..channels {
+                        sums[c] += u64::from(pixel[c]);
+                    }
+                }
+                self.output
+                    .extend(sums[..channels].iter().map(|v| (v / count) as u8));
+            }
+            self.next += 1;
+            columns.fill(0);
         }
     }
-    // 读到 None 才会校验末尾的 IDAT 数据。
-    if reader.read_row(&mut row).map_err(decode_error)?.is_some() {
-        return Err(wrong_size());
+
+    pub(crate) fn finish(self) -> ImageResult<DynamicImage> {
+        pixels(
+            self.across.len() as u32,
+            self.bands.len() as u32,
+            self.channels,
+            self.output,
+        )
     }
-    pixels(out_width, out_height, channels, output)
+}
+
+pub(crate) fn thumbnail<R: BufRead + Seek>(
+    reader: Reader<R>,
+    max_edge: u32,
+) -> ImageResult<DynamicImage> {
+    let mut image = Thumbnail::new(&reader, max_edge);
+    visit_rows(reader, |y, row| image.push(y, row))?;
+    image.finish()
 }
 
 fn triangle_weights(length: usize) -> [(usize, Vec<f32>); SIDE] {

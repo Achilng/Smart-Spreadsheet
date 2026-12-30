@@ -4,11 +4,20 @@ use crate::{
         TagSummary,
         materials::{Material, MaterialDraft, MaterialPage, VersionImages},
     },
-    pipeline,
+    pipeline::{
+        self,
+        png_rows::{self, Thumbnail},
+        read_metadata::{read_novelai_metadata, read_with_hidden},
+        stealth_png::StealthRows,
+    },
 };
 use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::Serialize;
-use std::{collections::BTreeMap, io::Cursor, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, Cursor, Seek},
+    path::Path,
+};
 use tauri::{State, ipc::Response};
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -30,12 +39,9 @@ pub(crate) struct MaterialInspection {
     warning: Option<String>,
 }
 
-pub(crate) fn encode(image: &DynamicImage, edge: u32) -> Result<Vec<u8>, String> {
+fn encode(image: &DynamicImage) -> Result<Vec<u8>, String> {
     let mut out = Cursor::new(Vec::new());
-    image
-        .thumbnail(edge, edge)
-        .write_to(&mut out, ImageFormat::Png)
-        .map_err(text)?;
+    image.write_to(&mut out, ImageFormat::Png).map_err(text)?;
     Ok(out.into_inner())
 }
 
@@ -47,24 +53,66 @@ fn limits() -> image::Limits {
     limits
 }
 
-pub(crate) fn decode(path: &Path) -> Result<DynamicImage, String> {
-    let mut reader = ImageReader::open(path)
-        .map_err(text)?
-        .with_guessed_format()
-        .map_err(text)?;
+fn render<R: BufRead + Seek, T>(
+    reader: ImageReader<R>,
+    edge: u32,
+    from_rows: impl FnOnce(png::Reader<&mut R>) -> image::ImageResult<T>,
+    from_image: impl FnOnce(DynamicImage, bool) -> T,
+) -> Result<T, String> {
+    let mut reader = reader.with_guessed_format().map_err(text)?;
+    let is_png = reader.format() == Some(ImageFormat::Png);
+    if is_png {
+        let mut input = reader.into_inner();
+        // 素材会把小图放大到指定长边，仍须使用原来的插值算法。
+        if let Some(rows) = png_rows::open_with_limits(&mut input, limits()).map_err(text)?
+            && rows.info().width.max(rows.info().height) >= edge
+        {
+            return from_rows(rows).map_err(text);
+        }
+        input.rewind().map_err(text)?;
+        reader = ImageReader::with_format(input, ImageFormat::Png);
+    }
     reader.limits(limits());
-    reader.decode().map_err(text)
+    reader
+        .decode()
+        .map(|image| from_image(image, is_png))
+        .map_err(text)
 }
 
-pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(text)?;
-    reader.limits(limits());
-    reader.decode().map_err(text)
+fn covers<R: BufRead + Seek>(reader: ImageReader<R>) -> Result<[DynamicImage; 2], String> {
+    const LARGE: u32 = 1600;
+    const SMALL: u32 = 360;
+    render(
+        reader,
+        LARGE,
+        |rows| {
+            // 两种尺寸都从原图取样，共享一次解码。
+            let mut large = Thumbnail::new(&rows, LARGE);
+            let mut small = Thumbnail::new(&rows, SMALL);
+            png_rows::visit_rows(rows, |y, row| {
+                large.push(y, row);
+                small.push(y, row);
+            })?;
+            Ok([large.finish()?, small.finish()?])
+        },
+        |image, _| [image.thumbnail(LARGE, LARGE), image.thumbnail(SMALL, SMALL)],
+    )
 }
 
-/// The cover and thumbnail stored for a material or version.
-pub(crate) fn cover_pair(image: &DynamicImage) -> Result<(Vec<u8>, Vec<u8>), String> {
-    Ok((encode(image, 1600)?, encode(image, 360)?))
+pub(crate) fn decode(path: &Path) -> Result<[DynamicImage; 2], String> {
+    covers(ImageReader::open(path).map_err(text)?)
+}
+
+pub(crate) fn decode_bytes(bytes: &[u8]) -> Result<[DynamicImage; 2], String> {
+    covers(ImageReader::new(Cursor::new(bytes)))
+}
+
+pub(crate) fn cover_pair([large, small]: &[DynamicImage; 2]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    Ok((encode(large)?, encode(small)?))
+}
+
+fn cover_from_path(path: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+    cover_pair(&decode(Path::new(path))?)
 }
 
 fn metadata_sections(chunks: &BTreeMap<String, String>) -> Vec<MetadataSection> {
@@ -135,34 +183,52 @@ fn metadata_sections(chunks: &BTreeMap<String, String>) -> Vec<MetadataSection> 
 }
 
 fn inspect(path: &Path) -> Result<MaterialInspection, String> {
-    let image = decode(path)?;
-    let mut warning = None;
-    let mut chunks = BTreeMap::new();
-    // Identify actual contents, not the extension. JPEG/WebP etc. remain usable as covers.
-    if ImageReader::open(path)
-        .map_err(text)?
-        .with_guessed_format()
-        .map_err(text)?
-        .format()
-        == Some(ImageFormat::Png)
-    {
-        let read = pipeline::read_metadata::read_novelai_metadata(path, Some(&image.to_rgba8()));
-        if !read.warnings.is_empty() {
-            warning = Some(format!("{}。仍可手动填写文本。", read.warnings.join("；")));
-        }
-        chunks = read.chunks;
+    const PREVIEW: u32 = 600;
+    let (preview, metadata) = render(
+        ImageReader::open(path).map_err(text)?,
+        PREVIEW,
+        |rows| {
+            let mut preview = Thumbnail::new(&rows, PREVIEW);
+            let (width, height) = rows.info().size();
+            let mut hidden = (rows.output_color_type().0 == png::ColorType::Rgba)
+                .then(|| StealthRows::new(width, height));
+            png_rows::visit_rows(rows, |y, row| {
+                preview.push(y, row);
+                if let Some(alpha) = &mut hidden {
+                    alpha.push(y, row);
+                }
+            })?;
+            let read = read_with_hidden(path, hidden.map_or(Ok(None), StealthRows::finish));
+            Ok((preview.finish()?, Some(read)))
+        },
+        |image, is_png| {
+            let preview = image.thumbnail(PREVIEW, PREVIEW);
+            let read = is_png.then(|| {
+                if image.color().has_alpha() {
+                    read_novelai_metadata(path, Some(&image.into_rgba8()))
+                } else {
+                    read_with_hidden(path, Ok(None))
+                }
+            });
+            (preview, read)
+        },
+    )?;
+    let (sections, warning) = if let Some(read) = metadata {
+        let warning = (!read.warnings.is_empty())
+            .then(|| format!("{}。仍可手动填写文本。", read.warnings.join("；")));
+        (metadata_sections(&read.chunks), warning)
     } else {
-        warning =
-            Some("此格式可作为展示图；目前元数据提取支持 PNG（含 NovelAI 隐藏元数据）。".into());
-    }
+        let warning = "此格式可作为展示图；目前元数据提取支持 PNG（含 NovelAI 隐藏元数据）。";
+        (Vec::new(), Some(warning.into()))
+    };
     Ok(MaterialInspection {
         title: path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into(),
-        preview: encode(&image, 600)?,
-        sections: metadata_sections(&chunks),
+        preview: encode(&preview)?,
+        sections,
         warning,
     })
 }
@@ -300,11 +366,8 @@ pub(crate) async fn save_material(
         }
         let images = draft
             .image_path
-            .as_ref()
-            .map(|path| -> Result<_, String> {
-                let image = decode(Path::new(path))?;
-                Ok((encode(&image, 1600)?, encode(&image, 360)?))
-            })
+            .as_deref()
+            .map(cover_from_path)
             .transpose()?;
         if draft
             .versions
@@ -321,11 +384,8 @@ pub(crate) async fn save_material(
             .map(|version| {
                 version
                     .image_path
-                    .as_ref()
-                    .map(|path| -> Result<_, String> {
-                        let image = decode(Path::new(path))?;
-                        Ok((encode(&image, 1600)?, encode(&image, 360)?))
-                    })
+                    .as_deref()
+                    .map(cover_from_path)
                     .transpose()
             })
             .collect::<Result<_, _>>()?;
