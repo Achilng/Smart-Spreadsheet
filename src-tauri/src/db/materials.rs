@@ -186,8 +186,9 @@ impl Database {
         };
         if let Some(versions) = &draft.versions {
             let mut kept = std::collections::HashSet::new();
-            // Resolve all image sources before updating or deleting any version.
-            let mut resolved = Vec::with_capacity(versions.len());
+            let uploaded = |index: usize| version_images.get(index).and_then(Option::as_ref);
+            // Snapshot each shared source before any version can replace or delete it.
+            let mut sources = std::collections::HashMap::new();
             for (index, version) in versions.iter().enumerate() {
                 if let Some(version_id) = version.id {
                     let owner: Option<i64> = tx
@@ -201,34 +202,56 @@ impl Database {
                         return Err(DatabaseError::Sqlite(rusqlite::Error::InvalidQuery));
                     }
                 }
-                let image = if let Some(Some(image)) = version_images.get(index) {
-                    Some(image.clone())
-                } else if let Some(source_id) = version.image_source_id {
-                    tx.query_row("SELECT cover,thumbnail FROM material_versions WHERE id=?1 AND material_id=?2", params![source_id,id], |r| {
-                        let cover: Option<Vec<u8>> = r.get(0)?;
-                        let thumb: Option<Vec<u8>> = r.get(1)?;
-                        Ok(cover.zip(thumb))
-                    })?
-                } else {
-                    None
-                };
-                resolved.push(image);
+                if uploaded(index).is_none()
+                    && let Some(source_id) = version.image_source_id
+                    && version.id != Some(source_id)
+                    && let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(source_id)
+                {
+                    slot.insert(tx.query_row(
+                        "SELECT cover,thumbnail FROM material_versions WHERE id=?1 AND material_id=?2",
+                        params![source_id, id],
+                        |r| {
+                            let cover: Option<Vec<u8>> = r.get(0)?;
+                            let thumb: Option<Vec<u8>> = r.get(1)?;
+                            Ok(cover.zip(thumb))
+                        },
+                    )?);
+                }
             }
-            for (position, (version, image)) in versions.iter().zip(resolved).enumerate() {
+            for (position, version) in versions.iter().enumerate() {
                 let name = if version.name.trim().is_empty() {
                     format!("版本 {}", position + 1)
                 } else {
                     version.name.trim().to_owned()
                 };
-                let (cover, thumb) = image.map_or((None, None), |(a, b)| (Some(a), Some(b)));
+                let upload = uploaded(position);
+                let image = upload.or_else(|| sources.get(&version.image_source_id?)?.as_ref());
+                let (cover, thumb) = image.map_or((None, None), |(a, b)| {
+                    (Some(a.as_slice()), Some(b.as_slice()))
+                });
                 let position = position as i64;
                 if let Some(version_id) = version.id {
-                    tx.execute("UPDATE material_versions SET name=?1,text=?2,position=?3,cover=?4,thumbnail=?5 WHERE id=?6", params![name,version.text,position,cover,thumb,version_id])?;
+                    let keep_image = upload.is_none() && version.image_source_id == Some(version_id);
+                    let keep_default = !keep_image && image.is_none() && tx.query_row(
+                        "SELECT cover IS NULL FROM material_versions WHERE id=?1",
+                        [version_id],
+                        |r| r.get::<_, bool>(0),
+                    )?;
+                    if keep_image || keep_default {
+                        tx.execute(
+                            "UPDATE material_versions SET name=?1,text=?2,position=?3
+                             WHERE id=?4 AND (name<>?1 OR text<>?2 OR position<>?3)",
+                            params![name, version.text, position, version_id],
+                        )?;
+                    } else {
+                        tx.execute("UPDATE material_versions SET name=?1,text=?2,position=?3,cover=?4,thumbnail=?5 WHERE id=?6", params![name,version.text,position,cover,thumb,version_id])?;
+                    }
                 } else {
                     tx.execute("INSERT INTO material_versions(material_id,name,text,position,cover,thumbnail) VALUES (?1,?2,?3,?4,?5,?6)", params![id,name,version.text,position,cover,thumb])?;
                     kept.insert(tx.last_insert_rowid());
                 }
             }
+            drop(sources);
             let existing = tx
                 .prepare("SELECT id FROM material_versions WHERE material_id=?1")?
                 .query_map([id], |r| r.get::<_, i64>(0))?
