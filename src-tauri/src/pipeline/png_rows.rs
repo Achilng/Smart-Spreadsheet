@@ -99,6 +99,14 @@ fn pixels(width: u32, height: u32, channels: usize, data: Vec<u8>) -> ImageResul
     .ok_or_else(wrong_size)
 }
 
+pub(crate) fn decode_frame<R: BufRead + Seek>(mut reader: Reader<R>) -> ImageResult<DynamicImage> {
+    let (width, height) = reader.info().size();
+    let channels = reader.output_color_type().0.samples();
+    let mut data = vec![0; reader.output_buffer_size().ok_or_else(wrong_size)?];
+    reader.next_frame(&mut data).map_err(decode_error)?;
+    pixels(width, height, channels, data)
+}
+
 // imageops::thumbnail 两端分别向上取整。这里只缩小，每个区间至少有一个源像素。
 fn spans(length: u32, target: u32) -> impl Iterator<Item = std::ops::Range<u32>> {
     let ratio = length as f32 / target as f32;

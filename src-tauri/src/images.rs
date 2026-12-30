@@ -223,12 +223,20 @@ fn decode_resized(
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
     if format == ImageFormat::Png {
-        if let Some(rows) = png_rows::open(&mut source)?
-            && rows.info().width.max(rows.info().height) > max_edge
-        {
-            let _permit = DecodePermit::acquire_preview(png_rows::thumbnail_bytes(&rows, max_edge));
-            let resized = png_rows::thumbnail(rows, max_edge)?;
-            return encode_resized(resized, max_edge, origin, false);
+        if let Some(rows) = png_rows::open(&mut source)? {
+            let resize = rows.info().width.max(rows.info().height) > max_edge;
+            let bytes = if resize {
+                png_rows::thumbnail_bytes(&rows, max_edge)
+            } else {
+                png_rows::frame_bytes(&rows)
+            };
+            let _permit = DecodePermit::acquire_preview(bytes);
+            let image = if resize {
+                png_rows::thumbnail(rows, max_edge)?
+            } else {
+                png_rows::decode_frame(rows)?
+            };
+            return encode_resized(image, max_edge, origin, false);
         }
         std::io::Seek::rewind(&mut source)?;
     }
