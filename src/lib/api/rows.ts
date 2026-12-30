@@ -1,5 +1,6 @@
 import { invoke, Resource } from "@tauri-apps/api/core";
 import { binaryBuffer } from "../images/binary";
+import { readImageChunk } from "../images/transfer";
 
 import type { AppSnapshot } from "./app";
 import type { DedupeMode, LibraryFilter, RowSelection, SourceType, TagMatchMode } from "./types";
@@ -226,7 +227,7 @@ async function readImageData(
     while (true) {
       ensureCurrent?.();
       if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`${label}大小无效`);
-      const chunk = await invoke<ArrayBuffer | { restartSize: number }>("read_image_chunk", { rid: data.rid, offset });
+      const chunk = await readImageChunk(data.rid, offset);
       if ("restartSize" in chunk) {
         // 原来源中途不可读，后端改用首次选定的副本。不同文件的字节不能拼接。
         parts.length = 0;
@@ -234,10 +235,9 @@ async function readImageData(
         size = chunk.restartSize;
         continue;
       }
-      const buffer = binaryBuffer(chunk);
-      if (!buffer.byteLength || buffer.byteLength > size - offset) throw new Error(`${label}数据不完整`);
-      parts.push(new Blob([buffer]));
-      offset += buffer.byteLength;
+      if (!chunk.size || chunk.size > size - offset) throw new Error(`${label}数据不完整`);
+      parts.push(chunk);
+      offset += chunk.size;
       if (offset === size) return new Blob(parts, { type: "image/png" });
     }
   } catch (error) {

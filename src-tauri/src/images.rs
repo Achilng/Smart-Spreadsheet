@@ -165,8 +165,8 @@ pub(crate) enum ImageData {
 }
 
 fn should_chunk(size: u64) -> bool {
-    const CHUNK_THRESHOLD: u64 = 4 * 1024 * 1024;
-    size >= CHUNK_THRESHOLD && crate::memory::pressure() != crate::memory::Pressure::Normal
+    const CHUNK_THRESHOLD: u64 = 1024 * 1024;
+    size >= CHUNK_THRESHOLD && (cfg!(windows) || crate::memory::pressure() != crate::memory::Pressure::Normal)
 }
 
 impl ImageData {
@@ -206,13 +206,12 @@ impl ImageChunks {
         self.offset == self.size()
     }
 
-    pub(crate) fn read_chunk(&mut self, offset: u64) -> Result<ImageChunk, RowImageError> {
-        const CHUNK_BYTES: u64 = 1024 * 1024;
+    pub(crate) fn read_chunk(&mut self, offset: u64, limit: u64) -> Result<ImageChunk, RowImageError> {
         let size = self.size();
         if offset != self.offset || offset >= size {
             return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
         }
-        let len = (size - offset).min(CHUNK_BYTES) as usize;
+        let len = (size - offset).min(limit) as usize;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(len).map_err(io::Error::other)?;
         match &mut self.source {

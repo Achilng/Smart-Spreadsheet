@@ -8,6 +8,9 @@ use std::time::Duration;
 use tauri::Manager;
 use tauri::ipc::Response;
 
+#[cfg(windows)]
+mod shared_buffer;
+
 #[tauri::command]
 pub(crate) async fn memory_pressure(app: tauri::AppHandle) -> crate::memory::Pressure {
     app.state::<AppRuntime>().memory_pressure()
@@ -174,27 +177,37 @@ pub(crate) async fn get_row_original(
 pub(crate) async fn read_image_chunk(
     rid: tauri::ResourceId,
     offset: u64,
+    shared_key: Option<String>,
     webview: tauri::Webview,
 ) -> Result<Response, String> {
     // 仅按当前窗口的资源号取图片。离开资源表锁后再读文件或复制预览。
     let source = webview.resources_table().get::<ImageResource>(rid).map_err(error_text)?;
     let label = source.label;
+    // 旧运行时的普通二进制响应还会生成多份临时副本。共享映射可用时才增大单块。
+    let limit = if cfg!(windows) && shared_key.is_some() { 4 * 1024 * 1024 } else { 1024 * 1024 };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut chunks = source.chunks.lock().map_err(|_| error_text(super::AppRuntimeError::StatePoisoned))?;
-        let chunk = chunks.read_chunk(offset).map_err(|error| error_text(super::AppRuntimeError::Image(error)))?;
-        let response = match chunk {
-            ImageChunk::Bytes(bytes) => Response::new(bytes),
-            ImageChunk::Restart(size) => Response::new(serde_json::json!({ "restartSize": size }).to_string()),
-        };
+        let chunk = chunks.read_chunk(offset, limit).map_err(|error| error_text(super::AppRuntimeError::Image(error)))?;
         let _ = source.progress.send(());
-        Ok((response, chunks.finished()))
+        Ok((chunk, chunks.finished()))
     })
     .await
     .unwrap_or_else(|error| Err(format!("{label}加载异常: {error}")));
     if !matches!(&result, Ok((_, false))) {
         let _ = webview.resources_table().take::<ImageResource>(rid);
     }
-    result.map(|(response, _)| response)
+    match result?.0 {
+        ImageChunk::Bytes(bytes) => {
+            #[cfg(windows)]
+            if let Some(key) = shared_key {
+                return shared_buffer::response(&webview, key, bytes).await;
+            }
+            #[cfg(not(windows))]
+            drop(shared_key);
+            Ok(Response::new(bytes))
+        }
+        ImageChunk::Restart(size) => Ok(Response::new(serde_json::json!({ "restartSize": size }).to_string())),
+    }
 }
 
 /// 以图搜图：选择一张图片，返回库中相似的行。
