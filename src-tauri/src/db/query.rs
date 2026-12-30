@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
-use rusqlite::types::Value;
+use rusqlite::types::{ToSqlOutput, Value, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-use super::library_filters::{LibraryFilter, append_library_filters};
+use super::library_filters::{FilterGroupOperator, LibraryFilter, append_library_filters};
 use super::tags::normalize_tags;
 use super::search::{
     SEARCH_COLUMNS, SearchGrams, is_search_separator, normalize_search, prepare_search_text,
@@ -1042,20 +1042,70 @@ fn create_filtered_rows_table(
     ))
 }
 
-fn has_long_prompts(
-    connection: &Connection,
-    ids: &str,
-    values: &[Value],
-) -> rusqlite::Result<bool> {
-    // 短提示词直接分组更快。只取前 32 个候选的字节数，避免重读整个选区。
-    connection.query_row(
-        &format!(
-            "SELECT AVG(COALESCE(octet_length(positive_prompt), 0)) >= 512
-             FROM rows WHERE id IN ({ids} LIMIT 32)"
-        ),
-        params_from_iter(values),
-        |row| row.get(0),
-    )
+// 探测只决定缓存策略。每次分组的前 32 行内最多查询 4 个非空提示词。
+struct PromptProbe<'db> {
+    statement: Option<rusqlite::Statement<'db>>,
+    row: u8,
+    checks: &'static [u8],
+    hits_left: u8,
+}
+
+impl<'db> PromptProbe<'db> {
+    fn new(connection: &'db Connection) -> Self {
+        let normal = crate::memory::pressure() == crate::memory::Pressure::Normal;
+        Self {
+            statement: Self::prepare(connection),
+            row: 0,
+            // 常规档分散后两次采样，避免开头几条刚好没有重复。空提示词会顺延。
+            checks: if normal { &[1, 2, 9, 25] } else { &[1, 2, 3, 4] },
+            hits_left: if normal { 2 } else { 1 },
+        }
+    }
+
+    fn prepare(connection: &'db Connection) -> Option<rusqlite::Statement<'db>> {
+        // INDEXED BY 只能保证使用同名索引。定义不同可能变成全索引扫描。
+        const INDEX: &str = "rows_positive_dedupe_key";
+        let key = PROMPT_KEY.replace("rows.", "");
+        let ddl = format!("CREATE INDEX {INDEX} ON rows({key})");
+        let known = connection
+            .query_row(
+                "SELECT sql = ?2 FROM main.sqlite_schema
+                 WHERE type = 'index' AND name = ?1 AND tbl_name = 'rows'",
+                params![INDEX, ddl],
+                |row| row.get::<_, bool>(0),
+            )
+            .ok()?;
+        if !known {
+            return None;
+        }
+        connection
+            .prepare(&format!(
+                "SELECT 1 FROM main.rows INDEXED BY {INDEX}
+                 WHERE {PROMPT_KEY} = ?1 LIMIT 1 OFFSET 1"
+            ))
+            .ok()
+    }
+
+    fn found_duplicate(&mut self, key: ValueRef<'_>) -> bool {
+        let Some(check) = self.statement.as_mut() else {
+            return false;
+        };
+        self.row += 1;
+        let result = if self.row >= self.checks[0] && matches!(key, ValueRef::Text(_)) {
+            self.checks = &self.checks[1..];
+            // 保留 TEXT 类型，绑定字节切片会变成 BLOB。
+            check.exists([ToSqlOutput::Borrowed(key)])
+        } else {
+            Ok(false)
+        };
+        if matches!(result, Ok(true)) {
+            self.hits_left -= 1;
+        }
+        if result.is_err() || self.hits_left == 0 || self.row == 32 || self.checks.is_empty() {
+            self.statement = None;
+        }
+        result.unwrap_or(false)
+    }
 }
 
 fn group_filtered_prompts(
@@ -1065,6 +1115,34 @@ fn group_filtered_prompts(
     values: &[Value],
     pinned: Option<i64>,
 ) -> rusqlite::Result<usize> {
+    // 分别读取整数主键两端。只在同一事务内所有编号均可无损表示时采用窄槽。
+    let narrow = connection
+        .query_row(
+            "SELECT COALESCE((SELECT id FROM main.rows ORDER BY id LIMIT 1) >= 0
+                 AND (SELECT id FROM main.rows ORDER BY id DESC LIMIT 1) <= ?1, 0)",
+            [i64::from(u32::MAX)],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false);
+    if narrow {
+        group_prompt_ids::<u32, u32>(connection, target, predicate, values, pinned, |hash| hash as u32)
+    } else {
+        group_prompt_ids::<u64, i64>(connection, target, predicate, values, pinned, |hash| hash)
+    }
+}
+
+fn group_prompt_ids<K, V>(
+    connection: &Connection,
+    target: &str,
+    predicate: &str,
+    values: &[Value],
+    pinned: Option<i64>,
+    slot_key: impl Fn(u64) -> K,
+) -> rusqlite::Result<usize>
+where
+    K: Copy + Eq + std::hash::Hash + Into<u64>,
+    V: Copy + rusqlite::types::FromSql + Into<i64>,
+{
     use std::hash::BuildHasher;
 
     let mut scan = connection.prepare(&format!(
@@ -1072,33 +1150,75 @@ fn group_filtered_prompts(
     ))?;
     let mut lookup = connection.prepare(&format!("SELECT {PROMPT_KEY} FROM rows WHERE id = ?1"))?;
     let mut insert = connection.prepare(&format!("INSERT INTO {target}(id) VALUES (?1)"))?;
-    let mut representatives = HashMap::<u64, i64>::new();
+    let content_hash = std::collections::hash_map::RandomState::new();
+    // 分开扩容，避免百万个不同提示词同时保留一整张新旧表。
+    const BUCKETS: usize = 10;
+    let mut representatives: [HashMap<K, V>; BUCKETS] = std::array::from_fn(|_| HashMap::new());
+    let mut repeated = HashMap::<K, Box<[u8]>>::new();
+    const SMALL_CACHE_BYTES: usize = 6 * 1024 * 1024;
+    const LARGE_CACHE_BYTES: usize = 48 * 1024 * 1024;
+    let mut probe = PromptProbe::new(connection);
+    let mut eager = false;
+    let mut remaining = SMALL_CACHE_BYTES;
+    let mut entry_limit = 4_096;
     let mut count = 0;
     let mut rows = scan.query(params_from_iter(values))?;
     while let Some(row) = rows.next()? {
-        let id = row.get::<_, i64>(0)?;
-        let Some(prompt) = row.get_ref(1)?.as_bytes_or_null()? else {
-            count += insert.execute([id])?;
+        let id = row.get::<_, V>(0)?;
+        let row_id: i64 = id.into();
+        let key = row.get_ref(1)?;
+        if probe.found_duplicate(key) {
+            // 全库重复未必在筛选内重复。首次命中只用小缓存，常规档再次命中才扩额。
+            if eager && crate::memory::pressure() == crate::memory::Pressure::Normal {
+                remaining += LARGE_CACHE_BYTES - SMALL_CACHE_BYTES;
+                entry_limit = 49_152;
+            }
+            eager = true;
+        }
+        let Some(prompt) = key.as_bytes_or_null()? else {
+            count += insert.execute([row_id])?;
             continue;
         };
-        // 只保存代表行编号。哈希相同时回读原文，内容不同则继续找空位。
-        let mut slot = representatives.hasher().hash_one(prompt);
+        // 抽样只决定何时复制原文。各档仍逐字节比对，槽内内容不同就继续探测。
+        let mut hash = content_hash.hash_one(prompt);
         loop {
-            let Some(other) = representatives.get_mut(&slot) else {
-                representatives.insert(slot, id);
+            // 代表编号和原文缓存必须使用同一探测槽，包含发生碰撞之后的槽。
+            let slot = slot_key(hash);
+            let number: u64 = slot.into();
+            let bucket = &mut representatives[(number % BUCKETS as u64) as usize];
+            let Some(other) = bucket.get_mut(&slot) else {
+                bucket.insert(slot, id);
+                if eager && prompt.len() <= remaining && repeated.len() < entry_limit {
+                    remaining -= prompt.len();
+                    repeated.insert(slot, Box::<[u8]>::from(prompt));
+                }
                 break;
             };
-            if lookup.query_row([*other], |r| Ok(r.get_ref(0)?.as_bytes()? == prompt))? {
-                if Some(id) == pinned || (Some(*other) != pinned && id < *other) {
+            let other_id: i64 = (*other).into();
+            let equal = if let Some(known) = repeated.get(&slot) {
+                known.as_ref() == prompt
+            } else {
+                let equal = lookup.query_row([other_id], |r| Ok(r.get_ref(0)?.as_bytes()? == prompt))?;
+                if !eager && equal && prompt.len() <= remaining && repeated.len() < entry_limit {
+                    remaining -= prompt.len();
+                    repeated.insert(slot, Box::<[u8]>::from(prompt));
+                }
+                equal
+            };
+            if equal {
+                if Some(row_id) == pinned || (Some(other_id) != pinned && row_id < other_id) {
                     *other = id;
                 }
                 break;
             }
-            slot = slot.wrapping_add(1);
+            hash = hash.wrapping_add(1);
         }
     }
-    for id in representatives.values() {
-        count += insert.execute([id])?;
+    for bucket in representatives {
+        for id in bucket.into_values() {
+            let row_id: i64 = id.into();
+            count += insert.execute([row_id])?;
+        }
     }
     Ok(count)
 }
@@ -1154,10 +1274,11 @@ pub(super) fn populate_filtered_rows(
     let search_id = search_row_id(search);
     let exact_only = search_id.is_some() && search_lower.starts_with('#');
     let text_search = !search_lower.is_empty() && !exact_only;
-    let mut compact_prompts = !group_view
-        && dedupe == DedupeMode::PositivePrompt
-        && (text_search || (!tags.is_empty() && !needs_rows && search_lower.is_empty()))
-        && crate::memory::pressure() != crate::memory::Pressure::Normal;
+    let mut compact_prompts = !group_view && dedupe == DedupeMode::PositivePrompt && !exact_only;
+    #[cfg(windows)]
+    const PROMPT_READ_BYTES_PER_MATCH: u64 = 20 * 1024;
+    #[cfg(windows)]
+    let mut _prompt_read_ahead = None;
     let mut narrow_tags = false;
     if !tags.is_empty() {
         let ids = tagged_row_ids(tags, mode, &mut filter_params);
@@ -1180,7 +1301,23 @@ pub(super) fn populate_filtered_rows(
                 |row| row.get(0),
             )?;
             if !text_search {
-                compact_prompts = !narrow_tags && has_long_prompts(connection, &ids, &filter_params)?;
+                compact_prompts = !narrow_tags;
+                #[cfg(windows)]
+                if compact_prompts && !needs_rows && tags.len() == 1
+                    && crate::memory::pressure() == crate::memory::Pressure::Normal
+                {
+                    _prompt_read_ahead = super::read_ahead::ReadAhead::start_bounded_if(
+                        connection,
+                        u64::MAX,
+                        |len| {
+                            connection.query_row(
+                                "SELECT COUNT(*) FROM row_tags WHERE tag_id = (SELECT id FROM tags WHERE name = ?1)",
+                                params_from_iter(filter_params.iter()),
+                                |row| row.get::<_, i64>(0),
+                            ).is_ok_and(|count| len <= (count as u64).saturating_mul(PROMPT_READ_BYTES_PER_MATCH))
+                        },
+                    );
+                }
             }
         }
         let source = if text_search && !needs_rows && !narrow_tags { "search_text" } else { "rows" };
@@ -1188,6 +1325,26 @@ pub(super) fn populate_filtered_rows(
     }
     let predicate = if conditions.is_empty() { "1".to_owned() } else { conditions.join(" AND ") };
     let mut predicate = append_library_filters(predicate, filters, &mut filter_params);
+    if compact_prompts && tags.is_empty() && !text_search {
+        // 画师键、指定分组和显式行号可能让 SQLite 另建临时表排序长提示词。
+        let indexed = !artist_filter.is_empty() || filters.iter().any(|filter| matches!(
+            filter,
+            LibraryFilter::Group { operator: FilterGroupOperator::Is, group_id: Some(_) }
+        ));
+        // 仅单个索引条件可以低成本判断范围。避免重复遍历组合筛选或解析整份行号。
+        compact_prompts = if indexed && conditions.len() + filters.len() == 1 {
+            connection.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM rows WHERE ({predicate}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),
+                params_from_iter(filter_params.iter()),
+                |row| row.get(0),
+            )?
+        } else {
+            indexed || filters.iter().any(|filter| matches!(
+                filter,
+                LibraryFilter::SelectedImages { row_ids } if row_ids.len() > SMALL_FILTER_LIMIT
+            ))
+        };
+    }
     if let Some(id) = search_id.filter(|_| exact_only) {
         predicate = format!("({predicate}) AND rows.id = {id}");
     } else if text_search {
@@ -1264,9 +1421,16 @@ pub(super) fn populate_filtered_rows(
             return Ok(());
         }
         let ids = "SELECT id FROM temp.query_search_matches";
-        compact_prompts = compact_prompts
-            && count > SMALL_FILTER_LIMIT
-            && has_long_prompts(connection, ids, &[])?;
+        compact_prompts = compact_prompts && count > SMALL_FILTER_LIMIT;
+        #[cfg(windows)]
+        if compact_prompts && tags.len() <= 1
+            && crate::memory::pressure() == crate::memory::Pressure::Normal
+        {
+            _prompt_read_ahead = super::read_ahead::ReadAhead::start_bounded(
+                connection,
+                (count as u64).saturating_mul(PROMPT_READ_BYTES_PER_MATCH),
+            );
+        }
         predicate = format!("rows.id IN ({ids})");
         filter_params.clear();
     }
