@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::app::AppRuntime;
 use crate::pipeline::png_rows;
 
-const MAX_SOURCE: usize = 32 << 20;
+pub(super) const MAX_SOURCE: usize = 32 << 20;
 const MAX_SIDE: u32 = 16384;
 const MAX_PIXELS: u64 = 32_000_000;
 const MAX_DECODE: u64 = 128 << 20;
@@ -70,7 +70,7 @@ pub fn render_attachment(
         return Err("附件超过大小限制".into());
     }
     let bytes = STANDARD.decode(encoded).map_err(|_| "附件编码无效")?;
-    let (url, mut info) = render_bytes(&bytes, view.detail, view.crop)?;
+    let (url, mut info) = render_bytes(Some(&bytes), view.detail, view.crop)?;
     info["view"] = json!(view);
     Ok((url, info))
 }
@@ -90,11 +90,12 @@ pub fn attachment_preview(
         return Err("附件超过大小限制".into());
     }
     let bytes = STANDARD.decode(encoded).map_err(|_| "附件编码无效")?;
-    render_side(&bytes, side, None).map(|(url, _)| url)
+    render_side(Some(&bytes), side, None).map(|(url, _)| url)
 }
 
 /// One metadata-free JPEG view of an encoded image: whole or cropped, standard or high detail.
-pub(crate) fn render_bytes(bytes: &[u8], detail: Detail, crop_box: Option<Crop>) -> Result<(String, Value), String> {
+/// None 表示已选中的原图超过 MAX_SOURCE，无需读入整个文件。
+pub(super) fn render_bytes(bytes: Option<&[u8]>, detail: Detail, crop_box: Option<Crop>) -> Result<(String, Value), String> {
     let side = match detail {
         Detail::Standard => 2000,
         Detail::High => 3072,
@@ -102,11 +103,9 @@ pub(crate) fn render_bytes(bytes: &[u8], detail: Detail, crop_box: Option<Crop>)
     render_side(bytes, side, crop_box)
 }
 
-fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(String, Value), String> {
+fn render_side(bytes: Option<&[u8]>, side: u32, crop_box: Option<Crop>) -> Result<(String, Value), String> {
     let _slot = RENDER_SLOT.lock().map_err(|_| "图片处理暂不可用")?;
-    if bytes.len() > MAX_SOURCE {
-        return Err("图片超过大小限制".into());
-    }
+    let bytes = bytes.filter(|data| data.len() <= MAX_SOURCE).ok_or("图片超过大小限制")?;
     let format = image::guess_format(&bytes).map_err(|_| "无法识别图片格式")?;
     if !matches!(
         format,

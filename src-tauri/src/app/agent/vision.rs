@@ -26,8 +26,10 @@ pub struct OriginalView {
 
 /// Render one row's original image; returns the image URL and size information for the model.
 pub fn render_original(runtime: &AppRuntime, id: i64, view: &OriginalView) -> Result<(String, serde_json::Value), String> {
-    let bytes = runtime.row_original(id).map_err(|error| format!("读取 #{id} 的原图失败：{error}"))?;
-    render_bytes(&bytes, view.detail, view.crop)
+    let bytes = runtime
+        .row_original_limited(id, attachment_view::MAX_SOURCE)
+        .map_err(|error| format!("读取 #{id} 的原图失败：{error}"))?;
+    render_bytes(bytes.as_deref(), view.detail, view.crop)
 }
 
 /// The original-image view a stored `view_images` result asked for, if any.
