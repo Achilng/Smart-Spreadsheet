@@ -392,7 +392,44 @@ fn decode_resized(
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
     let reader = if format == ImageFormat::Png {
-        if let Some(rows) = png_rows::open(&mut source)? {
+        let edge = (matches!(max_edge, GALLERY_PREVIEW_MAX_EDGE | PREVIEW_MAX_EDGE)
+            && crate::memory::pressure() != crate::memory::Pressure::Normal)
+            .then_some(max_edge);
+        if let Some((rows, stream)) =
+            png_rows::open_for_preview(&mut source, image::Limits::default(), edge)?
+        {
+            if stream {
+                let (width, height) = rows.info().size();
+                let raw = rows.output_buffer_size()
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                // 最长边 2048。另留 64 KiB 容纳滤波字节、无压缩块与 PNG 块头。
+                let capacity = raw + 64 * 1024;
+                let _permit = DecodePermit::acquire_preview(capacity as u64 + 1024 * 1024);
+                let mut png_bytes = Vec::new();
+                png_bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
+                let color = rows.output_color_type();
+                let mut sink = PreviewBuffer { bytes: &mut png_bytes, overflow: false };
+                png_rows::write_preview(
+                    rows, &mut sink, png::DeflateCompression::FdeflateUltraFast, png::Filter::Adaptive,
+                )?;
+                if sink.overflow {
+                    use std::io::Seek;
+                    source.rewind()?;
+                    let (rows, _) = png_rows::open_for_preview(source, image::Limits::default(), edge)?
+                        .filter(|(r, valid)| {
+                            *valid && r.info().size() == (width, height) && r.output_color_type() == color
+                        })
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                    png_bytes.clear();
+                    png_rows::write_preview(
+                        rows, &mut png_bytes, png::DeflateCompression::NoCompression, png::Filter::NoFilter,
+                    )?;
+                }
+                if png_bytes.len() < capacity / 2 {
+                    png_bytes.shrink_to_fit();
+                }
+                return Ok(ImagePayload { png_bytes, width, height, origin, cache_hit: false });
+            }
             let resize = rows.info().width.max(rows.info().height) > max_edge;
             let bytes = if resize {
                 png_rows::thumbnail_bytes(&rows, max_edge)
@@ -415,6 +452,26 @@ fn decode_resized(
     let _permit = DecodePermit::for_preview(&mut decoder)?;
     let image = DynamicImage::from_decoder(decoder)?;
     encode_resized(image, max_edge, origin, false)
+}
+
+// 高熵图的 Fast 输出可能超过未压缩帧。丢弃超限结果，继续读完并检查所有 IDAT。
+struct PreviewBuffer<'a> {
+    bytes: &'a mut Vec<u8>,
+    overflow: bool,
+}
+
+impl Write for PreviewBuffer<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.overflow |= buf.len() > self.bytes.capacity() - self.bytes.len();
+        if !self.overflow {
+            self.bytes.extend_from_slice(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn encode_resized(

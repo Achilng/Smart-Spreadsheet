@@ -1,4 +1,4 @@
-use std::io::{BufRead, Seek};
+use std::io::{self, BufRead, Seek, Write};
 
 use image::error::{DecodingError, LimitError, LimitErrorKind, ParameterError, ParameterErrorKind};
 use image::{DynamicImage, ImageError, ImageFormat, ImageResult, Limits, RgbImage, RgbaImage};
@@ -38,8 +38,16 @@ pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>
 
 pub(crate) fn open_with_limits<R: BufRead + Seek>(
     input: R,
-    mut limits: Limits,
+    limits: Limits,
 ) -> ImageResult<Option<Reader<R>>> {
+    Ok(open_for_preview(input, limits, None)?.map(|(reader, _)| reader))
+}
+
+pub(crate) fn open_for_preview<R: BufRead + Seek>(
+    input: R,
+    mut limits: Limits,
+    preview_edge: Option<u32>,
+) -> ImageResult<Option<(Reader<R>, bool)>> {
     let bytes = usize::try_from(limits.max_alloc.unwrap_or(u64::MAX)).unwrap_or(usize::MAX);
     let mut decoder = png::Decoder::new_with_limits(input, png::Limits { bytes });
     decoder.set_ignore_text_chunk(true);
@@ -49,20 +57,57 @@ pub(crate) fn open_with_limits<R: BufRead + Seek>(
     if header.interlaced || !eligible(header.width, header.height) {
         return Ok(None);
     }
+    let stream = preview_edge.is_some_and(|edge| {
+        header.width.max(header.height) <= edge
+            && header.width * header.height >= 1024 * 1024
+            && matches!(header.color_type, ColorType::Rgb | ColorType::Rgba)
+    });
+    let preserve_16 = stream && header.bit_depth == BitDepth::Sixteen;
+    if preserve_16 {
+        // 16 位原来由 image::PngDecoder 读取，保留它对文本与 ICC 的检查。
+        decoder.set_ignore_text_chunk(false);
+        decoder.set_ignore_iccp_chunk(false);
+    }
     decoder.set_transformations(png::Transformations::EXPAND);
     let reader = decoder.read_info().map_err(decode_error)?;
     if reader.info().animation_control.is_some()
         || reader.info().frame_control.is_some()
-        || !matches!(
-            reader.output_color_type(),
-            (ColorType::Rgb | ColorType::Rgba, BitDepth::Eight)
-        )
+        || (!preserve_16
+            && !matches!(
+                reader.output_color_type(),
+                (ColorType::Rgb | ColorType::Rgba, BitDepth::Eight)
+            ))
     {
         return Ok(None);
     }
     // 即使不分配整帧，也沿用 ImageReader::decode 的原始像素字节上限。
     limits.reserve_usize(reader.output_buffer_size().ok_or_else(wrong_size)?)?;
-    Ok(Some(reader))
+    Ok(Some((reader, stream)))
+}
+
+// 仅写入内存。png 的 ChunkWriter 析构时可能忽略最后一个块的底层写入错误。
+pub(crate) fn write_preview<R: BufRead + Seek>(
+    mut rows: Reader<R>,
+    output: impl Write,
+    compression: png::DeflateCompression,
+    filter: png::Filter,
+) -> ImageResult<()> {
+    let (width, height) = rows.info().size();
+    let (color, depth) = rows.output_color_type();
+    let mut encoder = png::Encoder::new(output, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    encoder.set_deflate_compression(compression);
+    encoder.set_filter(filter);
+    let mut writer = encoder.write_header().map_err(io::Error::from)?;
+    let mut stream = writer.stream_writer_with_size(128 * 1024).map_err(io::Error::from)?;
+    // PNG 两端均为大端字节序。读到 None 与 next_frame 一样校验到 IDAT 末尾。
+    while let Some(row) = rows.next_row().map_err(decode_error)? {
+        stream.write_all(row.data())?;
+    }
+    stream.finish().map_err(io::Error::from)?;
+    writer.finish().map_err(io::Error::from)?;
+    Ok(())
 }
 
 pub(crate) fn fallback<R: BufRead + Seek>(mut input: R) -> std::io::Result<image::ImageReader<R>> {
