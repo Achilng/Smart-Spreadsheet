@@ -19,8 +19,53 @@ pub(crate) fn memory_status() -> Option<(u64, u32)> {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
-    let success = unsafe { GlobalMemoryStatusEx(&mut status) };
-    (success != 0).then_some((status.ullAvailPhys / MIB, status.dwMemoryLoad))
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return None;
+    }
+    let mut available = status.ullAvailPhys.min(status.ullAvailPageFile);
+    if let Some(remaining) = job_process_headroom() {
+        available = available.min(remaining);
+    }
+    Some((available / MIB, status.dwMemoryLoad))
+}
+
+#[cfg(windows)]
+fn job_process_headroom() -> Option<u64> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::System::{
+        JobObjects::{
+            JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        },
+        ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+        Threading::GetCurrentProcess,
+    };
+
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    let success = unsafe {
+        QueryInformationJobObject(
+            null_mut(),
+            JobObjectExtendedLimitInformation,
+            (&raw mut limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            null_mut(),
+        )
+    };
+    if success == 0
+        || limits.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY == 0
+    {
+        return None;
+    }
+
+    let mut usage = PROCESS_MEMORY_COUNTERS_EX::default();
+    let success = unsafe {
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&raw mut usage).cast(),
+            size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        )
+    };
+    (success != 0).then(|| limits.ProcessMemoryLimit.saturating_sub(usage.PrivateUsage) as u64)
 }
 
 #[cfg(not(windows))]
