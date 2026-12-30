@@ -187,7 +187,7 @@ impl StealthRows {
     pub(crate) fn push(&mut self, y: u32, row: &[u8]) {
         if self.depth == png::BitDepth::Sixteen {
             self.push_alpha(y, row.as_chunks::<8>().0, |pixel| {
-                // 隐写位取自 image::to_rgba8 舍入后的透明度。
+                // 隐写位取自 DynamicImage::into_rgba8 舍入后的透明度。
                 let alpha = u16::from_be_bytes([pixel[6], pixel[7]]);
                 ((u32::from(alpha) + 128) / 257) as u8
             });

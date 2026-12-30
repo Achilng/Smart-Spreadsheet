@@ -71,9 +71,10 @@ pub(crate) fn open_for<R: BufRead + Seek>(
     }
     let rgb = matches!(header.color_type, ColorType::Rgb | ColorType::Rgba);
     let stream = if let Purpose::Preview(edge) = purpose {
-        // 细长图的缩放结果可能比并行编解码所需的缓冲区还小。
+        const MIN_STREAMED_8BIT_PREVIEW_PIXELS: u32 = 1024 * 512;
         let (width, height) = preview_size(header.size(), edge);
-        (width * height >= 1024 * 512 || header.bit_depth == BitDepth::Sixteen)
+        (width * height >= MIN_STREAMED_8BIT_PREVIEW_PIXELS
+            || header.bit_depth == BitDepth::Sixteen)
             && header.width * header.height >= 1024 * 1024
             && rgb
     } else {
@@ -235,7 +236,7 @@ pub(crate) fn write_preview<R: BufRead + Seek + Send, W: Write>(
     mut rows: Reader<R>,
     size: (u32, u32),
     capacity: usize,
-    try_plain: bool,
+    allow_first_block_fallback: bool,
     retry: Option<png::DeflateCompression>,
     output: impl Fn() -> W,
 ) -> ImageResult<Preview<W>> {
@@ -261,7 +262,8 @@ pub(crate) fn write_preview<R: BufRead + Seek + Send, W: Write>(
     let mut second = encode(&plain, NoCompression)?;
     let mut stream = first.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?;
     {
-        let mut first_block_fallback = (try_plain && retry.is_none()).then_some(&mut second);
+        let mut first_block_fallback =
+            (allow_first_block_fallback && retry.is_none()).then_some(&mut second);
         let mut backup = None;
         stream_preview(&mut rows, size, |data| {
             stream.write_all(data)?;

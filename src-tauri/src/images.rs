@@ -180,7 +180,7 @@ pub(crate) fn preview_data(
             ChunkSource::Cached(Box::new(CachedPreview {
                 file,
                 signature,
-                _temporary: temporary,
+                _unpublished_cache_guard: temporary,
                 directory: directory.clone(),
                 locator: locator.clone(),
                 variant,
@@ -215,8 +215,7 @@ enum ChunkSource {
 struct CachedPreview {
     file: fs::File,
     signature: FileSignature,
-    // 同一缓存被另一请求抢先发布时，本次生成的文件随读取句柄一起释放。
-    _temporary: Option<TemporaryFile>,
+    _unpublished_cache_guard: Option<TemporaryFile>,
     directory: DataDirectory,
     locator: RowImageLocator,
     variant: ImageVariant,
@@ -500,10 +499,17 @@ fn decode_resized(
                 }
                 let permit = DecodePermit::acquire_preview(budget);
                 let color = rows.output_color_type();
-                // 首块可能比整图更难压缩。源文件很小时先保留压缩流，超限时仍重试。
-                let try_plain = source_bytes.is_none_or(|bytes| bytes >= (raw / 2) as u64);
+                let allow_first_block_fallback =
+                    source_bytes.is_none_or(|bytes| bytes >= (raw / 2) as u64);
                 let output = || PreviewSink::Memory { bytes: Vec::new(), capacity, spill };
-                let encoded = png_rows::write_preview(rows, size, capacity, try_plain, None, output)?;
+                let encoded = png_rows::write_preview(
+                    rows,
+                    size,
+                    capacity,
+                    allow_first_block_fallback,
+                    None,
+                    output,
+                )?;
                 let (sink, written) = match encoded {
                     png_rows::Preview::Encoded(sink, len) => (sink, len),
                     png_rows::Preview::Retry(compression) => {
