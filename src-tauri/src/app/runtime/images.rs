@@ -135,6 +135,15 @@ impl AppRuntime {
         Ok(crate::images::original_limited(&directory, &locator, limit)?)
     }
 
+    pub(crate) fn preview_data(
+        &self,
+        row_id: i64,
+        variant: ImageVariant,
+    ) -> Result<ImageData, AppRuntimeError> {
+        let (directory, locator) = self.image_source(row_id)?;
+        Ok(crate::images::preview_data(&directory, &locator, variant)?)
+    }
+
     pub(crate) fn original_data(&self, row_id: i64) -> Result<ImageData, AppRuntimeError> {
         let (directory, locator) = self.image_source(row_id)?;
         Ok(crate::images::original_data(&directory, &locator)?)

@@ -1,6 +1,6 @@
 use super::error_text;
 use crate::app::AppRuntime;
-use crate::images::{ImageChunk, ImageChunks, ImageData};
+use crate::images::{ImageChunk, ImageChunks, ImageData, ImageVariant};
 use crate::storage::SimilarImageMatch;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -57,7 +57,6 @@ pub(crate) async fn get_multi_thumbnails(
     edge: u32,
     app: tauri::AppHandle,
 ) -> Result<Response, String> {
-    use crate::images::ImageVariant;
     let variant = match edge {
         48 => ImageVariant::Overview,
         96 => ImageVariant::Compact,
@@ -99,8 +98,13 @@ pub(crate) async fn get_row_gallery_preview(
     webview: tauri::Webview,
 ) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = webview.state::<AppRuntime>().row_gallery_preview(row_id).map_err(error_text)?;
-        Ok(ImageResource::response(&webview, ImageData::preview(bytes, supports_chunks == Some(true)), "画廊高清图"))
+        let runtime = webview.state::<AppRuntime>();
+        let data = if supports_chunks == Some(true) {
+            runtime.preview_data(row_id, ImageVariant::GalleryPreview)
+        } else {
+            runtime.row_gallery_preview(row_id).map(ImageData::Bytes)
+        };
+        Ok(ImageResource::response(&webview, data.map_err(error_text)?, "画廊高清图"))
     })
     .await
     .map_err(|e| format!("画廊高清图加载异常: {e}"))?
@@ -113,8 +117,13 @@ pub(crate) async fn get_row_preview(
     webview: tauri::Webview,
 ) -> Result<Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = webview.state::<AppRuntime>().row_preview(row_id).map_err(error_text)?;
-        Ok(ImageResource::response(&webview, ImageData::preview(bytes, supports_chunks == Some(true)), "预览图"))
+        let runtime = webview.state::<AppRuntime>();
+        let data = if supports_chunks == Some(true) {
+            runtime.preview_data(row_id, ImageVariant::Preview)
+        } else {
+            runtime.row_preview(row_id).map(ImageData::Bytes)
+        };
+        Ok(ImageResource::response(&webview, data.map_err(error_text)?, "预览图"))
     })
     .await
     .map_err(|e| format!("预览图加载异常: {e}"))?

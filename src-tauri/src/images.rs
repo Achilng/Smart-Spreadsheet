@@ -114,12 +114,10 @@ pub(crate) fn load_row_image(
     locator: &RowImageLocator,
     variant: ImageVariant,
 ) -> Result<ImagePayload, RowImageError> {
-    with_image_source(directory, locator, |path, origin, source, metadata, _| {
-        if let Some(label) = variant.cache_label() {
-            return derived_image(directory, locator.row_id, path, source, metadata, label, variant, origin);
-        }
-        load_original(path, origin)
-    })
+    if variant == ImageVariant::Original {
+        return with_image_source(directory, locator, |path, origin, _, _, _| load_original(path, origin));
+    }
+    with_derived_image(directory, locator, variant, |image| image.load())
 }
 
 // 所有图片层共用来源优先级及失败回退。原位置的文件必须和记录对得上才用。
@@ -169,14 +167,30 @@ fn should_chunk(size: u64) -> bool {
     size >= CHUNK_THRESHOLD && (cfg!(windows) || crate::memory::pressure() != crate::memory::Pressure::Normal)
 }
 
-impl ImageData {
-    pub(crate) fn preview(bytes: Vec<u8>, supports_chunks: bool) -> Self {
-        if supports_chunks && should_chunk(bytes.len() as u64) {
-            Self::Chunks(ImageChunks { source: ChunkSource::Preview(bytes), offset: 0 })
+pub(crate) fn preview_data(
+    directory: &DataDirectory,
+    locator: &RowImageLocator,
+    variant: ImageVariant,
+) -> Result<ImageData, RowImageError> {
+    let constrained = crate::memory::pressure() != crate::memory::Pressure::Normal;
+    with_derived_image(directory, locator, variant, |image| {
+        let source = if constrained && let Some((file, signature)) = image.open_large_cache() {
+            ChunkSource::Cached(Box::new(CachedPreview {
+                file,
+                signature,
+                directory: directory.clone(),
+                locator: locator.clone(),
+                variant,
+            }))
         } else {
-            Self::Bytes(bytes)
-        }
-    }
+            let bytes = image.load()?.png_bytes;
+            if !should_chunk(bytes.len() as u64) {
+                return Ok(ImageData::Bytes(bytes));
+            }
+            ChunkSource::Preview(bytes)
+        };
+        Ok(ImageData::Chunks(ImageChunks { source, offset: 0 }))
+    })
 }
 
 pub(crate) enum ImageChunk {
@@ -187,6 +201,15 @@ pub(crate) enum ImageChunk {
 enum ChunkSource {
     Original(OriginalFile),
     Preview(Vec<u8>),
+    Cached(Box<CachedPreview>),
+}
+
+struct CachedPreview {
+    file: fs::File,
+    signature: FileSignature,
+    directory: DataDirectory,
+    locator: RowImageLocator,
+    variant: ImageVariant,
 }
 
 pub(crate) struct ImageChunks {
@@ -199,6 +222,7 @@ impl ImageChunks {
         match &self.source {
             ChunkSource::Original(original) => original.signature.0,
             ChunkSource::Preview(bytes) => bytes.len() as u64,
+            ChunkSource::Cached(cache) => cache.signature.0,
         }
     }
 
@@ -214,17 +238,29 @@ impl ImageChunks {
         let len = (size - offset).min(limit) as usize;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(len).map_err(io::Error::other)?;
+        let read = |file: &mut fs::File, signature, output: &mut Vec<u8>| -> io::Result<()> {
+            output.resize(len, 0);
+            file.read_exact(output)?;
+            check_unchanged(file, signature)
+        };
         match &mut self.source {
             ChunkSource::Preview(preview) => {
                 // 最后一块也单独分配，避免把整张图的容量交给 IPC。
                 let start = offset as usize;
                 bytes.extend_from_slice(&preview[start..start + len]);
             }
+            ChunkSource::Cached(cache) => {
+                if read(&mut cache.file, cache.signature, &mut bytes).is_err() {
+                    // 缓存中途失效时，按最初资料库的记录重新取图，丢弃前端已有的全部分块。
+                    drop(bytes);
+                    let image = load_row_image(&cache.directory, &cache.locator, cache.variant)?;
+                    self.source = ChunkSource::Preview(image.png_bytes);
+                    self.offset = 0;
+                    return Ok(ImageChunk::Restart(self.size()));
+                }
+            }
             ChunkSource::Original(original) => {
-                bytes.resize(len, 0);
-                let result = original.file.read_exact(&mut bytes)
-                    .and_then(|_| OriginalFile::check_unchanged(&original.file, original.signature));
-                if let Err(error) = result {
+                if let Err(error) = read(&mut original.file, original.signature, &mut bytes) {
                     self.offset = 0;
                     return original.restart(RowImageError::Io(error).to_string());
                 }
@@ -236,6 +272,13 @@ impl ImageChunks {
 }
 
 type FileSignature = (u64, u128);
+
+fn check_unchanged(file: &fs::File, signature: FileSignature) -> io::Result<()> {
+    if metadata_signature(&file.metadata()?) != signature {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "原图已变化"));
+    }
+    Ok(())
+}
 
 /// 每个来源的分块共用同一文件句柄。回退只允许在首次选源时确定的另一个文件。
 struct OriginalFile {
@@ -250,15 +293,8 @@ impl OriginalFile {
     fn open(path: &Path, signature: FileSignature) -> Result<fs::File, RowImageError> {
         image::image_dimensions(path)?;
         let file = fs::File::open(path)?;
-        Self::check_unchanged(&file, signature)?;
+        check_unchanged(&file, signature)?;
         Ok(file)
-    }
-
-    fn check_unchanged(file: &fs::File, signature: FileSignature) -> io::Result<()> {
-        if metadata_signature(&file.metadata()?) != signature {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "原图已变化"));
-        }
-        Ok(())
     }
 
     fn restart(&mut self, reason: String) -> Result<ImageChunk, RowImageError> {
@@ -311,7 +347,7 @@ pub(crate) fn original_limited(
         if read != len {
             return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
         }
-        OriginalFile::check_unchanged(&file, signature)?;
+        check_unchanged(&file, signature)?;
         Ok(bytes)
     })
 }
@@ -352,35 +388,67 @@ fn load_original(path: &Path, origin: ImageOrigin) -> Result<ImagePayload, RowIm
     })
 }
 
-fn derived_image(
-    directory: &DataDirectory,
+struct DerivedImage<'a> {
+    directory: &'a DataDirectory,
     row_id: i64,
-    path: &Path,
-    source: (&str, &str),
-    metadata: &fs::Metadata,
-    label: &str,
-    variant: ImageVariant,
+    path: &'a Path,
+    source: (&'a str, &'a str),
+    signature: FileSignature,
     origin: ImageOrigin,
-) -> Result<ImagePayload, RowImageError> {
-    let signature = metadata_signature(metadata);
+    max_edge: u32,
+    cache_path: PathBuf,
+    cached: Option<fs::Metadata>,
+}
+
+fn with_derived_image<T>(
+    directory: &DataDirectory,
+    locator: &RowImageLocator,
+    variant: ImageVariant,
+    read: impl Fn(DerivedImage<'_>) -> Result<T, RowImageError>,
+) -> Result<T, RowImageError> {
+    let label = variant.cache_label().expect("derived image variant");
     let max_edge = variant.max_edge().expect("derived image size");
-    let cache_path = image_cache_path(directory, row_id, label,
-        &(source.0, source.1, signature, Some(max_edge)));
-    if let Some(payload) = read_cached_image(&cache_path, origin)? {
-        return Ok(payload);
+    let row_id = locator.row_id;
+    with_image_source(directory, locator, |path, origin, source, metadata, _| {
+        let signature = metadata_signature(metadata);
+        let cache_path = image_cache_path(directory, row_id, label,
+            &(source.0, source.1, signature, Some(max_edge)));
+        let cached = cache_path.metadata().ok().filter(fs::Metadata::is_file);
+        read(DerivedImage { directory, row_id, path, source, signature, origin, max_edge, cache_path, cached })
+    })
+}
+
+impl DerivedImage<'_> {
+    fn open_large_cache(&self) -> Option<(fs::File, FileSignature)> {
+        use std::io::Seek;
+        let meta = self.cached.as_ref().filter(|meta| meta.len() > 4 * 1024 * 1024)?;
+        let signature = metadata_signature(meta);
+        let mut file = fs::File::open(&self.cache_path).ok()?;
+        let reader = io::BufReader::new(&mut file);
+        ImageReader::with_format(reader, ImageFormat::Png).into_dimensions().ok()?;
+        file.rewind().ok()?;
+        check_unchanged(&file, signature).ok()?;
+        Some((file, signature))
     }
-    let payload = if max_edge < THUMBNAIL_MAX_EDGE {
-        let thumb = image_cache_path(directory, row_id, "thumb",
-            &(source.0, source.1, signature, Some(THUMBNAIL_MAX_EDGE)));
-        decode_resized(&thumb, max_edge, origin).or_else(|_| decode_resized(path, max_edge, origin))?
-    } else {
-        decode_resized(path, max_edge, origin)?
-    };
-    if write_cache_atomically(&cache_path, &payload.png_bytes)? {
-        let written_bytes = u64::try_from(payload.png_bytes.len()).unwrap_or(u64::MAX);
-        prune_derived_cache_if_needed(directory, &cache_path, written_bytes);
+
+    fn load(self) -> Result<ImagePayload, RowImageError> {
+        let Self { directory, row_id, path, source, signature, origin, max_edge, cache_path, cached } = self;
+        if cached.is_some() && let Some(payload) = read_cached_image(&cache_path, origin)? {
+            return Ok(payload);
+        }
+        let payload = if max_edge < THUMBNAIL_MAX_EDGE {
+            let thumb = image_cache_path(directory, row_id, "thumb",
+                &(source.0, source.1, signature, Some(THUMBNAIL_MAX_EDGE)));
+            decode_resized(&thumb, max_edge, origin).or_else(|_| decode_resized(path, max_edge, origin))?
+        } else {
+            decode_resized(path, max_edge, origin)?
+        };
+        if write_cache_atomically(&cache_path, &payload.png_bytes)? {
+            let written_bytes = u64::try_from(payload.png_bytes.len()).unwrap_or(u64::MAX);
+            prune_derived_cache_if_needed(directory, &cache_path, written_bytes);
+        }
+        Ok(payload)
     }
-    Ok(payload)
 }
 
 fn decode_resized(
@@ -406,9 +474,9 @@ fn decode_resized(
                 let capacity = raw + 64 * 1024;
                 let _permit = DecodePermit::acquire_preview(capacity as u64 + 1024 * 1024);
                 let mut png_bytes = Vec::new();
-                png_bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
+                png_bytes.try_reserve_exact(capacity.min(512 * 1024)).map_err(io::Error::other)?;
                 let color = rows.output_color_type();
-                let mut sink = PreviewBuffer { bytes: &mut png_bytes, overflow: false };
+                let mut sink = PreviewBuffer { bytes: &mut png_bytes, limit: capacity, overflow: false };
                 png_rows::write_preview(
                     rows, &mut sink, png::DeflateCompression::FdeflateUltraFast, png::Filter::Adaptive,
                 )?;
@@ -421,11 +489,12 @@ fn decode_resized(
                         })
                         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
                     png_bytes.clear();
+                    png_bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
                     png_rows::write_preview(
                         rows, &mut png_bytes, png::DeflateCompression::NoCompression, png::Filter::NoFilter,
                     )?;
                 }
-                if png_bytes.len() < capacity / 2 {
+                if png_bytes.len() < png_bytes.capacity() / 2 {
                     png_bytes.shrink_to_fit();
                 }
                 return Ok(ImagePayload { png_bytes, width, height, origin, cache_hit: false });
@@ -457,12 +526,18 @@ fn decode_resized(
 // 高熵图的 Fast 输出可能超过未压缩帧。丢弃超限结果，继续读完并检查所有 IDAT。
 struct PreviewBuffer<'a> {
     bytes: &'a mut Vec<u8>,
+    limit: usize,
     overflow: bool,
 }
 
 impl Write for PreviewBuffer<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.overflow |= buf.len() > self.bytes.capacity() - self.bytes.len();
+        let used = self.bytes.len();
+        self.overflow |= buf.len() > self.limit - used;
+        if !self.overflow && buf.len() > self.bytes.capacity() - used {
+            // 只扩容一次，避免多轮翻倍时同时占用两份大缓冲。失败后由外层重试并检查分配结果。
+            self.overflow = self.bytes.try_reserve_exact(self.limit - used).is_err();
+        }
         if !self.overflow {
             self.bytes.extend_from_slice(buf);
         }
@@ -502,9 +577,6 @@ fn read_cached_image(
     path: &Path,
     origin: ImageOrigin,
 ) -> Result<Option<ImagePayload>, RowImageError> {
-    if !path.is_file() {
-        return Ok(None);
-    }
     let bytes = fs::read(path)?;
     if !bytes.starts_with(PNG_SIGNATURE) {
         let _ = fs::remove_file(path);
