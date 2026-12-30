@@ -192,8 +192,7 @@ impl Database {
         offset: i64,
         total_count: u64,
     ) -> Result<RowPage, DatabaseError> {
-        create_page_rows_table(&self.connection)?;
-        create_page_rows(
+        let rows = read_page_rows(
             &self.connection,
             FILTERED_ROWS_TABLE,
             total_count,
@@ -202,10 +201,6 @@ impl Database {
             sort,
             Some(query),
         )?;
-        let mut rows = query_page_metadata(&self.connection)?;
-        attach_page_tags(&self.connection, &mut rows)?;
-        self.connection
-            .execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
 
         Ok(RowPage {
             rows,
@@ -629,8 +624,7 @@ impl Database {
     ) -> Result<RowPage, DatabaseError> {
         let connection = &self.connection;
         let total_count = query_total_count(connection, SCRATCH_ROWS_TABLE)?;
-        create_page_rows_table(connection)?;
-        create_page_rows(
+        let rows = read_page_rows(
             connection,
             SCRATCH_ROWS_TABLE,
             total_count,
@@ -639,14 +633,7 @@ impl Database {
             sort,
             query,
         )?;
-
-        let mut rows = query_page_metadata(connection)?;
-        attach_page_tags(connection, &mut rows)?;
-
-        connection.execute_batch(&format!(
-            "DROP TABLE {PAGE_ROWS_TABLE};
-             DROP TABLE {SCRATCH_ROWS_TABLE};"
-        ))?;
+        connection.execute_batch(&format!("DROP TABLE {SCRATCH_ROWS_TABLE};"))?;
 
         Ok(RowPage {
             rows,
@@ -1283,7 +1270,7 @@ pub(super) fn populate_filtered_rows(
     Ok(())
 }
 
-fn create_page_rows(
+fn read_page_rows(
     connection: &Connection,
     source_table: &str,
     total_count: u64,
@@ -1291,10 +1278,11 @@ fn create_page_rows(
     offset: i64,
     sort: SortMode,
     query: Option<&RowQuery>,
-) -> Result<(), rusqlite::Error> {
+) -> Result<Vec<RowRecord>, DatabaseError> {
     if offset as u64 >= total_count {
-        return Ok(());
+        return Ok(Vec::new());
     }
+    create_page_rows_table(connection)?;
     let (source, order_by) = match sort {
         SortMode::TimeAsc | SortMode::TimeDesc => (
             format!("{source_table} AS rows"),
@@ -1327,7 +1315,10 @@ fn create_page_rows(
         ),
         params![limit, offset],
     )?;
-    Ok(())
+    let mut rows = query_page_metadata(connection)?;
+    attach_page_tags(connection, &mut rows)?;
+    connection.execute_batch(&format!("DROP TABLE {PAGE_ROWS_TABLE};"))?;
+    Ok(rows)
 }
 
 fn query_order_sql(sort: SortMode, query: Option<&RowQuery>) -> String {
