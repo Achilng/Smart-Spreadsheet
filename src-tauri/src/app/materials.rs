@@ -71,8 +71,7 @@ fn render<R: BufRead + Seek, T>(
             let image = png_rows::decode_frame(rows).map_err(text)?;
             return Ok(from_image(image, true));
         }
-        input.rewind().map_err(text)?;
-        reader = ImageReader::with_format(input, ImageFormat::Png);
+        reader = png_rows::fallback(input).map_err(text)?;
     }
     reader.limits(limits());
     reader
@@ -88,12 +87,11 @@ fn covers<R: BufRead + Seek>(reader: ImageReader<R>) -> Result<[DynamicImage; 2]
         reader,
         LARGE,
         |rows| {
-            // 两种尺寸都从原图取样，共享一次解码。
             let mut large = Thumbnail::new(&rows, LARGE);
             let mut small = Thumbnail::new(&rows, SMALL);
-            png_rows::visit_rows(rows, |y, row| {
-                large.push(y, row);
-                small.push(y, row);
+            png_rows::visit_rows(rows, |_, row| {
+                large.push(row);
+                small.push(row);
             })?;
             Ok([large.finish()?, small.finish()?])
         },
@@ -195,7 +193,7 @@ fn inspect(path: &Path) -> Result<MaterialInspection, String> {
             let mut hidden = (rows.output_color_type().0 == png::ColorType::Rgba)
                 .then(|| StealthRows::new(width, height));
             png_rows::visit_rows(rows, |y, row| {
-                preview.push(y, row);
+                preview.push(row);
                 if let Some(alpha) = &mut hidden {
                     alpha.push(y, row);
                 }

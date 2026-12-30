@@ -222,7 +222,7 @@ fn decode_resized(
     let mut source = std::io::BufReader::new(fs::File::open(path)?);
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
-    if format == ImageFormat::Png {
+    let reader = if format == ImageFormat::Png {
         if let Some(rows) = png_rows::open(&mut source)? {
             let resize = rows.info().width.max(rows.info().height) > max_edge;
             let bytes = if resize {
@@ -238,9 +238,11 @@ fn decode_resized(
             };
             return encode_resized(image, max_edge, origin, false);
         }
-        std::io::Seek::rewind(&mut source)?;
-    }
-    let mut decoder = ImageReader::with_format(source, format).into_decoder()?;
+        png_rows::fallback(source)?
+    } else {
+        ImageReader::with_format(source, format)
+    };
+    let mut decoder = reader.into_decoder()?;
     let _permit = DecodePermit::for_preview(&mut decoder)?;
     let image = DynamicImage::from_decoder(decoder)?;
     encode_resized(image, max_edge, origin, false)

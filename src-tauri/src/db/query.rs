@@ -967,7 +967,6 @@ fn has_long_prompts(
     ids: &str,
     values: &[Value],
 ) -> rusqlite::Result<bool> {
-    // 短提示词直接分组更快。只取前 32 个候选的字节数，避免重读整个选区。
     connection.query_row(
         &format!(
             "SELECT AVG(COALESCE(octet_length(positive_prompt), 0)) >= 512
@@ -1001,7 +1000,6 @@ fn group_filtered_prompts(
             count += insert.execute([id])?;
             continue;
         };
-        // 只保存代表行编号。哈希相同时回读原文，内容不同则继续找空位。
         let mut slot = representatives.hasher().hash_one(prompt);
         loop {
             let Some(other) = representatives.get_mut(&slot) else {

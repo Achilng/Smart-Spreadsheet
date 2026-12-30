@@ -542,7 +542,6 @@ fn adaptive_export_workers(jobs: &[(PathBuf, PathBuf)], strip_metadata: bool) ->
         let workers = export_worker_limit(logical_processors, jobs.len(), false, 1);
         return (workers, false);
     }
-    // 内存紧张时逐个文件按实际解码路径申请额度，无需先读整批文件头。
     if pressure() != Pressure::Normal {
         let workers = jobs.len().min(logical_processors).min(crate::memory::LIGHT_DECODE_WORKERS);
         return (workers, true);
@@ -692,14 +691,16 @@ fn write_stripped_png(
         writer: output,
         error: None,
     };
-    if low_memory || stream {
+    let reader = if low_memory || stream {
         if let Some(rows) = crate::pipeline::png_rows::open(&mut input)?
             .filter(|r| low_memory || r.info().width * r.info().height >= 1024 * 1024)
         {
             let (width, height) = rows.info().size();
             let line = u64::from(width) * 4;
-            // 预留编解码缓冲和过滤、转换所需的行，避免按整幅图排队。
-            let _permit = low_memory.then(|| DecodePermit::acquire_import(1024 * 1024 + 12 * line));
+            const CODEC_BUFFERS: u64 = 1024 * 1024;
+            const ROW_BUFFERS: u64 = 12;
+            let _permit = low_memory
+                .then(|| DecodePermit::acquire_import(CODEC_BUFFERS + ROW_BUFFERS * line));
             write_stripped_png_rows(rows, &mut output, png::DeflateCompression::FdeflateUltraFast)?;
             output.flush()?;
 
@@ -722,9 +723,10 @@ fn write_stripped_png(
             }
             return Ok(());
         }
-        input.rewind()?;
-    }
-    let reader = image::ImageReader::with_format(input, image::ImageFormat::Png);
+        crate::pipeline::png_rows::fallback(input)?
+    } else {
+        image::ImageReader::with_format(input, image::ImageFormat::Png)
+    };
     let (image, _permit) = decode_for_export(reader, low_memory, true)?;
     let mut rgba = image.into_rgba8();
     crate::pipeline::stealth_png::scrub_stealth_alpha_lsb(&mut rgba);

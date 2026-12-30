@@ -212,7 +212,6 @@ pub(crate) struct DecodePermit {
 impl DecodePermit {
     fn check_frame(decoder: &mut impl image::ImageDecoder) -> image::ImageResult<u64> {
         let bytes = decoder.total_bytes();
-        // 与 ImageReader::decode 一样，在分配像素前检查原图大小。
         let mut limits = image::Limits::default();
         limits.reserve(bytes)?;
         decoder.set_limits(limits)?;

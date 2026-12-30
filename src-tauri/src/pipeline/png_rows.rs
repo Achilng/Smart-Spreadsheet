@@ -1,5 +1,3 @@
-//! 大幅静态 PNG 逐行采样，保留 image 0.25.10 的缩放边界、加权顺序和取整方式。
-
 use std::io::{BufRead, Seek};
 
 use image::error::{DecodingError, LimitError, LimitErrorKind, ParameterError, ParameterErrorKind};
@@ -7,12 +5,11 @@ use image::{DynamicImage, ImageError, ImageFormat, ImageResult, Limits, RgbImage
 use png::{BitDepth, ColorType, Reader};
 
 const SIDE: usize = 32;
+pub(super) const MIN_HEIGHT: u32 = 192;
 
 fn eligible(width: u32, height: u32) -> bool {
-    // 限定行宽和权重表长度。3 行 RGBA 浮点中间结果最多占 1.5 MiB。
-    // 第一列须容得下完整的 152 位隐写头。
     (32..=32768).contains(&width)
-        && (192..=32768).contains(&height)
+        && (MIN_HEIGHT..=32768).contains(&height)
         && u64::from(width) * u64::from(height) >= 192 * 192
 }
 
@@ -35,7 +32,6 @@ fn wrong_size() -> ImageError {
     ))
 }
 
-/// 只在输入已确认为 PNG 时调用。None 表示需回到文件开头走通用解码。
 pub(crate) fn open<R: BufRead + Seek>(input: R) -> ImageResult<Option<Reader<R>>> {
     open_with_limits(input, Limits::default())
 }
@@ -46,7 +42,6 @@ pub(crate) fn open_with_limits<R: BufRead + Seek>(
 ) -> ImageResult<Option<Reader<R>>> {
     let bytes = usize::try_from(limits.max_alloc.unwrap_or(u64::MAX)).unwrap_or(usize::MAX);
     let mut decoder = png::Decoder::new_with_limits(input, png::Limits { bytes });
-    // 这里只采样像素。文字由 png_text 单独解析，避免每个等待解码的任务再保留一份。
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);
     let header = decoder.read_header_info().map_err(decode_error)?;
@@ -68,6 +63,11 @@ pub(crate) fn open_with_limits<R: BufRead + Seek>(
     // 即使不分配整帧，也沿用 ImageReader::decode 的原始像素字节上限。
     limits.reserve_usize(reader.output_buffer_size().ok_or_else(wrong_size)?)?;
     Ok(Some(reader))
+}
+
+pub(crate) fn fallback<R: BufRead + Seek>(mut input: R) -> std::io::Result<image::ImageReader<R>> {
+    input.rewind()?;
+    Ok(image::ImageReader::with_format(input, ImageFormat::Png))
 }
 
 pub(crate) fn frame_bytes<R: BufRead + Seek>(reader: &Reader<R>) -> u64 {
@@ -125,18 +125,20 @@ fn spans(length: u32, target: u32) -> impl Iterator<Item = std::ops::Range<u32>>
 }
 
 pub(crate) fn thumbnail_bytes<R: BufRead + Seek>(reader: &Reader<R>, max_edge: u32) -> u64 {
-    // 估算源行、解码缓冲、列和，以及输出像素和编码缓冲。原始整帧不驻留。
     let channels = reader.output_color_type().0.samples() as u64;
     let line = u64::from(reader.info().width) * channels;
     let output = u64::from(max_edge).pow(2) * channels;
-    8 * line + 3 * output
+    const ROW_BUFFERS: u64 = 8;
+    const PIXEL_AND_ENCODING_BUFFERS: u64 = 3;
+    ROW_BUFFERS * line + PIXEL_AND_ENCODING_BUFFERS * output
 }
 
 pub(crate) struct Thumbnail {
     channels: usize,
     across: Vec<std::ops::Range<u32>>,
     bands: Vec<std::ops::Range<u32>>,
-    next: usize,
+    input_row: u32,
+    next_band: usize,
     columns: Option<Vec<u32>>,
     output: Vec<u8>,
 }
@@ -148,8 +150,11 @@ impl Thumbnail {
         Self::from_dimensions(width, height, channels, max_edge)
     }
 
-    /// 接收从第 0 行开始依次传入的 RGB8 或 RGBA8 数据，只缩小。
-    pub(crate) fn from_dimensions(width: u32, height: u32, channels: usize, max_edge: u32) -> Self {
+    pub(crate) fn rgb(width: u32, height: u32, max_edge: u32) -> Self {
+        Self::from_dimensions(width, height, 3, max_edge)
+    }
+
+    fn from_dimensions(width: u32, height: u32, channels: usize, max_edge: u32) -> Self {
         debug_assert!(matches!(channels, 3 | 4));
         let scale = (f64::from(max_edge) / f64::from(width.max(height))).min(1.0);
         let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
@@ -158,20 +163,23 @@ impl Thumbnail {
             channels,
             across: spans(width, out_width).collect(),
             bands: spans(height, out_height).collect(),
-            next: 0,
+            input_row: 0,
+            next_band: 0,
             columns: (scale < 1.0).then(|| vec![0; width as usize * channels]),
             output: Vec::with_capacity(out_width as usize * out_height as usize * channels),
         }
     }
 
-    pub(crate) fn push(&mut self, y: u32, row: &[u8]) {
+    pub(crate) fn push(&mut self, row: &[u8]) {
+        let y = self.input_row;
+        self.input_row += 1;
         let Some(columns) = &mut self.columns else {
             self.output.extend_from_slice(row);
             return;
         };
         debug_assert_eq!(row.len(), columns.len());
         // 浮点取整可能让相邻区间重复或跳过一行。
-        while let Some(band) = self.bands.get(self.next)
+        while let Some(band) = self.bands.get(self.next_band)
             && band.contains(&y)
         {
             for (sum, &sample) in columns.iter_mut().zip(row) {
@@ -194,7 +202,7 @@ impl Thumbnail {
                 self.output
                     .extend(sums[..channels].iter().map(|v| (v / count) as u8));
             }
-            self.next += 1;
+            self.next_band += 1;
             columns.fill(0);
         }
     }
@@ -214,7 +222,7 @@ pub(crate) fn thumbnail<R: BufRead + Seek>(
     max_edge: u32,
 ) -> ImageResult<DynamicImage> {
     let mut image = Thumbnail::new(&reader, max_edge);
-    visit_rows(reader, |y, row| image.push(y, row))?;
+    visit_rows(reader, |_, row| image.push(row))?;
     image.finish()
 }
 
@@ -259,9 +267,9 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
         }
     };
 
-    // 三角核跨两个采样间距，边界向外取整后，同一源行最多落入三个相邻区间。
-    const ACTIVE: usize = 3;
-    let mut rows: [Vec<f32>; ACTIVE] = std::array::from_fn(|_| vec![0.0; stride]);
+    const MAX_OVERLAPPING_ROWS: usize = 3;
+    let mut rows: [Vec<f32>; MAX_OVERLAPPING_ROWS] =
+        std::array::from_fn(|_| vec![0.0; stride]);
     visit_rows(reader, |y, data| {
         visit(y, data);
         for (dst, (start, weights)) in vertical.iter().enumerate() {
@@ -269,7 +277,7 @@ pub(crate) fn hash_sample<R: BufRead + Seek>(
             let Some(&weight) = weights.get(offset) else {
                 continue;
             };
-            let row = &mut rows[dst % ACTIVE];
+            let row = &mut rows[dst % MAX_OVERLAPPING_ROWS];
             for (sum, &sample) in row.iter_mut().zip(data) {
                 *sum += f32::from(sample) * weight;
             }

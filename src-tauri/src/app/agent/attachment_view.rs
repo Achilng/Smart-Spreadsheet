@@ -149,12 +149,12 @@ fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(Strin
     }
     let mut thumbnail = None;
     let mut white = vec![0; crop.width as usize * 3];
-    let mut push = |y: u32, row: &[u8]| {
+    let mut push = |row: &[u8]| {
         let thumbnail = thumbnail.get_or_insert_with(|| {
-            png_rows::Thumbnail::from_dimensions(crop.width, crop.height, 3, side)
+            png_rows::Thumbnail::rgb(crop.width, crop.height, side)
         });
         if row.len() == white.len() {
-            thumbnail.push(y, row);
+            thumbnail.push(row);
             return;
         }
         // Flatten alpha before resizing: invisible source RGB must not appear in the JPEG.
@@ -162,13 +162,13 @@ fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(Strin
         for (&[r, g, b, a], dst) in row.as_chunks::<4>().0.iter().zip(rgb) {
             *dst = [r, g, b].map(|v| (255 - ((255 - u32::from(v)) * u32::from(a) + 127) / 255) as u8);
         }
-        thumbnail.push(y, &white);
+        thumbnail.push(&white);
     };
     let mut visit = |y: u32, row: &[u8]| {
         if (crop.y..crop.y + crop.height).contains(&y) {
             let channels = row.len() / w as usize;
             let start = crop.x as usize * channels;
-            push(y - crop.y, &row[start..start + crop.width as usize * channels]);
+            push(&row[start..start + crop.width as usize * channels]);
         }
     };
     if format == ImageFormat::Png
@@ -190,8 +190,8 @@ fn render_side(bytes: &[u8], side: u32, crop_box: Option<Crop>) -> Result<(Strin
                 image = image.crop_imm(crop.x, crop.y, crop.width, crop.height);
             }
             let rgba = image.into_rgba8();
-            for (y, row) in rgba.as_raw().chunks_exact(crop.width as usize * 4).enumerate() {
-                push(y as u32, row);
+            for row in rgba.as_raw().chunks_exact(crop.width as usize * 4) {
+                push(row);
             }
         }
     }

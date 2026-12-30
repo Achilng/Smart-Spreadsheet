@@ -4,7 +4,7 @@
 //! 32 位大端数据位数和 gzip JSON 依次写入每个像素 Alpha 值的最低位。
 
 use std::collections::BTreeMap;
-use std::io::{Read, Seek};
+use std::io::Read;
 use std::path::Path;
 
 use flate2::read::GzDecoder;
@@ -18,6 +18,7 @@ use crate::memory::DecodePermit;
 const MAGIC: &[u8] = b"stealth_pngcomp";
 const HEADER_BYTES: usize = MAGIC.len() + 4;
 const HEADER_BITS: usize = HEADER_BYTES * 8;
+const _: () = assert!(HEADER_BITS <= png_rows::MIN_HEIGHT as usize);
 const MAX_METADATA_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -55,8 +56,7 @@ pub fn read_stealth_png_metadata(
             png_rows::visit_rows(rows, |y, row| hidden.push(y, row))?;
             return hidden.finish();
         }
-        input.rewind().map_err(image::ImageError::from)?;
-        source = ImageReader::with_format(input, ImageFormat::Png);
+        source = png_rows::fallback(input).map_err(image::ImageError::from)?;
     }
     let mut decoder = source.into_decoder()?;
     let has_alpha = decoder.color_type().has_alpha();
@@ -154,7 +154,6 @@ fn decode_payload(
     Ok(Some(metadata))
 }
 
-/// 逐行接收 RGBA8 数据。图片高度须足以让第一列容纳整个隐写头。
 pub(crate) struct StealthRows {
     height: usize,
     state: RowState,

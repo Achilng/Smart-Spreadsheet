@@ -130,8 +130,7 @@ fn read_phash<R: BufRead + Seek>(
             let sample = png_rows::hash_sample(rows, |_, _| {})?;
             return Ok(phash_of(&sample));
         }
-        input.rewind()?;
-        source = ImageReader::with_format(input, ImageFormat::Png);
+        source = png_rows::fallback(input)?;
     }
 
     let mut decoder = source.into_decoder()?;

@@ -179,7 +179,6 @@ impl AppRuntime {
 
     pub(crate) fn memory_pressure(&self) -> Pressure {
         let level = crate::memory::pressure();
-        // 查询进行中就留到下一次采样。压力未升高时保留 SQLite 热页。
         if let Ok(mut state) = self.state.try_lock() {
             if level > state.last_pressure && let Some(database) = &mut state.database {
                 database.release_query_memory();

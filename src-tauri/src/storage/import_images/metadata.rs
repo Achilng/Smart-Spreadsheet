@@ -99,7 +99,6 @@ fn decode_png(
         file: fs::File::open(path).ok()?,
         sequential_digest: Some(Sha256::new()),
     };
-    // 不必先打开第二个解码器来检查尺寸。无透明通道时只读文件头。
     let reader = BufReader::with_capacity(64 * 1024, &mut input);
     if let Ok(Some(rows)) = png_rows::open(reader) {
         let (width, height) = rows.info().size();
