@@ -64,7 +64,6 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
     });
     let preserve_16 = stream && header.bit_depth == BitDepth::Sixteen;
     if preserve_16 {
-        // 16 位原来由 image::PngDecoder 读取，保留它对文本与 ICC 的检查。
         decoder.set_ignore_text_chunk(false);
         decoder.set_ignore_iccp_chunk(false);
     }
@@ -94,22 +93,22 @@ const PNG_BLOCK: usize = 128 * 1024;
 
 // png 在析构时可能忽略末块写入错误。即使不再保存数据也继续计数，返回前核对长度。
 struct PreviewBuffer {
-    bytes: std::cell::RefCell<Vec<u8>>,
+    retained: std::cell::RefCell<Option<Vec<u8>>>,
     written: std::cell::Cell<usize>,
-    limit: std::cell::Cell<usize>,
+    limit: usize,
 }
 
 impl PreviewBuffer {
     fn new(limit: usize) -> Self {
         Self {
-            bytes: Default::default(),
+            retained: std::cell::RefCell::new(Some(Vec::new())),
             written: Default::default(),
-            limit: std::cell::Cell::new(limit),
+            limit,
         }
     }
 
     fn finish(self) -> ImageResult<Preview> {
-        let mut bytes = self.bytes.into_inner();
+        let mut bytes = self.retained.into_inner().unwrap_or_default();
         if bytes.len() != self.written.get() || bytes.is_empty() {
             return Err(io::Error::other("PNG 预览数据写入不完整").into());
         }
@@ -124,14 +123,13 @@ impl Write for &PreviewBuffer {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let total = self.written.get() + data.len();
         self.written.set(total);
-        let limit = self.limit.get();
-        if total <= limit {
-            let mut bytes = self.bytes.borrow_mut();
+        let limit = self.limit;
+        if total <= limit && let Some(bytes) = self.retained.borrow_mut().as_mut() {
             let used = bytes.len();
             if total > bytes.capacity() {
                 let target = match total {
                     ..=4096 => 4096,
-                    ..=524288 => 512 * 1024,
+                    4097..=524_288 => 512 * 1024,
                     _ => limit,
                 };
                 bytes.try_reserve_exact(target.min(limit) - used).map_err(io::Error::other)?;
@@ -146,7 +144,77 @@ impl Write for &PreviewBuffer {
     }
 }
 
-pub(crate) fn write_preview<R: BufRead + Seek>(
+fn preview_blocks<R: BufRead + Seek>(
+    rows: &mut Reader<R>,
+    size: (u32, u32),
+    mut send: impl FnMut(&mut Vec<u8>) -> io::Result<()>,
+) -> ImageResult<()> {
+    let (color, depth) = rows.output_color_type();
+    let stride = rows.output_line_size(size.0).ok_or_else(wrong_size)?;
+    let mut band = Thumbnail::for_output(rows.info().size(), color.samples(), size, 0);
+    while let Some(row) = rows.next_row().map_err(decode_error)? {
+        if band.output.capacity() == 0 {
+            band.output.try_reserve_exact(PNG_BLOCK + 2 * stride).map_err(io::Error::other)?;
+        }
+        if depth == BitDepth::Sixteen {
+            band.push_samples::<2>(row.data());
+        } else {
+            band.push(row.data());
+        }
+        if band.output.len() >= PNG_BLOCK {
+            send(&mut band.output)?;
+            band.output.clear();
+        }
+    }
+    if !band.output.is_empty() {
+        send(&mut band.output)?;
+    }
+    Ok(())
+}
+
+fn can_overlap_preview() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask};
+        let (mut process, mut system) = (0, 0);
+        // Windows 上 available_parallelism 可能忽略本进程的 CPU 亲和性。
+        let ok = unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut process, &mut system) };
+        if ok != 0 && process.count_ones() < 2 {
+            return false;
+        }
+    }
+    std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+}
+
+fn stream_preview<R: BufRead + Seek + Send>(
+    rows: &mut Reader<R>,
+    size: (u32, u32),
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
+) -> ImageResult<()> {
+    if can_overlap_preview() {
+        let result = std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let source = &mut *rows;
+            let decoder = std::thread::Builder::new().spawn_scoped(scope, move || {
+                preview_blocks(source, size, |data| {
+                    tx.send(std::mem::take(data)).map_err(|_| io::ErrorKind::BrokenPipe.into())
+                })
+            }).ok()?;
+            for data in rx {
+                if let Err(error) = write(&data) {
+                    return Some(Err(error.into()));
+                }
+            }
+            Some(decoder.join().unwrap_or_else(|_| Err(io::Error::other("预览解码线程异常退出").into())))
+        });
+        if let Some(result) = result {
+            return result;
+        }
+    }
+    preview_blocks(rows, size, |data| write(data))
+}
+
+pub(crate) fn write_preview<R: BufRead + Seek + Send>(
     mut rows: Reader<R>,
     size: (u32, u32),
     capacity: usize,
@@ -174,48 +242,21 @@ pub(crate) fn write_preview<R: BufRead + Seek>(
     let mut second = encode(&plain, NoCompression)?;
     let mut stream = first.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?;
     {
-        let mut candidate = (retry.is_none()).then_some(&mut second);
+        let mut first_block_fallback = retry.is_none().then_some(&mut second);
         let mut backup = None;
-        let mut prefix = Vec::new();
-        let mut emit = |data: &[u8]| -> io::Result<()> {
+        stream_preview(&mut rows, size, |data| {
             stream.write_all(data)?;
-            if let Some(raw) = &mut backup {
-                return Write::write_all(raw, data);
+            if let Some(writer) = first_block_fallback.take()
+                && primary.written.get() >= PNG_BLOCK
+            {
+                drop(primary.retained.take());
+                backup = Some(writer.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?);
             }
-            if let Some(writer) = candidate.take() {
-                if prefix.len() + data.len() < PNG_BLOCK {
-                    prefix.extend_from_slice(data);
-                    candidate = Some(writer);
-                    return Ok(());
-                }
-                // 前 128 KiB 已经填满一个压缩块，优先保存无压缩流，压缩流只计数。
-                if primary.written.get() >= PNG_BLOCK {
-                    primary.limit.set(0);
-                    let mut raw = writer.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?;
-                    raw.write_all(&prefix)?;
-                    raw.write_all(data)?;
-                    backup = Some(raw);
-                }
-                prefix = Vec::new();
+            if let Some(raw) = &mut backup {
+                raw.write_all(data)?;
             }
             Ok(())
-        };
-        if size == rows.info().size() {
-            while let Some(row) = rows.next_row().map_err(decode_error)? {
-                emit(row.data())?;
-            }
-        } else {
-            debug_assert_eq!(depth, BitDepth::Sixteen);
-            let channels = color.samples();
-            let mut thumbnail = Thumbnail::for_output(
-                rows.info().size(), channels, size, width as usize * channels * 2,
-            );
-            while let Some(row) = rows.next_row().map_err(decode_error)? {
-                thumbnail.push_samples::<2>(row.data());
-                emit(&thumbnail.output)?;
-                thumbnail.output.clear();
-            }
-        }
+        })?;
         if let Some(raw) = backup {
             raw.finish().map_err(io::Error::from)?;
         }
@@ -224,8 +265,9 @@ pub(crate) fn write_preview<R: BufRead + Seek>(
     first.finish().map_err(io::Error::from)?;
     second.finish().map_err(io::Error::from)?;
 
-    // 最终取舍只看整张图的压缩结果。前后差别大的图可能需要从同一文件句柄重读。
-    match (primary.written.get() <= capacity, primary.limit.get() != 0) {
+    let fits = primary.written.get() <= capacity;
+    let kept_primary = primary.retained.borrow().is_some();
+    match (fits, kept_primary) {
         (true, true) => primary.finish(),
         (false, false) => plain.finish(),
         _ if retry.is_some() => Err(io::Error::other("PNG 预览数据超过上限").into()),
@@ -379,7 +421,6 @@ impl Thumbnail {
             && band.contains(&y)
         {
             if BYTES == 2 {
-                // 每列最多 32768 行，16 位样本之和仍可用 u32 保存。
                 for (sum, pair) in columns.iter_mut().zip(row.chunks_exact(2)) {
                     *sum += u32::from(u16::from_be_bytes([pair[0], pair[1]]));
                 }
@@ -405,7 +446,6 @@ impl Thumbnail {
                         sums[c] += u64::from(pixel[c]);
                     }
                 }
-                // 常见的 2×2 等缩小区间共用一次移位计算，整数取整不变。
                 let averages = if count.is_power_of_two() {
                     sums.map(|v| v >> count.trailing_zeros())
                 } else {
