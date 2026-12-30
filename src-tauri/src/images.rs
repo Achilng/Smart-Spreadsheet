@@ -472,10 +472,10 @@ fn decode_resized(
     let reader = ImageReader::new(&mut source).with_guessed_format()?;
     let format = reader.format().ok_or(std::io::ErrorKind::InvalidData).map_err(std::io::Error::from)?;
     let reader = if format == ImageFormat::Png {
-        let purpose = if crate::memory::pressure() == crate::memory::Pressure::Normal {
-            png_rows::Purpose::EightBit
-        } else if max_edge <= THUMBNAIL_MAX_EDGE {
+        let purpose = if max_edge <= THUMBNAIL_MAX_EDGE {
             png_rows::Purpose::Thumbnail(max_edge)
+        } else if crate::memory::pressure() == crate::memory::Pressure::Normal {
+            png_rows::Purpose::EightBit
         } else {
             png_rows::Purpose::Preview(max_edge)
         };
