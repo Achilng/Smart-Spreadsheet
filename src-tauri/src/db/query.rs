@@ -977,6 +977,22 @@ fn create_filtered_rows_table(
     ))
 }
 
+fn has_long_prompts(
+    connection: &Connection,
+    ids: &str,
+    values: &[Value],
+) -> rusqlite::Result<bool> {
+    // 短提示词直接分组更快。只取前 32 个候选的字节数，避免重读整个选区。
+    connection.query_row(
+        &format!(
+            "SELECT AVG(COALESCE(octet_length(positive_prompt), 0)) >= 512
+             FROM rows WHERE id IN ({ids} LIMIT 32)"
+        ),
+        params_from_iter(values),
+        |row| row.get(0),
+    )
+}
+
 fn group_filtered_prompts(
     connection: &Connection,
     target: &str,
@@ -1098,7 +1114,9 @@ pub(super) fn populate_filtered_rows(
                 params_from_iter(filter_params.iter()),
                 |row| row.get(0),
             )?;
-            compact_prompts &= !narrow_tags;
+            if !text_search {
+                compact_prompts = !narrow_tags && has_long_prompts(connection, &ids, &filter_params)?;
+            }
         }
         let source = if text_search && !needs_rows && !narrow_tags { "search_text" } else { "rows" };
         conditions.push(format!("{source}.id IN ({ids})"));
@@ -1180,8 +1198,11 @@ pub(super) fn populate_filtered_rows(
         if direct {
             return Ok(());
         }
-        compact_prompts &= count > SMALL_FILTER_LIMIT;
-        predicate = "rows.id IN (SELECT id FROM temp.query_search_matches)".to_owned();
+        let ids = "SELECT id FROM temp.query_search_matches";
+        compact_prompts = compact_prompts
+            && count > SMALL_FILTER_LIMIT
+            && has_long_prompts(connection, ids, &[])?;
+        predicate = format!("rows.id IN ({ids})");
         filter_params.clear();
     }
 
