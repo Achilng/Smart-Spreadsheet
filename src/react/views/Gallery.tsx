@@ -10,7 +10,7 @@ import { Button } from "../ui/controls";
 import { thumbnails } from "../ui/use-image";
 import { useViewport } from "../ui/use-viewport";
 import { useReducedMotionPreference } from "../ui/use-reduced-motion";
-import { sectionOrder, type SectionMembers } from "../state/section-members";
+import { sectionOrder, SectionPages, type SectionMembers } from "../state/section-members";
 import type { SectionSelection } from "../state/selection";
 import type { RowRecord } from "../../lib/api";
 import { registerGalleryScroller } from "../state/bookmark-jump";
@@ -45,13 +45,14 @@ function useIndices(first: number, last: number) {
 }
 
 function GalleryGrid({ albumKey, positionKey, pages, total, loading, refreshing, error: gridError, retry, pickingImage, section, onLoad, onVisiblePages, pageErrors }: {
-  albumKey?: string; positionKey: string; pages?: ReadonlyMap<number, RowRecord[]>; total: number; loading: boolean; refreshing: boolean;
+  albumKey?: string; positionKey: string; pages?: ReadonlyMap<number, RowRecord[]> | SectionPages; total: number; loading: boolean; refreshing: boolean;
   error?: string | null; pageErrors?: ReadonlyMap<number, string>; retry: () => void; pickingImage?: boolean; section?: SectionSelection;
   onLoad?: (page: number) => void; onVisiblePages?: ShowAlbumPages;
 }) {
   const reducedMotion = useReducedMotionPreference();
   const cardSize = useWorkspace(state => state.galleryCardSize);
-  const { viewport, layout, size, onScroll, rememberRange } = useViewport(positionKey, { cardSize, total, pages, pending: loading || refreshing });
+  const geometry = pages instanceof SectionPages ? pages.layout : pages;
+  const { viewport, layout, size, onScroll, rememberRange } = useViewport(positionKey, { cardSize, total, pages: geometry, pending: loading || refreshing });
   useLayoutEffect(() => {
     if (loading || refreshing || !layout) return;
     return registerGalleryScroller(index => {
