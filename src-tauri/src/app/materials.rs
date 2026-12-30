@@ -40,9 +40,60 @@ pub(crate) struct MaterialInspection {
 }
 
 fn encode(image: &DynamicImage) -> Result<Vec<u8>, String> {
-    let mut out = Cursor::new(Vec::new());
-    image.write_to(&mut out, ImageFormat::Png).map_err(text)?;
-    Ok(out.into_inner())
+    use png::DeflateCompression::{FdeflateUltraFast, NoCompression};
+    use std::io::Write;
+
+    let (width, height) = (image.width(), image.height());
+    let large = width.max(height) > PREVIEW;
+    let (color, samples) = match image {
+        DynamicImage::ImageRgb16(data) if large => (png::ColorType::Rgb, data.as_raw()),
+        DynamicImage::ImageRgba16(data) if large => (png::ColorType::Rgba, data.as_raw()),
+        _ => {
+            let mut out = Cursor::new(Vec::new());
+            image.write_to(&mut out, ImageFormat::Png).map_err(text)?;
+            return Ok(out.into_inner());
+        }
+    };
+
+    let stride = width as usize * color.samples();
+    let raw = (stride * 2 + 1) * height as usize;
+    let capacity = raw + 64 * 1024;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(text)?;
+    bytes.resize(capacity, 0);
+    let write = |out: &mut Cursor<&mut [u8]>, compression, filter| {
+        let mut encoder = png::Encoder::new(out, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_deflate_compression(compression);
+        encoder.set_filter(filter);
+        let mut writer = encoder.write_header()?;
+        let mut stream = writer.stream_writer_with_size(128 * 1024)?;
+        let mut row = vec![0; stride * 2];
+        for source in samples.chunks_exact(stride) {
+            for (dst, sample) in row.as_chunks_mut::<2>().0.iter_mut().zip(source) {
+                *dst = sample.to_be_bytes();
+            }
+            stream.write_all(&row)?;
+        }
+        stream.finish()?;
+        writer.finish()
+    };
+    let mut output = Cursor::new(&mut bytes[..raw]);
+    let result = write(&mut output, FdeflateUltraFast, png::Filter::Adaptive);
+    let len = if result.is_err() && output.position() as usize == raw {
+        let mut plain = Cursor::new(bytes.as_mut_slice());
+        write(&mut plain, NoCompression, png::Filter::NoFilter).map_err(text)?;
+        plain.position() as usize
+    } else {
+        result.map_err(text)?;
+        output.position() as usize
+    };
+    bytes.truncate(len);
+    if len < capacity / 2 {
+        bytes.shrink_to_fit();
+    }
+    Ok(bytes)
 }
 
 fn limits() -> image::Limits {
@@ -183,8 +234,9 @@ fn metadata_sections(chunks: &BTreeMap<String, String>) -> Vec<MetadataSection> 
     sections
 }
 
+const PREVIEW: u32 = 600;
+
 fn inspect(path: &Path) -> Result<MaterialInspection, String> {
-    const PREVIEW: u32 = 600;
     let (preview, metadata) = render(
         ImageReader::open(path).map_err(text)?,
         PREVIEW,
