@@ -30,6 +30,7 @@ pub(super) struct QueryCache {
     grams: SearchGrams,
     changes: u64,
     pub(super) total_count: u64,
+    ungrouped_count: Option<u64>,
     pub(super) can_prune: bool,
     pub(super) data_version: i64,
 }
@@ -180,8 +181,8 @@ impl Database {
             });
         }
         let offset = i64::try_from(query.offset).map_err(|_| DatabaseError::OffsetOverflow)?;
-        self.with_filtered_rows(query, |db, total_count| {
-            db.read_filtered_page(query, sort, offset, total_count)
+        self.with_filtered_rows(query, |db, cache| {
+            db.read_filtered_page(query, sort, offset, cache.total_count)
         })
     }
 
@@ -213,12 +214,15 @@ impl Database {
     fn with_filtered_rows<T>(
         &mut self,
         query: &RowQuery,
-        read: impl FnOnce(&Self, u64) -> Result<T, DatabaseError>,
+        read: impl FnOnce(&Self, &mut QueryCache) -> Result<T, DatabaseError>,
     ) -> Result<T, DatabaseError> {
         let transaction = self.connection.unchecked_transaction()?;
         let mut cache = Self::ensure_filtered_rows(&transaction, query, self.query_cache.take())?;
         let unchanged_before_read = cache.changes == transaction.total_changes();
-        let result = read(self, cache.total_count)?;
+        if !unchanged_before_read {
+            cache.ungrouped_count = None;
+        }
+        let result = read(self, &mut cache)?;
         // total_changes 也统计本次读取写入的临时表，不能掩盖之前同连接的数据改动。
         if unchanged_before_read {
             cache.acknowledge_temp_writes(&transaction);
@@ -294,6 +298,7 @@ impl Database {
             grams,
             changes: transaction.total_changes(),
             total_count,
+            ungrouped_count: None,
             can_prune: !query.group_view
                 && query.dedupe == DedupeMode::None
                 && query.filters.is_empty(),
@@ -316,8 +321,8 @@ impl Database {
                 maximum: MAX_PAGE_SIZE,
             });
         }
-        self.with_filtered_rows(query, |db, total| {
-            db.read_bookmark(query, sort, mode, album_key, ids, total)
+        self.with_filtered_rows(query, |db, cache| {
+            db.read_bookmark(query, sort, mode, album_key, ids, cache.total_count)
         })
     }
 
@@ -446,7 +451,11 @@ impl Database {
         self.with_filtered_rows(query, Self::read_group_counts)
     }
 
-    fn read_group_counts(&self, total: u64) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
+    fn read_group_counts(
+        &self,
+        cache: &mut QueryCache,
+    ) -> Result<Vec<(Option<i64>, u64)>, DatabaseError> {
+        let total = cache.total_count;
         let derive_ungrouped_count = total > u64::from(MAX_PAGE_SIZE);
         let filter = if derive_ungrouped_count { "WHERE rows.group_id IS NOT NULL" } else { "" };
         let mut statement = self.connection.prepare(&format!(
@@ -457,6 +466,7 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?;
         if derive_ungrouped_count {
             let ungrouped = total - groups.iter().map(|(_, count)| count).sum::<u64>();
+            cache.ungrouped_count = Some(ungrouped);
             if ungrouped > 0 {
                 groups.insert(0, (None, ungrouped));
             }
@@ -572,8 +582,16 @@ impl Database {
         }
         let offset_i64 = i64::try_from(offset).map_err(|_| DatabaseError::OffsetOverflow)?;
         if let Some(query) = query {
-            self.with_filtered_rows(query, |db, total| {
-                db.read_group_page(group_id, offset_i64, limit, sort, Some((query, total)))
+            self.with_filtered_rows(query, |db, cache| {
+                if group_id.is_none()
+                    && matches!(sort, SortMode::TimeAsc | SortMode::TimeDesc)
+                    && cache.total_count > u64::from(MAX_PAGE_SIZE)
+                {
+                    return db.read_ungrouped_page(cache, query, offset, limit, sort);
+                }
+                db.read_group_page(
+                    group_id, offset_i64, limit, sort, Some((query, cache.total_count)),
+                )
             })
         } else {
             let transaction = self.connection.unchecked_transaction()?;
@@ -581,6 +599,67 @@ impl Database {
             transaction.commit()?;
             Ok(page)
         }
+    }
+
+    fn read_ungrouped_page(
+        &self,
+        cache: &mut QueryCache,
+        query: &RowQuery,
+        offset: u64,
+        limit: u32,
+        sort: SortMode,
+    ) -> Result<RowPage, DatabaseError> {
+        let total_count = match cache.ungrouped_count {
+            Some(count) => count,
+            None => {
+                let grouped = query_total_count(
+                    &self.connection,
+                    &format!(
+                        "rows JOIN {FILTERED_ROWS_TABLE} AS matched ON matched.id = rows.id
+                         WHERE rows.group_id IS NOT NULL"
+                    ),
+                )?;
+                let count = cache.total_count - grouped;
+                cache.ungrouped_count = Some(count);
+                count
+            }
+        };
+        let source = if total_count == cache.total_count {
+            FILTERED_ROWS_TABLE.to_owned()
+        } else {
+            format!("(SELECT rows.id FROM {FILTERED_ROWS_TABLE} AS rows WHERE {UNGROUPED_ROWS})")
+        };
+        let end = (offset + u64::from(limit)).min(total_count);
+        let tail = total_count - end;
+        let reverse = offset < end && tail < offset && search_row_id(&query.search).is_none();
+        let (start, size, order) = if reverse {
+            let opposite = if sort == SortMode::TimeAsc {
+                SortMode::TimeDesc
+            } else {
+                SortMode::TimeAsc
+            };
+            (tail, (end - offset) as u32, opposite)
+        } else {
+            (offset, limit, sort)
+        };
+        let mut rows = read_page_rows(
+            &self.connection,
+            &source,
+            total_count,
+            size,
+            start as i64,
+            order,
+            Some(query),
+        )?;
+        if reverse {
+            rows.reverse();
+        }
+        Ok(RowPage {
+            rows,
+            total_count,
+            offset,
+            limit,
+        })
     }
 
     fn read_group_page(
@@ -725,7 +804,8 @@ impl Database {
 
     pub fn filtered_clusters(&mut self, dedupe: DedupeMode, query: &RowQuery) -> Result<Vec<DedupeCluster>, DatabaseError> {
         let Some((key_expression, mode_str)) = dedupe_identity(dedupe) else { return Ok(Vec::new()); };
-        self.with_filtered_rows(query, |db, total| {
+        self.with_filtered_rows(query, |db, cache| {
+            let total = cache.total_count;
             if total < 2 {
                 return Ok(Vec::new());
             }
@@ -1425,10 +1505,11 @@ pub(super) fn attach_page_tags(
         .enumerate()
         .map(|(index, row)| (row.id, index))
         .collect();
+    let join = if rows.len() <= MAX_PAGE_SIZE as usize { "CROSS JOIN" } else { "JOIN" };
     let mut statement = connection.prepare(&format!(
         "SELECT page.id, tags.name
          FROM {PAGE_ROWS_TABLE} AS page
-         JOIN row_tags ON row_tags.row_id = page.id
+         {join} row_tags ON row_tags.row_id = page.id
          JOIN tags ON tags.id = row_tags.tag_id
          ORDER BY page.ordinal, tags.name COLLATE BINARY"
     ))?;
