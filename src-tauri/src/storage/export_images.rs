@@ -752,6 +752,7 @@ fn write_stripped_png_rows(
     let mut writer = encoder.write_header()?;
     let mut stream = writer.stream_writer_with_size(256 * 1024)?;
     let mut rgba = image::RgbaImage::new(width, 1);
+    // 读到 None 即与 image 的 next_frame 一样校验完 IDAT，无需再读取帧后的附属块和 IEND。
     while let Some(row) = rows.next_row()? {
         let row = row.data();
         if color == png::ColorType::Rgba {
@@ -764,7 +765,6 @@ fn write_stripped_png_rows(
         }
         stream.write_all(&rgba)?;
     }
-    rows.finish()?;
     stream.finish()?;
     writer.finish()?;
     Ok(())
