@@ -120,7 +120,6 @@ pub(crate) fn load_row_image(
     with_derived_image(directory, locator, variant, |image| image.load())
 }
 
-// 所有图片层共用来源优先级及失败回退。原位置的文件必须和记录对得上才用。
 fn with_image_source<T>(
     directory: &DataDirectory,
     locator: &RowImageLocator,
@@ -131,7 +130,6 @@ fn with_image_source<T>(
     let mut stored_error = "无受管副本".to_owned();
     let mut sources = image_sources(locator, false).into_iter();
     while let Some(source) = sources.next() {
-        // 除当前来源外至多还有一个候选，已尝试过的来源只保留失败原因。
         let load = |path: &Path, origin, key: (&str, &str), other: &str| {
             read(path, origin, key, &fs::metadata(path)?, sources.as_slice().first().ok_or(other))
         };
@@ -245,13 +243,11 @@ impl ImageChunks {
         };
         match &mut self.source {
             ChunkSource::Preview(preview) => {
-                // 最后一块也单独分配，避免把整张图的容量交给 IPC。
                 let start = offset as usize;
                 bytes.extend_from_slice(&preview[start..start + len]);
             }
             ChunkSource::Cached(cache) => {
                 if read(&mut cache.file, cache.signature, &mut bytes).is_err() {
-                    // 缓存中途失效时，按最初资料库的记录重新取图，丢弃前端已有的全部分块。
                     drop(bytes);
                     let image = load_row_image(&cache.directory, &cache.locator, cache.variant)?;
                     self.source = ChunkSource::Preview(image.png_bytes);
@@ -280,7 +276,6 @@ fn check_unchanged(file: &fs::File, signature: FileSignature) -> io::Result<()> 
     Ok(())
 }
 
-/// 每个来源的分块共用同一文件句柄。回退只允许在首次选源时确定的另一个文件。
 struct OriginalFile {
     file: fs::File,
     signature: FileSignature,
@@ -323,8 +318,7 @@ impl OriginalFile {
     }
 }
 
-/// 超限是所选原图的属性，不是读取失败，不能改用另一张更小的副本。
-pub(crate) fn original_limited(
+pub(crate) fn original_within_limit(
     directory: &DataDirectory,
     locator: &RowImageLocator,
     limit: usize,
@@ -333,7 +327,6 @@ pub(crate) fn original_limited(
         let signature = metadata_signature(metadata);
         let mut file = OriginalFile::open(path, signature)?;
         let len = metadata.len();
-        // 超限文件也可能中途读错，此时仍需按原顺序尝试副本。
         let mut source = (&mut file).take(len);
         let (bytes, read) = if len > limit as u64 {
             let mut reader = io::BufReader::with_capacity(128 * 1024, source);
@@ -362,7 +355,6 @@ pub(crate) fn original_data(
         }
         let signature = metadata_signature(metadata);
         let file = OriginalFile::open(path, signature)?;
-        // 只记住备选的绝对路径和签名，不预读。切库后也不重新按行号查找。
         let fallback = other.map_err(str::to_owned).and_then(|source| {
             let path = match source {
                 ImageSource::External(path) => path.clone(),
@@ -477,9 +469,10 @@ fn decode_resized(
                 let capacity = raw + 64 * 1024;
                 let mut budget = capacity as u64 + 2 * 1024 * 1024;
                 if original != size {
-                    // 16 位输入的解码行、逐列累加和与输出行。
                     let channels = rows.output_color_type().0.samples() as u64;
-                    budget += 8 * u64::from(original.0) * channels * 2;
+                    const DECODE_AND_RESIZE_ROWS: u64 = 8;
+                    let row_bytes = u64::from(original.0) * channels * 2;
+                    budget += DECODE_AND_RESIZE_ROWS * row_bytes;
                 }
                 let _permit = DecodePermit::acquire_preview(budget);
                 let color = rows.output_color_type();

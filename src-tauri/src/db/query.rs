@@ -1042,7 +1042,6 @@ fn create_filtered_rows_table(
     ))
 }
 
-// 探测只决定缓存策略。每次分组的前 32 行内最多查询 4 个非空提示词。
 struct PromptProbe<'db> {
     statement: Option<rusqlite::Statement<'db>>,
     row: u8,
@@ -1056,7 +1055,6 @@ impl<'db> PromptProbe<'db> {
         Self {
             statement: Self::prepare(connection),
             row: 0,
-            // 常规档分散后两次采样，避免开头几条刚好没有重复。空提示词会顺延。
             checks: if normal { &[1, 2, 9, 25] } else { &[1, 2, 3, 4] },
             hits_left: if normal { 2 } else { 1 },
         }
@@ -1115,7 +1113,6 @@ fn group_filtered_prompts(
     values: &[Value],
     pinned: Option<i64>,
 ) -> rusqlite::Result<usize> {
-    // 分别读取整数主键两端。只在同一事务内所有编号均可无损表示时采用窄槽。
     let narrow = connection
         .query_row(
             "SELECT COALESCE((SELECT id FROM main.rows ORDER BY id LIMIT 1) >= 0
@@ -1151,15 +1148,14 @@ where
     let mut lookup = connection.prepare(&format!("SELECT {PROMPT_KEY} FROM rows WHERE id = ?1"))?;
     let mut insert = connection.prepare(&format!("INSERT INTO {target}(id) VALUES (?1)"))?;
     let content_hash = std::collections::hash_map::RandomState::new();
-    // 分开扩容，避免百万个不同提示词同时保留一整张新旧表。
     const BUCKETS: usize = 10;
     let mut representatives: [HashMap<K, V>; BUCKETS] = std::array::from_fn(|_| HashMap::new());
-    let mut repeated = HashMap::<K, Box<[u8]>>::new();
+    let mut text_by_slot = HashMap::<K, Box<[u8]>>::new();
     const SMALL_CACHE_BYTES: usize = 6 * 1024 * 1024;
     const LARGE_CACHE_BYTES: usize = 48 * 1024 * 1024;
     let mut probe = PromptProbe::new(connection);
-    let mut eager = false;
-    let mut remaining = SMALL_CACHE_BYTES;
+    let mut cache_on_first_seen = false;
+    let mut cache_bytes_left = SMALL_CACHE_BYTES;
     let mut entry_limit = 4_096;
     let mut count = 0;
     let mut rows = scan.query(params_from_iter(values))?;
@@ -1168,40 +1164,44 @@ where
         let row_id: i64 = id.into();
         let key = row.get_ref(1)?;
         if probe.found_duplicate(key) {
-            // 全库重复未必在筛选内重复。首次命中只用小缓存，常规档再次命中才扩额。
-            if eager && crate::memory::pressure() == crate::memory::Pressure::Normal {
-                remaining += LARGE_CACHE_BYTES - SMALL_CACHE_BYTES;
+            if cache_on_first_seen && crate::memory::pressure() == crate::memory::Pressure::Normal {
+                cache_bytes_left += LARGE_CACHE_BYTES - SMALL_CACHE_BYTES;
                 entry_limit = 49_152;
             }
-            eager = true;
+            cache_on_first_seen = true;
         }
         let Some(prompt) = key.as_bytes_or_null()? else {
             count += insert.execute([row_id])?;
             continue;
         };
-        // 抽样只决定何时复制原文。各档仍逐字节比对，槽内内容不同就继续探测。
         let mut hash = content_hash.hash_one(prompt);
         loop {
-            // 代表编号和原文缓存必须使用同一探测槽，包含发生碰撞之后的槽。
-            let slot = slot_key(hash);
-            let number: u64 = slot.into();
+            let prompt_slot = slot_key(hash);
+            let number: u64 = prompt_slot.into();
             let bucket = &mut representatives[(number % BUCKETS as u64) as usize];
-            let Some(other) = bucket.get_mut(&slot) else {
-                bucket.insert(slot, id);
-                if eager && prompt.len() <= remaining && repeated.len() < entry_limit {
-                    remaining -= prompt.len();
-                    repeated.insert(slot, Box::<[u8]>::from(prompt));
+            let Some(other) = bucket.get_mut(&prompt_slot) else {
+                bucket.insert(prompt_slot, id);
+                if cache_on_first_seen
+                    && prompt.len() <= cache_bytes_left
+                    && text_by_slot.len() < entry_limit
+                {
+                    cache_bytes_left -= prompt.len();
+                    text_by_slot.insert(prompt_slot, Box::<[u8]>::from(prompt));
                 }
                 break;
             };
             let other_id: i64 = (*other).into();
-            let equal = if let Some(known) = repeated.get(&slot) {
+            let equal = if let Some(known) = text_by_slot.get(&prompt_slot) {
                 known.as_ref() == prompt
             } else {
                 let equal = lookup.query_row([other_id], |r| Ok(r.get_ref(0)?.as_bytes()? == prompt))?;
-                if !eager && equal && prompt.len() <= remaining && repeated.len() < entry_limit {
-                    remaining -= prompt.len();
-                    repeated.insert(slot, Box::<[u8]>::from(prompt));
+                if !cache_on_first_seen
+                    && equal
+                    && prompt.len() <= cache_bytes_left
+                    && text_by_slot.len() < entry_limit
+                {
+                    cache_bytes_left -= prompt.len();
+                    text_by_slot.insert(prompt_slot, Box::<[u8]>::from(prompt));
                 }
                 equal
             };
@@ -1331,7 +1331,6 @@ pub(super) fn populate_filtered_rows(
             filter,
             LibraryFilter::Group { operator: FilterGroupOperator::Is, group_id: Some(_) }
         ));
-        // 仅单个索引条件可以低成本判断范围。避免重复遍历组合筛选或解析整份行号。
         compact_prompts = if indexed && conditions.len() + filters.len() == 1 {
             connection.query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM rows WHERE ({predicate}) LIMIT 1 OFFSET {SMALL_FILTER_LIMIT})"),

@@ -78,7 +78,6 @@ export class ImageLoader {
     const adapt = () => {
       const level = usePressure.getState();
       const limits = budgets[tier];
-      // 仅后端受限时，缓存继续收紧，首屏请求仍按整机余量发出。
       const [requests] = limits[visible ? useDisplayPressure.getState() : level];
       const [, entries, mebibytes] = limits[level];
       this.#maxConcurrentRequests = Math.min(maxConcurrentRequests, requests);
@@ -282,7 +281,6 @@ export class ImageLoader {
     const current = this.#pending.get(request.rowId) === request;
     if (!current || this.#disposed || request.generation !== this.#generation
       || (!request.persistent && !request.consumers.size && !this.#pins.has(request.rowId))) {
-      // 异步关闭旧资源之前解除订阅入口，重新打开同一行时使用新请求。
       if (current) this.#pending.delete(request.rowId);
       throw new ImageLoadCancelled("图片请求已过期");
     }

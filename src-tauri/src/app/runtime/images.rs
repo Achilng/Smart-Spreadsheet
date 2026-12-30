@@ -18,13 +18,11 @@ struct ImageReaderScope<'a>(&'a Mutex<Option<QueryImageReader>>);
 
 impl Drop for ImageReaderScope<'_> {
     fn drop(&mut self) {
-        // 即使读取线程异常退出，也要在释放 state 前关闭连接，允许切库、清库或迁移。
         *self.0.lock().unwrap_or_else(|error| error.into_inner()) = None;
     }
 }
 
 impl AppRuntime {
-    /// 仅用于不改动业务数据的筛选查询。分页临时表和搜索缓存仍由主连接维护。
     pub(super) fn with_filtered_query<T>(
         &self,
         query: impl FnOnce(&mut Database) -> Result<T, DatabaseError>,
@@ -48,8 +46,6 @@ impl AppRuntime {
         Ok(query(database)?)
     }
 
-    /// 角色提示词在派发后台任务前绑定目录。筛选期间借用已确认的目录，
-    /// 未命中时先释放图片锁，再走常规目录检查。
     pub(crate) fn image_directory(&self) -> Result<DataDirectory, AppRuntimeError> {
         if let Ok(slot) = self.image_reader.lock()
             && let Some(active) = slot.as_ref()
@@ -59,7 +55,6 @@ impl AppRuntime {
         self.active_directory()
     }
 
-    /// 只在锁内取出同一资料库的目录和图片元数据，文件读取、解码仍然并行。
     fn with_image_query<T>(
         &self,
         lookup: impl Fn(ImageQuery<'_>) -> Result<T, DatabaseError>,
@@ -68,18 +63,19 @@ impl AppRuntime {
             Ok(state) => state,
             Err(TryLockError::Poisoned(_)) => return Err(AppRuntimeError::StatePoisoned),
             Err(TryLockError::WouldBlock) => {
-                if let Ok(slot) = self.image_reader.lock()
-                    && let Some(active) = slot.as_ref()
-                    && let Some(reader) = active.reader.get_or_init(|| ImageReader::open(&active.path))
-                {
-                    match lookup(ImageQuery::ReadOnly(reader)) {
-                        Ok(value) => return Ok((active.directory.clone(), value)),
-                        Err(DatabaseError::Sqlite(_)) => {}
-                        Err(error) => return Err(error.into()),
-                    }
+                let during_filter = self.image_reader.lock().ok().and_then(|slot| {
+                    let active = slot.as_ref()?;
+                    let reader = active.reader
+                        .get_or_init(|| ImageReader::open(&active.path))
+                        .as_ref()?;
+                    let result = lookup(ImageQuery::ReadOnly(reader));
+                    Some(result.map(|value| (active.directory.clone(), value)))
+                });
+                match during_filter {
+                    Some(Ok(result)) => return Ok(result),
+                    Some(Err(DatabaseError::Sqlite(_))) | None => self.lock_state()?,
+                    Some(Err(error)) => return Err(error.into()),
                 }
-                // 必须先释放副连接锁再等 state，避免与筛选结束时的清理互相等待。
-                self.lock_state()?
             }
         };
         ensure_startup_valid(&state)?;
@@ -126,13 +122,13 @@ impl AppRuntime {
         self.row_image(row_id, ImageVariant::Original)
     }
 
-    pub(crate) fn row_original_limited(
+    pub(crate) fn row_original_within_limit(
         &self,
         row_id: i64,
         limit: usize,
     ) -> Result<Option<Vec<u8>>, AppRuntimeError> {
         let (directory, locator) = self.image_source(row_id)?;
-        Ok(crate::images::original_limited(&directory, &locator, limit)?)
+        Ok(crate::images::original_within_limit(&directory, &locator, limit)?)
     }
 
     pub(crate) fn preview_data(

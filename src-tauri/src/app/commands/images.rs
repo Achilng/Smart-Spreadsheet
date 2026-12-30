@@ -194,10 +194,8 @@ pub(crate) async fn read_image_chunk(
     shared_key: Option<String>,
     webview: tauri::Webview,
 ) -> Result<Response, String> {
-    // 仅按当前窗口的资源号取图片。离开资源表锁后再读文件或复制预览。
     let source = webview.resources_table().get::<ImageResource>(rid).map_err(error_text)?;
     let label = source.label;
-    // 旧运行时的普通二进制响应还会生成多份临时副本。共享映射可用时才增大单块。
     let limit = if cfg!(windows) && shared_key.is_some() { 4 * 1024 * 1024 } else { 1024 * 1024 };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut chunks = source.chunks.lock().map_err(|_| error_text(super::AppRuntimeError::StatePoisoned))?;

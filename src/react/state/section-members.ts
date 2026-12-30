@@ -162,7 +162,6 @@ export function createSectionPager<State extends SectionState>(
       () => {
         const data = store.getState().members[key];
         if (page && data && !data.stale) {
-          // 只复用本轮布局里尚未被回收的页。刷新时先加载首页并替换整套布局。
           const layout = data.pages.layout.get(page);
           const rows = layout && releasedRows.get(layout)?.deref();
           if (rows) return Promise.resolve({ rows, totalCount: data.totalCount });

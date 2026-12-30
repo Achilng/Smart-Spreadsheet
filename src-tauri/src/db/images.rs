@@ -35,7 +35,6 @@ pub(crate) fn read_locator(row: &rusqlite::Row<'_>) -> rusqlite::Result<RowImage
     })
 }
 
-/// 仅供筛选期间定位图片。跳过常规数据库初始化，避免迁移、回填或改动日志模式。
 #[derive(Debug)]
 pub(crate) struct ImageReader(Connection);
 
@@ -48,7 +47,6 @@ impl ImageReader {
         if !mode.eq_ignore_ascii_case("wal") {
             return None;
         }
-        // 只按主键读取少量元数据，不保留普通连接大小的页缓存。
         connection.pragma_update(None, "cache_size", -128).ok()?;
         Some(Self(connection))
     }
@@ -98,11 +96,11 @@ impl ImageQuery<'_> {
     ) -> Result<Vec<Option<RowImageLocator>>, DatabaseError> {
         ids.iter()
             .map(|&id| match self.row_image_locator(id) {
-                // 副连接出错时整批回到主连接。缺行以及主连接的单项失败保持为空帧。
                 Err(error @ DatabaseError::Sqlite(_)) if matches!(self, Self::ReadOnly(_)) => {
                     Err(error)
                 }
-                result => Ok(result.ok()),
+                Ok(locator) => Ok(Some(locator)),
+                Err(_) => Ok(None),
             })
             .collect()
     }

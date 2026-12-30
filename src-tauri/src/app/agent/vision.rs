@@ -26,10 +26,10 @@ pub struct OriginalView {
 
 /// Render one row's original image; returns the image URL and size information for the model.
 pub fn render_original(runtime: &AppRuntime, id: i64, view: &OriginalView) -> Result<(String, serde_json::Value), String> {
-    let bytes = runtime
-        .row_original_limited(id, attachment_view::MAX_SOURCE)
+    let bytes_within_limit = runtime
+        .row_original_within_limit(id, attachment_view::MAX_SOURCE)
         .map_err(|error| format!("读取 #{id} 的原图失败：{error}"))?;
-    render_bytes(bytes.as_deref(), view.detail, view.crop)
+    render_bytes(bytes_within_limit.as_deref(), view.detail, view.crop)
 }
 
 /// The original-image view a stored `view_images` result asked for, if any.
@@ -119,16 +119,14 @@ pub fn render(runtime: &AppRuntime, ids: &[i64]) -> Result<Rendered, String> {
             continue;
         }
 
-        // All unread images could sort before or after the known ratios in the upper median.
-        // If both extremes give the same fit, shrink once and keep the original ratio for layout.
         let unread = ids.len() - loaded.len();
-        let middle = (aspects.len() + unread) / 2;
-        let low = height(middle.checked_sub(unread).map_or(0.6, |i| aspects[i]));
-        let high = height(aspects.get(middle).copied().unwrap_or(1.6));
+        let median_index = (aspects.len() + unread) / 2;
+        let min_cell_height = height(median_index.checked_sub(unread).map_or(0.6, |i| aspects[i]));
+        let max_cell_height = height(aspects.get(median_index).copied().unwrap_or(1.6));
         for image in loaded.iter_mut().filter_map(|(_, image)| image.as_mut()) {
-            if image.width() > cell_width || image.height() > high {
-                let (w, h) = fitted_size(image, cell_width, low);
-                if (w, h) == fitted_size(image, cell_width, high) {
+            if image.width() > cell_width || image.height() > max_cell_height {
+                let (w, h) = fitted_size(image, cell_width, min_cell_height);
+                if (w, h) == fitted_size(image, cell_width, max_cell_height) {
                     *image = image::imageops::resize(image, w, h, FilterType::Triangle);
                 }
             }

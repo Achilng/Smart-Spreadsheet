@@ -94,18 +94,25 @@ pub fn attachment_preview(
 }
 
 /// One metadata-free JPEG view of an encoded image: whole or cropped, standard or high detail.
-/// None 表示已选中的原图超过 MAX_SOURCE，无需读入整个文件。
-pub(super) fn render_bytes(bytes: Option<&[u8]>, detail: Detail, crop_box: Option<Crop>) -> Result<(String, Value), String> {
+pub(super) fn render_bytes(
+    bytes_within_limit: Option<&[u8]>,
+    detail: Detail,
+    crop_box: Option<Crop>,
+) -> Result<(String, Value), String> {
     let side = match detail {
         Detail::Standard => 2000,
         Detail::High => 3072,
     };
-    render_side(bytes, side, crop_box)
+    render_side(bytes_within_limit, side, crop_box)
 }
 
-fn render_side(bytes: Option<&[u8]>, side: u32, crop_box: Option<Crop>) -> Result<(String, Value), String> {
+fn render_side(
+    bytes_within_limit: Option<&[u8]>,
+    side: u32,
+    crop_box: Option<Crop>,
+) -> Result<(String, Value), String> {
     let _slot = RENDER_SLOT.lock().map_err(|_| "图片处理暂不可用")?;
-    let bytes = bytes.filter(|data| data.len() <= MAX_SOURCE).ok_or("图片超过大小限制")?;
+    let bytes = bytes_within_limit.filter(|data| data.len() <= MAX_SOURCE).ok_or("图片超过大小限制")?;
     let format = image::guess_format(&bytes).map_err(|_| "无法识别图片格式")?;
     if !matches!(
         format,

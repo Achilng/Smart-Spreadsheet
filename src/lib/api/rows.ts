@@ -211,7 +211,6 @@ export function getRowThumbnail(rowId: number): Promise<ArrayBuffer> {
 
 type ImageCommand = "get_row_gallery_preview" | "get_row_preview" | "get_row_original";
 
-/** 常规图片一次返回。大图按需逐块拉取，避免在 JS 里再拼一整份连续缓冲区。 */
 async function readImageData(
   command: ImageCommand,
   rowId: number,
@@ -229,7 +228,6 @@ async function readImageData(
       if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`${label}大小无效`);
       const chunk = await readImageChunk(data.rid, offset);
       if ("restartSize" in chunk) {
-        // 原来源中途不可读，后端改用首次选定的副本。不同文件的字节不能拼接。
         parts.length = 0;
         offset = 0;
         size = chunk.restartSize;
@@ -241,7 +239,6 @@ async function readImageData(
       if (offset === size) return new Blob(parts, { type: "image/png" });
     }
   } catch (error) {
-    // 后端已在最后一块和读错时关闭资源。若 JS 提前退出，也通知后端关闭。
     await new Resource(data.rid).close().catch(() => {});
     throw error;
   }
