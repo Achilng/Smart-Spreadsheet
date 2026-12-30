@@ -14,6 +14,7 @@ use thiserror::Error;
 
 const MAGIC: &[u8] = b"stealth_pngcomp";
 const HEADER_BYTES: usize = MAGIC.len() + 4;
+const HEADER_BITS: usize = HEADER_BYTES * 8;
 const MAX_METADATA_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -59,6 +60,18 @@ pub(super) fn read_stealth_limited(
     }
 
     let header = extract_bytes(image, 0, HEADER_BYTES)?;
+    let Some(compressed_length) = payload_length(&header, capacity_bytes, limit)? else {
+        return Ok(None);
+    };
+    let compressed = extract_bytes(image, HEADER_BYTES, compressed_length)?;
+    decode_payload(&compressed, limit, keep)
+}
+
+fn payload_length(
+    header: &[u8],
+    capacity_bytes: usize,
+    limit: usize,
+) -> Result<Option<usize>, StealthPngError> {
     if &header[..MAGIC.len()] != MAGIC {
         return Ok(None);
     }
@@ -79,9 +92,15 @@ pub(super) fn read_stealth_limited(
     {
         return Err(StealthPngError::Truncated);
     }
+    Ok(Some(compressed_length))
+}
 
-    let compressed = extract_bytes(image, HEADER_BYTES, compressed_length)?;
-    let mut decoder = GzDecoder::new(compressed.as_slice());
+fn decode_payload(
+    compressed: &[u8],
+    limit: usize,
+    keep: impl Fn(&str, &Value) -> bool,
+) -> Result<Option<BTreeMap<String, String>>, StealthPngError> {
+    let mut decoder = GzDecoder::new(compressed);
     let mut json_bytes = Vec::new();
     decoder
         .by_ref()
@@ -102,6 +121,93 @@ pub(super) fn read_stealth_limited(
         metadata.insert(key.clone(), text);
     }
     Ok(Some(metadata))
+}
+
+/// 逐行接收 RGBA8 数据。图片高度须足以让第一列容纳整个隐写头。
+pub(crate) struct StealthRows {
+    height: usize,
+    state: RowState,
+}
+
+enum RowState {
+    Header(Vec<[u8; HEADER_BYTES]>),
+    Payload(Vec<u8>),
+    Absent,
+    Invalid(StealthPngError),
+}
+
+fn bit_at(bytes: &[u8], bit: usize) -> u8 {
+    (bytes[bit / 8] >> (7 - bit % 8)) & 1
+}
+
+fn store_bit(bytes: &mut [u8], bit: usize, alpha: u8) {
+    bytes[bit / 8] |= (alpha & 1) << (7 - bit % 8);
+}
+
+impl StealthRows {
+    pub(crate) fn new(width: u32, height: u32) -> Self {
+        Self {
+            height: height as usize,
+            state: RowState::Header(vec![[0; HEADER_BYTES]; width as usize]),
+        }
+    }
+
+    pub(crate) fn push(&mut self, y: u32, row: &[u8]) {
+        let y = y as usize;
+        match &mut self.state {
+            RowState::Header(columns) => {
+                if y < MAGIC.len() * 8 && row[3] & 1 != bit_at(MAGIC, y) {
+                    self.state = RowState::Absent;
+                    return;
+                }
+                for (column, pixel) in columns.iter_mut().zip(row.chunks_exact(4)) {
+                    store_bit(column, y, pixel[3]);
+                }
+                if y + 1 == HEADER_BITS {
+                    self.state = RowState::from_header(columns, self.height);
+                }
+            }
+            RowState::Payload(bytes) => {
+                let positions = (y - HEADER_BITS..bytes.len() * 8).step_by(self.height);
+                for (bit, pixel) in positions.zip(row.chunks_exact(4)) {
+                    store_bit(bytes, bit, pixel[3]);
+                }
+            }
+            RowState::Absent | RowState::Invalid(_) => {}
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<Option<BTreeMap<String, String>>, StealthPngError> {
+        match self.state {
+            RowState::Absent => Ok(None),
+            RowState::Invalid(error) => Err(error),
+            RowState::Header(_) => Err(StealthPngError::Truncated),
+            RowState::Payload(bytes) => decode_payload(&bytes, MAX_METADATA_BYTES, |_, _| true),
+        }
+    }
+}
+
+impl RowState {
+    fn from_header(columns: &[[u8; HEADER_BYTES]], height: usize) -> Self {
+        let capacity = columns.len() * height / 8;
+        let len = match payload_length(&columns[0], capacity, MAX_METADATA_BYTES) {
+            Ok(Some(len)) => len,
+            Ok(None) => return Self::Absent,
+            Err(error) => return Self::Invalid(error),
+        };
+        // 读完第一列的头时，后面各列顶部的载荷位已被暂存。列起点可能落在字节中间。
+        let mut bytes = vec![0; len];
+        for (x, column) in columns.iter().enumerate().skip(1) {
+            let start = x * height - HEADER_BITS;
+            if start >= len * 8 {
+                break;
+            }
+            for (y, bit) in (start..len * 8).take(HEADER_BITS).enumerate() {
+                store_bit(&mut bytes, bit, bit_at(column, y));
+            }
+        }
+        Self::Payload(bytes)
+    }
 }
 
 /// 清除所有 Alpha 样本的最低位。每个 Alpha 值最多增加 1，
