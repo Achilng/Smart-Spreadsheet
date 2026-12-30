@@ -10,6 +10,7 @@ pub mod json_dedupe;
 mod metadata;
 mod metadata_fingerprint;
 pub mod parallel;
+pub(crate) mod png_rows;
 pub mod png_text;
 pub mod read_metadata;
 pub(crate) mod prompt_text;

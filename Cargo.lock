@@ -3382,6 +3382,7 @@ dependencies = [
  "futures-util",
  "image",
  "lz4_flex",
+ "png 0.18.1",
  "pulldown-cmark",
  "regex",
  "reqwest",

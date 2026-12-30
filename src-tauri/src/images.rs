@@ -12,6 +12,7 @@ use thiserror::Error;
 use crate::db::{DatabaseError, RowImageLocator};
 use crate::fsx::{TemporaryFile, unique_sibling_path};
 use crate::memory::DecodePermit;
+use crate::pipeline::png_rows;
 use crate::storage::{DataDirectory, ImageSource, StorageError, image_sources};
 
 const THUMBNAIL_MAX_EDGE: u32 = 256;
@@ -224,6 +225,16 @@ fn decode_resized(
     let (width, height) = reader.into_dimensions()?;
     let _permit = DecodePermit::acquire(width, height);
     std::io::Seek::rewind(&mut source)?;
+    if format == ImageFormat::Png
+        && width.max(height) > max_edge
+        && png_rows::eligible(width, height)
+    {
+        if let Some(rows) = png_rows::open(&mut source)? {
+            let resized = png_rows::thumbnail(rows, max_edge)?;
+            return encode_resized(resized, max_edge, origin, false);
+        }
+        std::io::Seek::rewind(&mut source)?;
+    }
     let image = ImageReader::with_format(source, format).decode()?;
     encode_resized(image, max_edge, origin, false)
 }
