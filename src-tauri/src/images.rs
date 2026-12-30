@@ -475,39 +475,30 @@ fn decode_resized(
                 let raw = stride * height as usize;
                 // 最长边 2048。另留 64 KiB 容纳滤波字节、无压缩块与 PNG 块头。
                 let capacity = raw + 64 * 1024;
-                let mut budget = capacity as u64 + 1024 * 1024;
+                let mut budget = capacity as u64 + 2 * 1024 * 1024;
                 if original != size {
                     // 16 位输入的解码行、逐列累加和与输出行。
                     let channels = rows.output_color_type().0.samples() as u64;
                     budget += 8 * u64::from(original.0) * channels * 2;
                 }
                 let _permit = DecodePermit::acquire_preview(budget);
-                let mut png_bytes = Vec::new();
-                png_bytes.try_reserve_exact(capacity.min(512 * 1024)).map_err(io::Error::other)?;
                 let color = rows.output_color_type();
-                let mut sink = PreviewBuffer { bytes: &mut png_bytes, limit: capacity, overflow: false };
-                png_rows::write_preview(
-                    rows, size, &mut sink,
-                    png::DeflateCompression::FdeflateUltraFast, png::Filter::Adaptive,
-                )?;
-                if sink.overflow {
-                    use std::io::Seek;
-                    source.rewind()?;
-                    let (rows, _) = png_rows::open_for_preview(source, image::Limits::default(), edge)?
-                        .filter(|(r, valid)| {
-                            *valid && r.info().size() == original && r.output_color_type() == color
-                        })
-                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
-                    png_bytes.clear();
-                    png_bytes.try_reserve_exact(capacity).map_err(io::Error::other)?;
-                    png_rows::write_preview(
-                        rows, size, &mut png_bytes,
-                        png::DeflateCompression::NoCompression, png::Filter::NoFilter,
-                    )?;
-                }
-                if png_bytes.len() < png_bytes.capacity() / 2 {
-                    png_bytes.shrink_to_fit();
-                }
+                let png_bytes = match png_rows::write_preview(rows, size, capacity, None)? {
+                    png_rows::Preview::Encoded(bytes) => bytes,
+                    png_rows::Preview::Retry(compression) => {
+                        use std::io::Seek;
+                        source.rewind()?;
+                        let (rows, _) = png_rows::open_for_preview(source, image::Limits::default(), edge)?
+                            .filter(|(r, valid)| {
+                                *valid && r.info().size() == original && r.output_color_type() == color
+                            })
+                            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+                        match png_rows::write_preview(rows, size, capacity, Some(compression))? {
+                            png_rows::Preview::Encoded(bytes) => bytes,
+                            png_rows::Preview::Retry(_) => return Err(io::Error::other("预览编码失败").into()),
+                        }
+                    }
+                };
                 return Ok(ImagePayload { png_bytes, width, height, origin, cache_hit: false });
             }
             let resize = rows.info().width.max(rows.info().height) > max_edge;
@@ -532,32 +523,6 @@ fn decode_resized(
     let _permit = DecodePermit::for_preview(&mut decoder)?;
     let image = DynamicImage::from_decoder(decoder)?;
     encode_resized(image, max_edge, origin, false)
-}
-
-// 高熵图的 Fast 输出可能超过未压缩帧。丢弃超限结果，继续读完并检查所有 IDAT。
-struct PreviewBuffer<'a> {
-    bytes: &'a mut Vec<u8>,
-    limit: usize,
-    overflow: bool,
-}
-
-impl Write for PreviewBuffer<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let used = self.bytes.len();
-        self.overflow |= buf.len() > self.limit - used;
-        if !self.overflow && buf.len() > self.bytes.capacity() - used {
-            // 只扩容一次，避免多轮翻倍时同时占用两份大缓冲。失败后由外层重试并检查分配结果。
-            self.overflow = self.bytes.try_reserve_exact(self.limit - used).is_err();
-        }
-        if !self.overflow {
-            self.bytes.extend_from_slice(buf);
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 fn encode_resized(

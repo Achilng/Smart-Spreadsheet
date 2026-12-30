@@ -85,43 +85,153 @@ pub(crate) fn open_for_preview<R: BufRead + Seek>(
     Ok(Some((reader, stream)))
 }
 
-// 仅写入内存。png 的 ChunkWriter 析构时可能忽略最后一个块的底层写入错误。
+pub(crate) enum Preview {
+    Encoded(Vec<u8>),
+    Retry(png::DeflateCompression),
+}
+
+const PNG_BLOCK: usize = 128 * 1024;
+
+// png 在析构时可能忽略末块写入错误。即使不再保存数据也继续计数，返回前核对长度。
+struct PreviewBuffer {
+    bytes: std::cell::RefCell<Vec<u8>>,
+    written: std::cell::Cell<usize>,
+    limit: std::cell::Cell<usize>,
+}
+
+impl PreviewBuffer {
+    fn new(limit: usize) -> Self {
+        Self {
+            bytes: Default::default(),
+            written: Default::default(),
+            limit: std::cell::Cell::new(limit),
+        }
+    }
+
+    fn finish(self) -> ImageResult<Preview> {
+        let mut bytes = self.bytes.into_inner();
+        if bytes.len() != self.written.get() || bytes.is_empty() {
+            return Err(io::Error::other("PNG 预览数据写入不完整").into());
+        }
+        if bytes.len() < bytes.capacity() / 2 {
+            bytes.shrink_to_fit();
+        }
+        Ok(Preview::Encoded(bytes))
+    }
+}
+
+impl Write for &PreviewBuffer {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let total = self.written.get() + data.len();
+        self.written.set(total);
+        let limit = self.limit.get();
+        if total <= limit {
+            let mut bytes = self.bytes.borrow_mut();
+            let used = bytes.len();
+            if total > bytes.capacity() {
+                let target = match total {
+                    ..=4096 => 4096,
+                    ..=524288 => 512 * 1024,
+                    _ => limit,
+                };
+                bytes.try_reserve_exact(target.min(limit) - used).map_err(io::Error::other)?;
+            }
+            bytes.extend_from_slice(data);
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 pub(crate) fn write_preview<R: BufRead + Seek>(
     mut rows: Reader<R>,
     size: (u32, u32),
-    output: impl Write,
-    compression: png::DeflateCompression,
-    filter: png::Filter,
-) -> ImageResult<()> {
+    capacity: usize,
+    retry: Option<png::DeflateCompression>,
+) -> ImageResult<Preview> {
+    use png::DeflateCompression::{FdeflateUltraFast, NoCompression};
+
     let (width, height) = size;
     let (color, depth) = rows.output_color_type();
-    let mut encoder = png::Encoder::new(output, width, height);
-    encoder.set_color(color);
-    encoder.set_depth(depth);
-    encoder.set_deflate_compression(compression);
-    encoder.set_filter(filter);
-    let mut writer = encoder.write_header().map_err(io::Error::from)?;
-    let mut stream = writer.stream_writer_with_size(128 * 1024).map_err(io::Error::from)?;
-    // PNG 两端均为大端字节序。读到 None 与 next_frame 一样校验到 IDAT 末尾。
-    if size == rows.info().size() {
-        while let Some(row) = rows.next_row().map_err(decode_error)? {
-            stream.write_all(row.data())?;
+    let primary = PreviewBuffer::new(capacity);
+    let plain = PreviewBuffer::new(capacity);
+    let encode = |output, compression| {
+        let mut encoder = png::Encoder::new(output, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        encoder.set_deflate_compression(compression);
+        encoder.set_filter(if matches!(compression, NoCompression) {
+            png::Filter::NoFilter
+        } else {
+            png::Filter::Adaptive
+        });
+        encoder.write_header().map_err(io::Error::from)
+    };
+    let mut first = encode(&primary, retry.unwrap_or(FdeflateUltraFast))?;
+    let mut second = encode(&plain, NoCompression)?;
+    let mut stream = first.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?;
+    {
+        let mut candidate = (retry.is_none()).then_some(&mut second);
+        let mut backup = None;
+        let mut prefix = Vec::new();
+        let mut emit = |data: &[u8]| -> io::Result<()> {
+            stream.write_all(data)?;
+            if let Some(raw) = &mut backup {
+                return Write::write_all(raw, data);
+            }
+            if let Some(writer) = candidate.take() {
+                if prefix.len() + data.len() < PNG_BLOCK {
+                    prefix.extend_from_slice(data);
+                    candidate = Some(writer);
+                    return Ok(());
+                }
+                // 前 128 KiB 已经填满一个压缩块，优先保存无压缩流，压缩流只计数。
+                if primary.written.get() >= PNG_BLOCK {
+                    primary.limit.set(0);
+                    let mut raw = writer.stream_writer_with_size(PNG_BLOCK).map_err(io::Error::from)?;
+                    raw.write_all(&prefix)?;
+                    raw.write_all(data)?;
+                    backup = Some(raw);
+                }
+                prefix = Vec::new();
+            }
+            Ok(())
+        };
+        if size == rows.info().size() {
+            while let Some(row) = rows.next_row().map_err(decode_error)? {
+                emit(row.data())?;
+            }
+        } else {
+            debug_assert_eq!(depth, BitDepth::Sixteen);
+            let channels = color.samples();
+            let mut thumbnail = Thumbnail::for_output(
+                rows.info().size(), channels, size, width as usize * channels * 2,
+            );
+            while let Some(row) = rows.next_row().map_err(decode_error)? {
+                thumbnail.push_samples::<2>(row.data());
+                emit(&thumbnail.output)?;
+                thumbnail.output.clear();
+            }
         }
-    } else {
-        debug_assert_eq!(depth, BitDepth::Sixteen);
-        let channels = color.samples();
-        let mut thumbnail = Thumbnail::for_output(
-            rows.info().size(), channels, size, width as usize * channels * 2,
-        );
-        while let Some(row) = rows.next_row().map_err(decode_error)? {
-            thumbnail.push_samples::<2>(row.data());
-            stream.write_all(&thumbnail.output)?;
-            thumbnail.output.clear();
+        if let Some(raw) = backup {
+            raw.finish().map_err(io::Error::from)?;
         }
     }
     stream.finish().map_err(io::Error::from)?;
-    writer.finish().map_err(io::Error::from)?;
-    Ok(())
+    first.finish().map_err(io::Error::from)?;
+    second.finish().map_err(io::Error::from)?;
+
+    // 最终取舍只看整张图的压缩结果。前后差别大的图可能需要从同一文件句柄重读。
+    match (primary.written.get() <= capacity, primary.limit.get() != 0) {
+        (true, true) => primary.finish(),
+        (false, false) => plain.finish(),
+        _ if retry.is_some() => Err(io::Error::other("PNG 预览数据超过上限").into()),
+        (true, false) => Ok(Preview::Retry(FdeflateUltraFast)),
+        (false, true) => Ok(Preview::Retry(NoCompression)),
+    }
 }
 
 pub(crate) fn fallback<R: BufRead + Seek>(mut input: R) -> std::io::Result<image::ImageReader<R>> {
