@@ -248,13 +248,13 @@ impl Database {
                     )?;
                 }
             }
-            let mut sources = std::collections::HashMap::new();
+            let mut original_images_by_id = std::collections::HashMap::new();
             for (index, version) in versions.iter().enumerate() {
                 let pending = version_images.get_mut(index).and_then(Option::take);
                 let source_id = source_for(version, pending.is_some());
                 for key in [version.id, source_id].into_iter().flatten() {
                     if last_use.get(&key).is_some_and(|&last| last >= index)
-                        && let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(key)
+                        && let std::collections::hash_map::Entry::Vacant(slot) = original_images_by_id.entry(key)
                     {
                         slot.insert(tx.query_row(
                             "SELECT cover,thumbnail FROM material_versions WHERE id=?1 AND material_id=?2",
@@ -277,7 +277,7 @@ impl Database {
                     .as_ref()
                     .map(|(a, b)| (a.as_ref(), b.as_ref()))
                     .or_else(|| {
-                        let (a, b) = sources.get(&source_id?)?.as_ref()?;
+                        let (a, b) = original_images_by_id.get(&source_id?)?.as_ref()?;
                         Some((a.as_slice(), b.as_slice()))
                     })
                     .unzip();
@@ -309,7 +309,7 @@ impl Database {
                 }?;
                 drop(upload);
                 if let Some(source_id) = source_id && last_use.get(&source_id) == Some(&index) {
-                    sources.remove(&source_id);
+                    original_images_by_id.remove(&source_id);
                 }
                 stmt.raw_execute()?;
                 if version.id.is_none() {
