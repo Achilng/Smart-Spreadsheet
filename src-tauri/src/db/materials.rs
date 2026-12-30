@@ -85,7 +85,7 @@ impl Database {
         item.tags = self.connection.prepare(
             "SELECT t.name FROM tags t JOIN material_tags mt ON mt.tag_id=t.id WHERE mt.material_id=?1 ORDER BY t.name"
         )?.query_map([id], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        item.versions = self.connection.prepare("SELECT id,name,text,cover IS NOT NULL FROM material_versions WHERE material_id=?1 ORDER BY position,id")?
+        item.versions = self.connection.prepare("SELECT id,name,text,length(cover) IS NOT NULL FROM material_versions WHERE material_id=?1 ORDER BY position,id")?
             .query_map([id], |r| Ok(MaterialVersion { id:r.get(0)?, name:r.get(1)?, text:r.get(2)?, has_image:r.get(3)? }))?
             .collect::<Result<_,_>>()?;
         Ok(item)
@@ -247,7 +247,7 @@ impl Database {
                 if let Some(version_id) = version.id {
                     let keep_image = upload.is_none() && version.image_source_id == Some(version_id);
                     let keep_default = !keep_image && image.is_none() && tx.query_row(
-                        "SELECT cover IS NULL FROM material_versions WHERE id=?1",
+                        "SELECT length(cover) IS NULL FROM material_versions WHERE id=?1",
                         [version_id],
                         |r| r.get::<_, bool>(0),
                     )?;
