@@ -1,4 +1,6 @@
-use rusqlite::OptionalExtension;
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{Database, DatabaseError};
 
@@ -33,9 +35,40 @@ pub(crate) fn read_locator(row: &rusqlite::Row<'_>) -> rusqlite::Result<RowImage
     })
 }
 
-impl Database {
-    pub fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
-        self.connection
+/// 仅供筛选期间定位图片。跳过常规数据库初始化，避免迁移、回填或改动日志模式。
+#[derive(Debug)]
+pub(crate) struct ImageReader(Connection);
+
+impl ImageReader {
+    pub(crate) fn open(path: &str) -> Option<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = Connection::open_with_flags(path, flags).ok()?;
+        connection.busy_timeout(Duration::ZERO).ok()?;
+        let mode: String = connection.pragma_query_value(None, "journal_mode", |row| row.get(0)).ok()?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return None;
+        }
+        // 只按主键读取少量元数据，不保留普通连接大小的页缓存。
+        connection.pragma_update(None, "cache_size", -128).ok()?;
+        Some(Self(connection))
+    }
+}
+
+pub(crate) enum ImageQuery<'a> {
+    Main(&'a Database),
+    ReadOnly(&'a ImageReader),
+}
+
+impl ImageQuery<'_> {
+    fn connection(&self) -> &Connection {
+        match self {
+            Self::Main(database) => &database.connection,
+            Self::ReadOnly(reader) => &reader.0,
+        }
+    }
+
+    pub(crate) fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
+        self.connection()
             .query_row(
                 &format!("SELECT {LOCATOR_COLUMNS} FROM rows WHERE id = ?1"),
                 [row_id],
@@ -43,6 +76,45 @@ impl Database {
             )
             .optional()?
             .ok_or(DatabaseError::RowNotFound(row_id))
+    }
+
+    pub(crate) fn row_vibe_reference_count(
+        &self,
+        row_id: i64,
+    ) -> Result<Option<u32>, DatabaseError> {
+        self.connection()
+            .query_row(
+                "SELECT vibe_reference_count FROM rows WHERE id = ?1",
+                [row_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(DatabaseError::RowNotFound(row_id))
+    }
+
+    pub(crate) fn row_image_locators(
+        &self,
+        ids: &[i64],
+    ) -> Result<Vec<Option<RowImageLocator>>, DatabaseError> {
+        ids.iter()
+            .map(|&id| match self.row_image_locator(id) {
+                // 副连接出错时整批回到主连接。缺行以及主连接的单项失败保持为空帧。
+                Err(error @ DatabaseError::Sqlite(_)) if matches!(self, Self::ReadOnly(_)) => {
+                    Err(error)
+                }
+                result => Ok(result.ok()),
+            })
+            .collect()
+    }
+}
+
+impl Database {
+    pub fn row_image_locator(&self, row_id: i64) -> Result<RowImageLocator, DatabaseError> {
+        ImageQuery::Main(self).row_image_locator(row_id)
+    }
+
+    pub fn row_vibe_reference_count(&self, row_id: i64) -> Result<Option<u32>, DatabaseError> {
+        ImageQuery::Main(self).row_vibe_reference_count(row_id)
     }
 
     pub fn missing_vibe_statuses(&self) -> Result<Vec<RowImageLocator>, DatabaseError> {
@@ -89,20 +161,6 @@ impl Database {
         transaction.commit()?;
         self.bump_data_version();
         Ok(())
-    }
-
-    pub fn row_vibe_reference_count(
-        &self,
-        row_id: i64,
-    ) -> Result<Option<u32>, DatabaseError> {
-        self.connection
-            .query_row(
-                "SELECT vibe_reference_count FROM rows WHERE id = ?1",
-                [row_id],
-                |row| row.get(0),
-            )
-            .optional()?
-            .ok_or(DatabaseError::RowNotFound(row_id))
     }
 
     /// 画风签名回填候选：全库行的 id 与正向提示词（无提示词行为 None）。

@@ -8,7 +8,7 @@ impl AppRuntime {
         dedupe: DedupeMode,
         query: &RowQuery,
     ) -> Result<Vec<DedupeCluster>, AppRuntimeError> {
-        self.with_database(|db| {
+        self.with_filtered_query(|db| {
             db.filtered_clusters(
                 dedupe,
                 query,
@@ -26,7 +26,7 @@ impl AppRuntime {
         limit: u32,
         sort: SortMode,
     ) -> Result<RowPage, AppRuntimeError> {
-        self.with_database(|db| {
+        self.with_filtered_query(|db| {
             db.filtered_cluster_members(
                 dedupe,
                 key,

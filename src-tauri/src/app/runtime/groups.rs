@@ -66,11 +66,11 @@ impl AppRuntime {
     pub(crate) fn album_covers(
         &self, query: &RowQuery, mode: DedupeMode, keys: &[String], sort: SortMode,
     ) -> Result<Vec<Vec<(i64, bool)>>, AppRuntimeError> {
-        self.with_database(|database| database.album_covers(query, mode, keys, sort))
+        self.with_filtered_query(|database| database.album_covers(query, mode, keys, sort))
     }
 
     pub(crate) fn filtered_group_counts(&self, query: &RowQuery) -> Result<Vec<(Option<i64>, u64)>, AppRuntimeError> {
-        self.with_database(|db| db.filtered_group_counts(query))
+        self.with_filtered_query(|db| db.filtered_group_counts(query))
     }
 
     pub(crate) fn get_group_members(
@@ -81,6 +81,6 @@ impl AppRuntime {
         sort: SortMode,
         query: Option<&RowQuery>,
     ) -> Result<RowPage, AppRuntimeError> {
-        self.with_database(|db| db.group_members_page(group_id, offset, limit, sort, query))
+        self.with_filtered_query(|db| db.group_members_page(group_id, offset, limit, sort, query))
     }
 }

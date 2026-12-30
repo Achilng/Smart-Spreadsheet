@@ -12,7 +12,7 @@ impl AppRuntime {
         query: &RowQuery,
         sort: SortMode,
     ) -> Result<RowPage, AppRuntimeError> {
-        self.with_database(|db| db.query_rows_sorted(query, sort))
+        self.with_filtered_query(|db| db.query_rows_sorted(query, sort))
     }
 
     pub(crate) fn get_rows_by_ids(
@@ -30,7 +30,7 @@ impl AppRuntime {
         album_key: Option<&str>,
         ids: &[i64],
     ) -> Result<Option<(i64, i64)>, AppRuntimeError> {
-        self.with_database(|db| db.bookmark_position(query, sort, mode, album_key, ids))
+        self.with_filtered_query(|db| db.bookmark_position(query, sort, mode, album_key, ids))
     }
 
     pub(crate) fn row_index_by_id_sorted(
