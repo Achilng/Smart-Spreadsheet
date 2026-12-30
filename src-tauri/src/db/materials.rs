@@ -252,7 +252,6 @@ impl Database {
             for (index, version) in versions.iter().enumerate() {
                 let pending = version_images.get_mut(index).and_then(Option::take);
                 let source_id = source_for(version, pending.is_some());
-                // Snapshot the original image on first use or before overwriting its row, whichever comes first.
                 for key in [version.id, source_id].into_iter().flatten() {
                     if last_use.get(&key).is_some_and(|&last| last >= index)
                         && let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(key)
