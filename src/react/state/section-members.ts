@@ -9,6 +9,7 @@ import { PAGE_SIZE, MAX_CACHED_ROW_PAGES } from "./library";
 
 type PageLayout = Pick<RowRecord, "imageWidth" | "imageHeight">[];
 const recordsByLayout = new WeakMap<PageLayout, RowRecord[]>();
+const releasedRows = new WeakMap<PageLayout, WeakRef<RowRecord[]>>();
 const pageLimit = () => ({ normal: MAX_CACHED_ROW_PAGES, saving: 4, critical: 3 })[usePressure.getState()];
 
 export class SectionPages {
@@ -55,7 +56,13 @@ export class SectionPages {
     const pins = new Set([0]);
     for (const page of visible ?? []) if (loaded.has(page)) pins.add(page);
     trimPageCache(loaded, pins, limit);
-    for (const [page, key] of this.layout) if (!loaded.has(page)) recordsByLayout.delete(key);
+    for (const [page, key] of this.layout) {
+      if (loaded.has(page)) continue;
+      const rows = recordsByLayout.get(key);
+      if (!rows) continue;
+      if (typeof WeakRef !== "undefined") releasedRows.set(key, new WeakRef(rows));
+      recordsByLayout.delete(key);
+    }
   }
 }
 
@@ -152,7 +159,16 @@ export function createSectionPager<State extends SectionState>(
         pending.delete(token);
         return false;
       },
-      () => fetch(key, page * PAGE_SIZE, PAGE_SIZE),
+      () => {
+        const data = store.getState().members[key];
+        if (page && data && !data.stale) {
+          // 只复用本轮布局里尚未被回收的页。刷新时先加载首页并替换整套布局。
+          const layout = data.pages.layout.get(page);
+          const rows = layout && releasedRows.get(layout)?.deref();
+          if (rows) return Promise.resolve({ rows, totalCount: data.totalCount });
+        }
+        return fetch(key, page * PAGE_SIZE, PAGE_SIZE);
+      },
     )
       .then(result => {
         const latest = store.getState().members[key];
